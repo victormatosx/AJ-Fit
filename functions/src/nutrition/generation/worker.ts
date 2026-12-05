@@ -207,7 +207,7 @@ export async function processNutritionGenerationJob(
 }
 
 export const onNutritionGenerationJobCreated = onDocumentCreated(
-  { document: 'users/{uid}/nutritionGenerationJobs/{generationId}', secrets: [OPENAI_API_KEY], timeoutSeconds: 540 },
+  { document: 'users/{uid}/nutritionGenerationJobs/{generationId}', secrets: [OPENAI_API_KEY], timeoutSeconds: 540, maxInstances: 3 },
   async (event) => {
     if (!event.params.uid || !event.params.generationId) return;
     await processNutritionGenerationJob(event.params.uid, event.params.generationId,
@@ -217,7 +217,7 @@ export const onNutritionGenerationJobCreated = onDocumentCreated(
 
 /** Repairs queued jobs and expired worker leases after process/instance loss. */
 export const retryNutritionGenerationJobs = onSchedule(
-  { schedule: 'every 5 minutes', secrets: [OPENAI_API_KEY], timeoutSeconds: 540 },
+  { schedule: 'every 5 minutes', secrets: [OPENAI_API_KEY], timeoutSeconds: 540, maxInstances: 3 },
   async () => {
     const now = Timestamp.now();
     const jobs = await defaultDb.collectionGroup('nutritionGenerationJobs')
