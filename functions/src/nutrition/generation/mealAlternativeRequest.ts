@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { assertReviewEvidenceCurrent } from './reviewEvidence';
 import { reserveAiCall, persistAiProgress, NutritionLeaseLost, operationId } from './callBudget';
 import { candidateDigest } from '../ai/review';
-import { CATALOG_PLAN_SCHEMA_VERSION } from '../catalogLinking/config';
 import { CatalogSearchSession, firestoreCatalogReader } from '../catalogLinking/search';
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
@@ -20,9 +19,9 @@ import {
 } from '../shared/types/nutrition';
 import { generateValidatedMealAlternative } from './alternative';
 import { classifyAttemptError, GenerationAttemptsExhausted, type AttemptCode } from './attempts';
-import { loadGenerationContext } from './context';
+import { loadNutritionContext, nutritionContextFailureReason } from './context';
 import { resolvePromptFoodNames } from './foodNames';
-import { recommendedOptionFoodNames } from './mealAlternativeShared';
+import { recommendedOptionFoodNames, storedMealTarget } from './mealAlternativeShared';
 import { recordAiOperation } from './operations';
 import { requireNutritionGenerationRollout } from './rollout';
 import { logValidationDiagnostics } from './diagnostics';
@@ -79,6 +78,7 @@ function parseRequestData(data: unknown): MealAlternativeRequestData {
 }
 
 function errorCode(error: unknown): FinalCode {
+  if (nutritionContextFailureReason(error)) return 'INVALID_NUTRITION_CONTEXT';
   if (error instanceof GenerationAttemptsExhausted) return error.code;
   if (error instanceof Error && ['NUTRITION_GENERATION_DISABLED', 'INVALID_NUTRITION_CONTEXT',
     'ACCOUNT_INACTIVE', 'AI_PROVIDER_ERROR', 'PLAN_NOT_FOUND', 'MEAL_SLOT_NOT_IN_PLAN'].includes(error.message)) {
@@ -168,19 +168,16 @@ export async function requestNutritionMealAlternativeHandler(
       mealAlternativeWindowCount: priorCount + 1,
       updatedAt: claimedAt,
     }, { merge: true });
-    return { replay: null, meal, recoveryHistory: budget.get('aiRecoveryHistory'), creditUsed: budget.get('aiRecoveryCreditUsed'), reservedUsd: budget.get('aiReservedUsd'), usedCalls: budget.get('aiCallCount') ?? 0, usedAttempts: budget.get('aiAttemptCount') ?? 0, catalogPlan: plan.get('versions.planSchemaVersion') === CATALOG_PLAN_SCHEMA_VERSION,
-      storedTargets: plan.get('engineSnapshot.output.mealTargets') as import('../shared/types/nutrition').MealNutritionTarget[] | undefined };
+    return { replay: null, meal, recoveryHistory: budget.get('aiRecoveryHistory'), creditUsed: budget.get('aiRecoveryCreditUsed'), reservedUsd: budget.get('aiReservedUsd'), usedCalls: budget.get('aiCallCount') ?? 0, usedAttempts: budget.get('aiAttemptCount') ?? 0,
+      storedTargets: plan.get('engineSnapshot.output.mealTargets') as unknown };
   });
   if (claim.replay) return claim.replay;
   const meal = claim.meal!;
 
   let finalAttempt = 0;
   try {
-    const context = await loadGenerationContext(db, uid);
-    const mealIndex = context.profile.mealSlots.indexOf(slot);
-    if (mealIndex === -1) throw new Error('INVALID_NUTRITION_CONTEXT');
-    const target = claim.catalogPlan ? claim.storedTargets?.find(t => t.slot === slot) : context.engine.mealTargets[mealIndex];
-    if (!target) throw new Error('INVALID_NUTRITION_CONTEXT');
+    const context = await loadNutritionContext(db, uid);
+    const target = storedMealTarget(claim.storedTargets, slot);
     const deadline = startedAt + 110_000;
     const catalogSession = new CatalogSearchSession(firestoreCatalogReader(db), deadline, 240, 80);
     const foodNames = await resolvePromptFoodNames(db, context.profile, uid);
@@ -247,11 +244,13 @@ export async function requestNutritionMealAlternativeHandler(
       fallbackUsed: fallback, mealSlot: slot } });
     return saved;
   } catch (error) {
+    const contextFailure = nutritionContextFailureReason(error);
     await db.runTransaction(async (tx) => {
       const [lock, rate, budget] = await Promise.all([tx.get(deletionLockRef), tx.get(rateRef), tx.get(budgetRef)]);
       if (lock.exists || !rate.exists || rate.get('activeMealAlternativeRequestId') !== requestId || budget.get('leaseOwner') !== leaseOwner) return;
-      tx.update(budgetRef, { status: 'failed', lastFailureCode: error instanceof GenerationAttemptsExhausted
-        ? error.lastFailureCode : classifyAttemptError(error), updatedAt: Timestamp.now() });
+      tx.update(budgetRef, { status: 'failed', lastFailureCode: contextFailure ? 'INVALID_NUTRITION_CONTEXT'
+        : error instanceof GenerationAttemptsExhausted ? error.lastFailureCode : classifyAttemptError(error),
+        ...(contextFailure ? { lastFailureReason: contextFailure } : {}), updatedAt: Timestamp.now() });
       tx.update(rateRef, { activeMealAlternativeRequestId: null, activeMealAlternativeStartedAt: null,
         updatedAt: Timestamp.now() });
     }).catch(() => undefined);

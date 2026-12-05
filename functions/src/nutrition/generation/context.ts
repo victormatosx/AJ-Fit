@@ -7,6 +7,7 @@ import {
   type NutritionPhysicalContext,
 } from '../shared/types/nutrition';
 import { calculateNutritionTargets } from '../shared/nutrition/engine';
+import { NutritionEngineError, NUTRITION_ENGINE_ERROR_CODES } from '../shared/nutrition/engine/errors';
 
 function validProfile(value: unknown): value is NutritionProfile<Timestamp> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -84,7 +85,9 @@ export function resolveNutritionWeightKg(
   return { weightKg: questionnaireWeightKg, source: 'questionnaire' };
 }
 
-export async function loadGenerationContext(db: Firestore, uid: string, now = new Date()) {
+/** Shared reads and non-energy validation. Alternatives need current restrictions
+ * and physical context, but their energy authority is the saved plan snapshot. */
+export async function loadNutritionContext(db: Firestore, uid: string, now = new Date()) {
   const user = db.collection('users').doc(uid);
   const [profileDoc, nutritionDoc, questionnaireQuery, assessmentQuery, lifecycleDoc] = await Promise.all([
     user.get(), user.collection('nutritionProfile').doc('current').get(),
@@ -127,8 +130,34 @@ export async function loadGenerationContext(db: Firestore, uid: string, now = ne
     workout: { weeklyTrainingFrequency: resolveBackendWorkoutFrequency(program?.data() ?? null, quiz?.days) },
     nutritionProfile: profile,
   };
-  let engine;
-  try { engine = calculateNutritionTargets(input); }
-  catch { throw new HttpsError('failed-precondition', 'INVALID_NUTRITION_CONTEXT'); }
-  return { profile, physical, input, engine, questionnaireVersion: profile.questionnaireVersion };
+  return { profile, physical, input, questionnaireVersion: profile.questionnaireVersion };
+}
+
+/** Full-plan requests/workers retain mandatory calculation and rejection. */
+export async function loadGenerationContext(db: Firestore, uid: string, now = new Date()) {
+  const context = await loadNutritionContext(db, uid, now);
+  try {
+    return { ...context, engine: calculateNutritionTargets(context.input) };
+  } catch (error) {
+    throw new HttpsError('failed-precondition', 'INVALID_NUTRITION_CONTEXT', {
+      reason: error instanceof NutritionEngineError ? error.code : 'INVALID_NUTRITION_CONTEXT',
+    });
+  }
+}
+
+
+const CONTEXT_FAILURE_MESSAGES = [
+  'INVALID_NUTRITION_CONTEXT', 'INVALID_NUTRITION_PROFILE', 'INVALID_PHYSICAL_CONTEXT', 'INVALID_WORKOUT_CONTEXT',
+] as const;
+const CONTEXT_FAILURE_REASONS: readonly string[] = [
+  ...CONTEXT_FAILURE_MESSAGES, ...NUTRITION_ENGINE_ERROR_CODES, 'INVALID_MEAL_TARGET_SNAPSHOT',
+];
+
+/** Only closed reason codes may enter persisted diagnostics. Never copy messages,
+ * physical values, food names or arbitrary provider/Firestore error details. */
+export function nutritionContextFailureReason(error: unknown): string | null {
+  if (!(error instanceof Error) || !CONTEXT_FAILURE_MESSAGES.some(code => code === error.message)) return null;
+  const details: unknown = error instanceof HttpsError ? error.details : null;
+  const reason = details && typeof details === 'object' && 'reason' in details ? details.reason : null;
+  return typeof reason === 'string' && CONTEXT_FAILURE_REASONS.includes(reason) ? reason : error.message;
 }

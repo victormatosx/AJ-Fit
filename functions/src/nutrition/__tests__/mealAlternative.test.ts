@@ -5,7 +5,7 @@ import { OpenAiNutritionProvider, OPENAI_MEAL_ALTERNATIVE_SCHEMA, type MealAlter
 import { validateAndBuildMealAlternative, parseAiMealAlternativeOutput, PlanValidationError } from '../generation/domain';
 import { generateValidatedMealAlternative } from '../generation/alternative';
 import { GenerationAttemptsExhausted } from '../generation/attempts';
-import { recommendedOptionFoodNames } from '../generation/mealAlternativeShared';
+import { recommendedOptionFoodNames, storedMealTarget } from '../generation/mealAlternativeShared';
 import type { NutritionPromptFoodNames } from '../generation/foodNames';
 
 const profile: NutritionProfile = {
@@ -157,5 +157,22 @@ describe('alternative dietary restrictions', () => {
     await expect(generateValidatedMealAlternative(fakeProvider(output(1, 'Tofu'), output(1, 'Tofu'), output(1, 'Tofu')),
       { ...profile, dietaryPattern: 'vegan', excludedAllergens: ['soy'] },
       'lunch', target, [], 'health', noNames, undefined)).rejects.toMatchObject({ code: 'AI_RETRY_EXHAUSTED', lastFailureCode: 'AI_CONTENT_SAFETY_MISMATCH' });
+  });
+});
+
+
+describe('immutable meal target snapshots', () => {
+  it('accepts historical ranges without new trace/version fields', () => {
+    expect(storedMealTarget([target], 'lunch')).toEqual(target);
+    const { fiberG: _fiber, ...legacy } = target;
+    expect(storedMealTarget([legacy], 'lunch')).toEqual(legacy);
+  });
+  it.each([undefined, null, {}, [], [target, target], [{ ...target, kcal: null }],
+    [{ ...target, kcal: { min: 700, target: 600, max: 800 } }],
+    [{ ...target, proteinG: { min: 0, target: NaN, max: 40 } }]])('rejects missing/corrupt snapshots without recalculation: %j', snapshot => {
+    expect(() => storedMealTarget(snapshot, 'lunch')).toThrow('INVALID_NUTRITION_CONTEXT');
+  });
+  it('rejects a slot missing from the saved plan', () => {
+    expect(() => storedMealTarget([target], 'dinner')).toThrow('INVALID_NUTRITION_CONTEXT');
   });
 });

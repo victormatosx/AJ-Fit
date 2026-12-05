@@ -11,7 +11,7 @@ import type { NutritionAiProvider } from '../ai/provider';
 import { deleteUserNutritionResources } from '../../accountDeletion/firestoreCleanup/resources';
 
 describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('meal alternative + plan restore (emulator)', () => {
-  it('generates a validated alternative without touching the original plan, and enforces cooldown/ownership', async () => {
+  it.each(['legacy', 'current', 'catalog'])('uses the saved %s plan target after profile changes, preserving cooldown/ownership', async (version) => {
     const uid = `nutrition-alt-${randomUUID()}`;
     const user = db.collection('users').doc(uid);
     const now = Timestamp.now();
@@ -40,6 +40,8 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('meal alternative + plan r
     const planRef = user.collection('nutritionPlans').doc(planId);
     await planRef.set({
       planId, generationId: planId, status: 'active',
+      versions: { planSchemaVersion: version === 'catalog' ? '3.0.0' : '2.0.0', nutritionEngineVersion: version === 'legacy' ? '1.0.0' : '2.0.0' },
+      engineSnapshot: { output: { ...context.engine, calculationTrace: version === 'legacy' ? {} : context.engine.calculationTrace } },
       meals: [
         { slot: 'breakfast', recommendedOptionId: 'breakfast-1', options: [{ id: 'breakfast-1', foods: [], totals: { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, fiberG: 0 } }] },
         { slot: 'lunch', recommendedOptionId: 'lunch-1', options: [{ id: 'lunch-1',
@@ -62,11 +64,19 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('meal alternative + plan r
       auth: { uid }, data: { requestId: randomUUID(), ...data },
     } as unknown as CallableRequest);
 
+    const before = (await planRef.get()).data();
+    // Current context now requests a deficit, while the stored plan is maintenance.
+    await user.collection('nutritionProfile').doc('current').update({ targetWeightKg: 65, progressionPace: 'gradual', updatedAt: Timestamp.now() });
+    // Rollback uses the goal: change it to create a genuinely different current target.
+    await user.collection('questionnaires').doc('q1').update({ 'answers.goal': 'lose_fat' });
+    expect((await loadGenerationContext(db, uid)).engine.mealTargets[1].kcal.target).toBeLessThan(lunchTarget.kcal.target);
     const firstRequestId = randomUUID();
     const result = await requestNutritionMealAlternativeHandler(
       request({ requestId: firstRequestId, planId, slot: 'lunch' }), db, provider,
     );
     expect(result.recommendedOptionId).toBeTruthy();
+    expect(generateMealAlternative.mock.calls[0][0].target).toEqual(lunchTarget);
+    expect((await planRef.get()).data()).toEqual(before);
     const alternativeDoc = await user.collection('nutritionMealAlternatives').doc(result.alternativeId).get();
     expect(alternativeDoc.get('planId')).toBe(planId);
     expect(alternativeDoc.get('slot')).toBe('lunch');

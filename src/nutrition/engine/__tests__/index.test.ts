@@ -60,7 +60,7 @@ describe('calculateNutritionTargets — golden cases', () => {
     expect(output.macros.carbsG).toBeCloseTo(296.55, 2);
     expect(output.macros.fiberG).toBeCloseTo(32.8944, 3);
     expect(output.mealTargets).toHaveLength(3);
-    expect(output.versions.nutritionEngineVersion).toBe('1.0.0');
+    expect(output.versions.nutritionEngineVersion).toBe('2.0.1-rollback.1');
     expect(output.versions.questionnaireVersion).toBe(1);
   });
 
