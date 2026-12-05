@@ -144,6 +144,6 @@ export async function requestNutritionPlanGenerationHandler(
 }
 
 export const requestNutritionPlanGeneration = onCall(
-  { enforceAppCheck: true, timeoutSeconds: 60, secrets: [REVENUECAT_API_SECRET_KEY] },
+  { enforceAppCheck: true, timeoutSeconds: 60, secrets: [REVENUECAT_API_SECRET_KEY], maxInstances: 3 },
   (request) => requestNutritionPlanGenerationHandler(request),
 );

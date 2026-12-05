@@ -264,6 +264,6 @@ export async function requestNutritionMealAlternativeHandler(
 }
 
 export const requestNutritionMealAlternative = onCall(
-  { enforceAppCheck: true, timeoutSeconds: 120, secrets: [OPENAI_API_KEY] },
+  { enforceAppCheck: true, timeoutSeconds: 120, secrets: [OPENAI_API_KEY], maxInstances: 3 },
   (request) => requestNutritionMealAlternativeHandler(request),
 );
