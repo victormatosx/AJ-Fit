@@ -22,6 +22,10 @@ const MAX_MEAL_SLOTS = 6;
  */
 export function validateNutritionEngineInput(input: NutritionEngineInput): void {
   const { inherited, workout, nutritionProfile } = input;
+  const target = nutritionProfile.targetWeightKg;
+  if (target != null && (typeof target !== 'number' || !Number.isFinite(target) || target <= 0 || target > 500)) {
+    throw new NutritionEngineError('INVALID_TARGET_WEIGHT', 'targetWeightKg must be finite and in (0, 500].');
+  }
 
   if (!Number.isFinite(inherited.currentWeightKg) || inherited.currentWeightKg <= 0) {
     throw new NutritionEngineError('INVALID_WEIGHT', `currentWeightKg must be > 0, got ${inherited.currentWeightKg}`);

@@ -18,6 +18,10 @@ import {
   TOLERANCE_PERCENT,
   TRAINING_SESSION_MET,
   TRAINING_SESSION_MINUTES,
+  TARGET_WEIGHT_EQUALITY_TOLERANCE_KG,
+  TARGET_WEIGHT_DEFAULT_PACE,
+  NUTRITION_ENGINE_VERSION,
+  ENERGY_RULES_VERSION,
 } from '../constants';
 
 /** Regression guard: these TS constants must never silently drift from the closed, cited values in canonical/nutrition_rules.json. */
@@ -107,4 +111,13 @@ describe('engine constants match canonical/nutrition_rules.json exactly', () => 
     expect(TOLERANCE_PERCENT.fat).toBe((rules.tolerances.fat as { percent: number }).percent);
     expect(TOLERANCE_PERCENT.fiber).toBe((rules.tolerances.fiber as { percent: number }).percent);
   });
+});
+
+
+it('versions and target-weight product policy match canonical rules', () => {
+  const canonical = JSON.parse(readFileSync('docs/nutrition/canonical/nutrition_rules.json', 'utf8'));
+  expect(canonical.engine.version).toBe(NUTRITION_ENGINE_VERSION);
+  expect(canonical.engine.energyRulesVersion).toBe(ENERGY_RULES_VERSION);
+  expect(canonical.targetWeightEnergyPolicy.equalityToleranceKg).toBe(TARGET_WEIGHT_EQUALITY_TOLERANCE_KG);
+  expect(canonical.targetWeightEnergyPolicy.missingPaceWithTarget).toBe(TARGET_WEIGHT_DEFAULT_PACE);
 });

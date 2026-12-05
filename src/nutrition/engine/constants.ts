@@ -20,14 +20,12 @@ import type {
 } from '../../types/nutrition';
 
 // ---------------------------------------------------------------------------
-// Versions — `canonical/nutrition_rules.json` only defines one top-level
-// `engine.version` ("1.0.0") today; V1 has no independent versioning for
-// energy/macro/meal-distribution sub-rules yet, so all three share that same
-// value until the canonical file introduces separate ones.
+// Versions — energy direction now prioritizes valid target weight. Macro and
+// distribution formulas retain their original rule versions.
 // ---------------------------------------------------------------------------
 
-export const NUTRITION_ENGINE_VERSION = '1.0.0';
-export const ENERGY_RULES_VERSION = '1.0.0';
+export const NUTRITION_ENGINE_VERSION = '2.0.0';
+export const ENERGY_RULES_VERSION = '2.0.0';
 export const MACRO_RULES_VERSION = '1.0.0';
 export const MEAL_DISTRIBUTION_VERSION = '1.0.0';
 
@@ -91,6 +89,9 @@ export const SURPLUS_PERCENTAGE_BY_PACE = {
 
 /** Fixed, pace-independent — see `goals_and_adjustments.md` §2.1 for why `body_recomposition` does not scale with pace. */
 export const BODY_RECOMPOSITION_DEFICIT_PERCENTAGE = 0.10;
+/** Product rules: inclusive equality band; fallback only with a valid target. */
+export const TARGET_WEIGHT_EQUALITY_TOLERANCE_KG = 0.1;
+export const TARGET_WEIGHT_DEFAULT_PACE = 'gradual' as const;
 
 // ---------------------------------------------------------------------------
 // Safety — calorie floor (`canonical/nutrition_rules.json` `safety.minimumCaloriesBySex`)

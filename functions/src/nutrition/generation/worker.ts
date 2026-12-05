@@ -10,7 +10,7 @@ import { logInfo, logWarn } from '../../lib/logger';
 import { OPENAI_API_KEY, PROMPT_VERSION, AI_SCHEMA_VERSION, NUTRITION_AI_MODELS, FOOD_CATALOG_VERSION_PLACEHOLDER, MAX_AI_CALLS } from '../ai/config';
 import { OpenAiNutritionProvider, type NutritionAiProvider } from '../ai/provider';
 import { classifyAttemptError, generateValidatedPlan, GenerationAttemptsExhausted, type AttemptCode } from './attempts';
-import { loadGenerationContext } from './context';
+import { loadGenerationContext, nutritionContextFailureReason } from './context';
 import { requireNutritionGenerationRollout } from './rollout';
 import { resolvePromptFoodNames } from './foodNames';
 import { recordAiOperation } from './operations';
@@ -24,6 +24,7 @@ type FinalCode = AttemptCode | 'FEATURE_DISABLED'
   | 'INVALID_NUTRITION_CONTEXT' | 'ACCOUNT_INACTIVE' | 'AI_PROVIDER_ERROR' | 'AI_DETERMINISTIC_SAFETY_BLOCKED';
 
 function errorCode(error: unknown): FinalCode {
+  if (nutritionContextFailureReason(error)) return 'INVALID_NUTRITION_CONTEXT';
   if (error instanceof GenerationAttemptsExhausted) return error.code;
   if (error instanceof Error && ['NUTRITION_GENERATION_DISABLED',
     'INVALID_NUTRITION_CONTEXT', 'ACCOUNT_INACTIVE', 'AI_PROVIDER_ERROR'].includes(error.message)) {
@@ -49,13 +50,14 @@ async function claim(db: Firestore, ref: DocumentReference, now: Timestamp, leas
   });
 }
 
-async function fail(db: Firestore, ref: DocumentReference, code: FinalCode, leaseOwner: string, lastFailureCode?: AttemptCode): Promise<void> {
+async function fail(db: Firestore, ref: DocumentReference, code: FinalCode, leaseOwner: string, lastFailureCode?: AttemptCode | 'INVALID_NUTRITION_CONTEXT', failureReason?: string): Promise<void> {
   const uid = ref.parent.parent!.id;
   const rate = db.collection('nutritionRateLimits').doc(uid);
   await db.runTransaction(async (tx) => {
     const [job, limit] = await Promise.all([tx.get(ref), tx.get(rate)]);
     if (!job.exists || job.get('status') === 'completed' || job.get('leaseOwner') !== leaseOwner) return;
-    tx.update(ref, { status: 'failed', errorCode: code, ...(lastFailureCode ? { lastFailureCode } : {}), completedAt: Timestamp.now(), leaseUntil: null,
+    tx.update(ref, { status: 'failed', errorCode: code, ...(lastFailureCode ? { lastFailureCode } : {}),
+      ...(failureReason ? { lastFailureReason: failureReason } : {}), completedAt: Timestamp.now(), leaseUntil: null,
       nextAttemptAt: null });
     if (limit.get('activeGenerationId') === ref.id) tx.update(rate, { activeGenerationId: null, updatedAt: Timestamp.now() });
   });
@@ -181,8 +183,9 @@ export async function processNutritionGenerationJob(
         } });
         return true;
   } catch (error) {
+    const contextFailure = nutritionContextFailureReason(error);
     logWarn('nutrition.generation', 'job_stage_failed', { generationId, stage,
-      failureCode: errorCode(error), durationMs: Date.now() - operationStartedAt });
+      failureCode: errorCode(error), ...(contextFailure ? { failureReason: contextFailure } : {}), durationMs: Date.now() - operationStartedAt });
     if (error instanceof NutritionLeaseLost) return false;
     const transientCode = typeof error === 'object' && error !== null && 'code' in error
       ? (error as { code: unknown }).code : null;
@@ -191,8 +194,9 @@ export async function processNutritionGenerationJob(
       return false; // lease expiry lets the scheduler resume the same job
     }
     const code = errorCode(error);
-    await fail(db, ref, code, leaseOwner, error instanceof GenerationAttemptsExhausted ? error.lastFailureCode
-      : code === 'AI_DETERMINISTIC_SAFETY_BLOCKED' ? 'AI_SAFETY_VALIDATION_FAILED' : undefined);
+    await fail(db, ref, code, leaseOwner, contextFailure ? 'INVALID_NUTRITION_CONTEXT'
+      : error instanceof GenerationAttemptsExhausted ? error.lastFailureCode
+      : code === 'AI_DETERMINISTIC_SAFETY_BLOCKED' ? 'AI_SAFETY_VALIDATION_FAILED' : undefined, contextFailure ?? undefined);
     await trackNutritionBackendEvent({ name: 'nutrition_generation_failed', properties: {
       durationBucket: durationBucket(Date.now() - operationStartedAt),
       retryCountBucket: countBucket(Math.max(0, observedAttempt - 1)),

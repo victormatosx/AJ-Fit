@@ -7,7 +7,7 @@ import { db as defaultDb } from '../../lib/firebaseAdmin';
 import { logInfo, logWarn } from '../../lib/logger';
 import { requireAuth, requireVerifiedEmailForPrivateAccess } from '../../lib/auth';
 import { requireActiveAccount } from '../../accountDeletion/activeAccountGuard';
-import { loadGenerationContext } from './context';
+import { loadGenerationContext, nutritionContextFailureReason } from './context';
 import { onboardingAutomaticGenerationEnabled } from '../shared/nutrition/rolloutCore';
 import { requireNutritionGenerationRollout } from './rollout';
 
@@ -137,7 +137,8 @@ export async function requestNutritionPlanGenerationHandler(
   } catch (error) {
     logWarn('nutrition.generation', 'request_failed', { operationId, stage, durationMs: Date.now() - started,
       failureCode: error instanceof HttpsError ? error.code : 'internal',
-      failureReason: error instanceof HttpsError && /^[A-Z_]{1,80}$/.test(error.message) ? error.message : null });
+      failureReason: nutritionContextFailureReason(error)
+        ?? (error instanceof HttpsError && /^[A-Z_]{1,80}$/.test(error.message) ? error.message : null) });
     throw error;
   }
 }

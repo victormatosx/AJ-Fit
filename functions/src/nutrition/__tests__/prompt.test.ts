@@ -115,3 +115,13 @@ describe('supplement selection is separate from backend verification and indepen
     expect(unrestricted.wheyAccepted).toBe(true);
   });
 });
+
+
+describe('deterministic energy authority', () => {
+  it('does not let creator/reviewer infer a new direction from a conflicting goal', () => {
+    expect(FULL_PLAN_SYSTEM_PROMPT).toContain('target-weight priority');
+    expect(FULL_PLAN_SYSTEM_PROMPT).toContain('muscle-gain goal can legitimately have deficit targets');
+    expect(MEAL_ALTERNATIVE_SYSTEM_PROMPT).toContain('saved meal target is authoritative');
+    expect(REVIEW_SYSTEM_PROMPT).toContain('never reject solely because a goal such as muscle gain has deficit targets');
+  });
+});

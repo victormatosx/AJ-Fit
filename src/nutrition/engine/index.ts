@@ -18,8 +18,9 @@ import {
   MACRO_RULES_VERSION,
   MEAL_DISTRIBUTION_VERSION,
   NUTRITION_ENGINE_VERSION,
+  TARGET_WEIGHT_EQUALITY_TOLERANCE_KG,
 } from './constants';
-import { calculateEnergyTarget } from './calculateEnergyTarget';
+import { calculateEnergyTarget, resolveEnergyAdjustment } from './calculateEnergyTarget';
 import { calculateFiberG } from './calculateFiber';
 import { calculateMacros } from './calculateMacros';
 import { calculateRmr } from './calculateRmr';
@@ -70,10 +71,12 @@ export function calculateNutritionTargets(input: NutritionEngineInput): Nutritio
     inherited.currentWeightKg,
   );
 
-  const { targetKcal, safetyClampApplied } = calculateEnergyTarget(
+  const decision = resolveEnergyAdjustment(goalCategory, inherited.currentWeightKg,
+    nutritionProfile.targetWeightKg, nutritionProfile.progressionPace);
+  const { targetKcal, safetyClampApplied, preClampTargetKcal } = calculateEnergyTarget(
     tdeeKcal,
-    goalCategory,
-    nutritionProfile.progressionPace,
+    decision.energyCategory,
+    decision.effectivePace,
     inherited.sex,
   );
 
@@ -103,6 +106,17 @@ export function calculateNutritionTargets(input: NutritionEngineInput): Nutritio
       weeklyTrainingFrequency: workout.weeklyTrainingFrequency,
       resolvedGoalCategory: goalCategory,
       progressionPaceUsed: nutritionProfile.progressionPace ?? null,
+      energyDecisionSource: decision.source,
+      targetWeightKg: nutritionProfile.targetWeightKg ?? null,
+      weightDeltaKg: nutritionProfile.targetWeightKg == null ? null
+        : Number((nutritionProfile.targetWeightKg - inherited.currentWeightKg).toFixed(9)),
+      weightComparisonToleranceKg: TARGET_WEIGHT_EQUALITY_TOLERANCE_KG,
+      requestedEnergyDirection: decision.requestedDirection,
+      energyAdjustmentCategory: decision.energyCategory,
+      effectiveProgressionPace: decision.paceSource === 'not_applicable' ? null : decision.effectivePace ?? null,
+      paceSource: decision.paceSource,
+      preClampTargetKcal,
+      effectiveEnergyDirection: targetKcal === tdeeKcal ? 'maintenance' : targetKcal > tdeeKcal ? 'surplus' : 'deficit',
       rmrKcal,
       tdeeKcal,
     },

@@ -4,11 +4,15 @@ import {
   DEFICIT_PERCENTAGE_BY_PACE,
   MINIMUM_CALORIES_BY_SEX,
   SURPLUS_PERCENTAGE_BY_PACE,
+  TARGET_WEIGHT_EQUALITY_TOLERANCE_KG,
+  TARGET_WEIGHT_DEFAULT_PACE,
 } from './constants';
 import { NutritionEngineError } from './errors';
+import { NUTRITION_PROGRESSION_PACES } from '../../types/nutrition';
 
 export interface EnergyTargetResult {
   targetKcal: number;
+  preClampTargetKcal: number;
   safetyClampApplied: boolean;
 }
 
@@ -31,7 +35,7 @@ export function calculateEnergyTarget(
   const safetyClampApplied = preClampKcal < floorKcal;
   const targetKcal = safetyClampApplied ? floorKcal : preClampKcal;
 
-  return { targetKcal, safetyClampApplied };
+  return { targetKcal, safetyClampApplied, preClampTargetKcal: preClampKcal };
 }
 
 function applyGoalAdjustment(
@@ -67,4 +71,46 @@ function requirePace(
     );
   }
   return pace;
+}
+
+export type EnergyDirection = 'deficit' | 'surplus' | 'maintenance';
+export interface EnergyAdjustmentDecision {
+  source: 'goal' | 'target_weight';
+  requestedDirection: EnergyDirection;
+  energyCategory: NutritionGoalCategory;
+  effectivePace: NutritionProgressionPace | undefined;
+  paceSource: 'profile' | 'default' | 'not_applicable';
+}
+
+/** Target weight controls energy only; never replace the strategy used for protein.
+ * Input validation belongs to validateNutritionEngineInput. No-target preserves
+ * the original category and pace, including its original missing-pace error. */
+export function resolveEnergyAdjustment(
+  strategy: NutritionGoalCategory, currentWeightKg: number,
+  targetWeightKg: number | null | undefined, pace: NutritionProgressionPace | undefined,
+): EnergyAdjustmentDecision {
+  const source = targetWeightKg == null ? 'goal' : 'target_weight';
+  let energyCategory = strategy;
+  if (targetWeightKg != null) {
+    // Normalize subtraction noise at the inclusive +/-0.1 kg boundary without
+    // rounding the physical weight used by RMR, TDEE or macros.
+    const delta = Number((targetWeightKg - currentWeightKg).toFixed(9));
+    energyCategory = Math.abs(delta) <= TARGET_WEIGHT_EQUALITY_TOLERANCE_KG ? 'maintenance'
+      : delta > 0 ? 'muscle_gain'
+      : strategy === 'body_recomposition' ? 'body_recomposition' : 'weight_loss';
+    if (pace !== undefined && !NUTRITION_PROGRESSION_PACES.includes(pace)) {
+      throw new NutritionEngineError('INVALID_PROGRESSION_PACE', 'Invalid progression pace.');
+    }
+  }
+  const needsPace = energyCategory === 'weight_loss' || energyCategory === 'muscle_gain';
+  const effectivePace = source === 'target_weight'
+    ? needsPace ? pace ?? TARGET_WEIGHT_DEFAULT_PACE : undefined
+    : pace;
+  return {
+    source, energyCategory, effectivePace,
+    requestedDirection: energyCategory === 'maintenance' ? 'maintenance'
+      : energyCategory === 'muscle_gain' ? 'surplus' : 'deficit',
+    paceSource: !needsPace ? 'not_applicable'
+      : pace !== undefined ? 'profile' : source === 'target_weight' ? 'default' : 'not_applicable',
+  };
 }

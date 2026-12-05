@@ -119,3 +119,20 @@ Persistir no mínimo:
 - `foodCatalogVersion`.
 
 Esses seis campos formam `NutritionEngineRuleVersions` e vivem dentro de `engineSnapshot` do plano persistido — **não** dentro do objeto `versions` de nível superior, que segue `canonical/meal_plan_schema.json` (`additionalProperties: false`, 5 campos de base + `promptVersion`, obrigatório nos planos gerados pela implementação V1). Ver `07_backend/firestore_schema.md` §3.3 para a decisão completa.
+
+
+## Regra energética 2.0.0 — prioridade do peso-alvo
+
+`resolveGoalCategory` continua resolvendo a estratégia nutricional original.
+`resolveEnergyAdjustment`, em `calculateEnergyTarget.ts`, resolve separadamente
+origem, direção, categoria exclusivamente energética e ritmo efetivo.
+As regras aprovadas estão em `canonical/nutrition_rules.json.targetWeightEnergyPolicy`.
+RMR, TDEE, macros, distribuição, restrições e tolerâncias mantêm suas fórmulas.
+
+O `calculationTrace` preserva campos antigos e acrescenta `energyDecisionSource`,
+`targetWeightKg`, `weightDeltaKg`, `weightComparisonToleranceKg`,
+`requestedEnergyDirection`, `energyAdjustmentCategory`, `effectiveProgressionPace`,
+`paceSource`, `preClampTargetKcal` e `effectiveEnergyDirection` após o piso.
+`resolvedGoalCategory` mantém o significado de estratégia original.
+Snapshots históricos sem novos campos continuam legíveis e imutáveis.
+A persistência usa o mesmo snapshot/documento e as mesmas operações existentes.

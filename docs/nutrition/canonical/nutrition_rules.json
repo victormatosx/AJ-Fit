@@ -5,7 +5,10 @@
   "closedConstantsResearchedAt": "2026-10-08",
   "closedConstantsNote": "Values marked CLOSED_V1_RESEARCH_BACKED are closed for V1 implementation based on peer-reviewed/consensus sports-nutrition literature (sources inline). They are product guardrails for a generalist consumer app, deliberately on the conservative end of the literature-supported range — not a clinical prescription, and not a substitute for the professional nutrition review still tracked in README.md §21/§24 before a production launch claim.",
   "engine": {
-    "version": "1.0.0",
+    "version": "2.0.0",
+    "energyRulesVersion": "2.0.0",
+    "macroRulesVersion": "1.0.0",
+    "mealDistributionVersion": "1.0.0",
     "deterministic": true,
     "activePlanRecalculationOnWeightChange": false,
     "newGenerationRequiredForRecalculation": true
@@ -46,6 +49,19 @@
         "source": "kcal/min = METs * 3.5 * weightKg / 200 is the standard ACSM metabolic equation for converting METs to energy expenditure (American College of Sports Medicine, 'ACSM's Guidelines for Exercise Testing and Prescription'). MET value of 5.0 is the midpoint of resistance training intensities in the Compendium of Physical Activities (Ainsworth BE, et al. 'Compendium of Physical Activities.' Med Sci Sports Exerc. 2011;43(8):1575-1581 — lists resistance training at 3.5 METs for moderate effort and 6.0 METs for vigorous effort). 50 minutes is a V1 flat assumption for an average AJ Fit training session (the app's own session duration options are 30/45/60/90 minutes; 50 is a reasonable blended midpoint), since Nutrition's input contract intentionally does not read per-session duration/intensity (10_integrations/workout_integration.md) to avoid coupling to Treino's live state."
       }
     }
+  },
+  "targetWeightEnergyPolicy": {
+    "source": "Product decision approved 2026-12-04; not a clinical recommendation",
+    "validRangeKg": { "exclusiveMin": 0, "inclusiveMax": 500 },
+    "priority": "valid_target_weight_then_existing_goal_logic",
+    "equalityToleranceKg": 0.1,
+    "comparisonDeltaDecimalPlaces": 9,
+    "missingPaceWithTarget": "gradual",
+    "preserveRecompositionDeficitWhenTargetIsLower": true,
+    "proteinStrategy": "original_resolved_goal_category",
+    "safetyFloorOverridesRequestedDirection": true,
+    "existingValidatorTolerancesUnchanged": true,
+    "mealAlternativesUseStoredSnapshotTargets": true
   },
   "goals": {
     "allowed": [

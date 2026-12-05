@@ -70,7 +70,7 @@ Perda de peso usa déficit percentual.
 
 Ganho de massa usa superávit percentual.
 
-A magnitude depende da velocidade escolhida:
+Sem peso-alvo, a magnitude depende da velocidade escolhida:
 
 - gradual;
 - moderate;
@@ -94,9 +94,34 @@ Regra fechada: déficit fixo de **10% do TDEE**, independente do pace selecionad
 
 O peso-alvo é opcional.
 
-Na V1 ele funciona como contexto e métrica de produto.
+A partir do motor/energia 2.0.0, o alvo válido tem prioridade sobre o objetivo
+na direção energética. Usa o mesmo peso atual já resolvido para RMR/TDEE.
 
-Ele não autoriza estratégias mais agressivas nem altera sozinho as fórmulas do engine.
+- Diferença alvo − atual menor que −0,1 kg: déficit.
+- Diferença maior que +0,1 kg: superávit.
+- Diferença dentro de ±0,1 kg (inclusive): manutenção.
+
+A diferença é normalizada a nove casas decimais somente para eliminar ruído
+numérico na comparação; os pesos usados nas fórmulas não são arredondados.
+Alvo ausente (`null`/omitido) mantém integralmente as regras e erros anteriores.
+Alvo inválido é rejeitado, nunca convertido em ausência (finito, >0 e <=500 kg).
+
+Déficits preservam 10/15/20% e superávits 5/10/15% por ritmo. A recomposição
+com alvo inferior preserva déficit fixo de 10%, independente do ritmo.
+Somente com alvo válido, ritmo ausente usa gradual quando necessário.
+A estratégia de proteína continua derivada do objetivo original; gordura,
+carboidratos e fibra usam as mesmas fórmulas com a nova meta calórica.
+Objetivos ambíguos ainda exigem categoria complementar para essa estratégia.
+
+O piso calórico prevalece sobre a direção solicitada, que pode não ser atingida.
+As tolerâncias atuais dos validadores permanecem inalteradas: não garantem piso
+absoluto nem direção em cada total alimentar aprovado. Macros inviáveis continuam
+produzindo erro, sem alterar silenciosamente a estratégia.
+
+Ao alcançar/ultrapassar o alvo, a comparação só muda na próxima geração.
+Snapshots/dietas existentes não são recalculados. Substituições usam a meta salva
+da refeição, inclusive em planos antigos; snapshot necessário ausente ou inválido
+impede a substituição, sem recorrer ao contexto energético atual.
 
 ## 4. Mudança de peso
 
