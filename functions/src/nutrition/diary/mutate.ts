@@ -326,4 +326,4 @@ export async function mutateNutritionDiaryV1Handler(request: CallableRequest, db
     return { ...result, replayed: false };
   });
 }
-export const mutateNutritionDiaryV1 = onCall({ enforceAppCheck: true, timeoutSeconds: 60 }, request => mutateNutritionDiaryV1Handler(request));
+export const mutateNutritionDiaryV1 = onCall({ enforceAppCheck: true, timeoutSeconds: 60, maxInstances: 3 }, request => mutateNutritionDiaryV1Handler(request));

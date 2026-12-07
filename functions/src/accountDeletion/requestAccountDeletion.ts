@@ -328,6 +328,6 @@ export async function handleRequestAccountDeletion(
 }
 
 export const requestAccountDeletion = onCall(
-  { secrets: REQUEST_ACCOUNT_DELETION_SECRETS, enforceAppCheck: true },
+  { secrets: REQUEST_ACCOUNT_DELETION_SECRETS, enforceAppCheck: true, maxInstances: 3 },
   (request: CallableRequest) => handleRequestAccountDeletion(request),
 );

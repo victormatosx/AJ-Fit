@@ -101,6 +101,7 @@ export const onAccountDeletionRequested = onDocumentCreated(
     secrets: REQUEST_ACCOUNT_DELETION_SECRETS,
     retry: true,
     timeoutSeconds: 300,
+    maxInstances: 3,
   },
   async (event) => {
     await handleAccountDeletionRequested(event.params.deletionId);

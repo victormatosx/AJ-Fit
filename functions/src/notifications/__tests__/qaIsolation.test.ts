@@ -30,7 +30,7 @@ describe('QA preview isolation boundaries', () => {
   it('keeps App Check enforced and accepts no arbitrary target or display copy', () => {
     const index = read('functions/src/index.ts');
     const handler = read('functions/src/notifications/qaDispatch.ts');
-    expect(index).toMatch(/dispatchTestNotification = onCall\(\s*\{ enforceAppCheck: true \}/);
+    expect(index).toMatch(/dispatchTestNotification = onCall\(\s*\{ enforceAppCheck: true[^}]*\}/);
     expect(handler).toContain("'notificationType,qaRequestId'");
     expect(handler).not.toContain('targetUid');
     expect(handler).not.toContain('expoPushToken');

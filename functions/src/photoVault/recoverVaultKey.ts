@@ -88,6 +88,6 @@ export async function handleRecoverVaultKey(
 }
 
 export const recoverVaultKey = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   handleRecoverVaultKey,
 );

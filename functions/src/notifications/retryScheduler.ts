@@ -106,7 +106,7 @@ export async function runDispatchRetries(
 }
 
 export const retryNotificationDispatches = onSchedule(
-  { schedule: 'every 5 minutes', timeoutSeconds: 180 },
+  { schedule: 'every 5 minutes', timeoutSeconds: 180, maxInstances: 3 },
   async () => {
     const result = await runDispatchRetries();
     logInfo(SCOPE, 'retry_batch_complete', {

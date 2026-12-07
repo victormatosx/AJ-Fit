@@ -183,7 +183,7 @@ describe('Photo Vault backend foundation — Phase 3 structural guarantees', () 
   it('enforces App Check on every Support V2 mobile mutation while admin handlers re-authorize server-side', () => {
     const source = readCode('src/index.ts');
     for (const name of ['prepareSupportAttachmentUpload', 'createSupportCase', 'sendSupportChatMessage', 'markSupportMessageRead', 'getSupportAttachmentAccess']) {
-      expect(source).toMatch(new RegExp(`export const ${name} = onCall\\(\\s*\\{ enforceAppCheck: true \\}`));
+      expect(source).toMatch(new RegExp(`export const ${name} = onCall\\(\\s*\\{ enforceAppCheck: true[^}]*\\}`));
     }
     const implementation = readCode('src/supportV2/supportV2.ts');
     expect(implementation).toContain('requireAdminUid(request)');

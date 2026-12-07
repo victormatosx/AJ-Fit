@@ -103,6 +103,6 @@ export async function handleCreateVault(
 }
 
 export const createVault = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   handleCreateVault,
 );

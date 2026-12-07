@@ -27,7 +27,7 @@ export function aiAlertCodes(metrics: ReturnType<typeof buildAiMetricsByOperatio
 }
 
 export const monitorNutritionAiOperations = onSchedule(
-  { schedule: 'every 15 minutes', timeZone: 'Etc/UTC', timeoutSeconds: 120 },
+  { schedule: 'every 15 minutes', timeZone: 'Etc/UTC', timeoutSeconds: 120, maxInstances: 3 },
   async () => {
     const since = Timestamp.fromMillis(Date.now() - AI_ALERT_WINDOW_MS);
     const snapshot = await db.collection('nutritionAiOperations')

@@ -166,6 +166,7 @@ export const cleanupPendingAccountDeletions = onSchedule(
     // Apple `PROVIDER_REVOCATION` sub-step can complete during
     // reconciliation exactly as it does during the original request flow.
     secrets: REQUEST_ACCOUNT_DELETION_SECRETS,
+    maxInstances: 3,
   },
   async (_event: ScheduledEvent) => {
     await runReconciliationBatch();

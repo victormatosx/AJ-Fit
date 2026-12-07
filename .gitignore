@@ -71,3 +71,7 @@ perf-runs/
 /scripts/nutrition/sources/off-brazil-csv.jsonl
 /scripts/nutrition/sources/*.checkpoint.json
 .streak-test-scratch/
+
+# Local-only rollback evidence from production deploys (Cloud Functions/
+# Firestore Rules snapshots before/after) — never committed, no secrets.
+.deploy-rollback-evidence/

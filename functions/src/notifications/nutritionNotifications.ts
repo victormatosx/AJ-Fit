@@ -168,7 +168,7 @@ export async function dispatchNutritionPlanReady(
 }
 
 export const onNutritionGenerationCompleted = onDocumentUpdated(
-  { document: 'users/{uid}/nutritionGenerationJobs/{generationId}', retry: true },
+  { document: 'users/{uid}/nutritionGenerationJobs/{generationId}', retry: true, maxInstances: 3 },
   async (event) => {
     if (event.data?.before.get('status') === 'completed'
       || event.data?.after.get('status') !== 'completed') return;

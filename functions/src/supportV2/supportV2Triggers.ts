@@ -81,6 +81,7 @@ export const onSupportAdminMessageCreated = onDocumentCreated(
   {
     document: `${SUPPORT_CASES_COLLECTION}/{caseId}/messages/{messageId}`,
     retry: true,
+    maxInstances: 3,
   },
   async (event: FirestoreEvent<QueryDocumentSnapshot | undefined, { caseId: string; messageId: string }>) => {
     if (!event.data) return;

@@ -91,6 +91,6 @@ export async function cleanupSupportV2Core(now: Timestamp = Timestamp.now()): Pr
 }
 
 export const cleanupSupportV2 = onSchedule(
-  { schedule: 'every 60 minutes', timeZone: 'UTC', timeoutSeconds: 540, memory: '512MiB' },
+  { schedule: 'every 60 minutes', timeZone: 'UTC', timeoutSeconds: 540, memory: '512MiB', maxInstances: 3 },
   async () => cleanupSupportV2Core(),
 );

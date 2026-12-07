@@ -253,7 +253,7 @@ export async function runDailyWorkoutNotificationScheduler(
  * :30/:45 zones) inside the two-hour 08:00–10:00 local product window.
  */
 export const evaluateDailyWorkoutNotifications = onSchedule(
-  { schedule: '0 * * * *', timeZone: 'Etc/UTC', timeoutSeconds: 540 },
+  { schedule: '0 * * * *', timeZone: 'Etc/UTC', timeoutSeconds: 540, maxInstances: 3 },
   async () => {
     await runDailyWorkoutNotificationScheduler();
   },

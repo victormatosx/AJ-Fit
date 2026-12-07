@@ -146,6 +146,6 @@ export async function handleConfirmCommercialGate(
 }
 
 export const confirmCommercialGate = onCall(
-  { secrets: [REVENUECAT_API_SECRET_KEY], enforceAppCheck: true },
+  { secrets: [REVENUECAT_API_SECRET_KEY], enforceAppCheck: true, maxInstances: 3 },
   handleConfirmCommercialGate,
 );

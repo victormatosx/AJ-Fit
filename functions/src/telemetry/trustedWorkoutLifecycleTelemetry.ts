@@ -160,7 +160,7 @@ export async function emitTrustedWorkoutLifecycleTelemetry(
 }
 
 export const onTrustedWorkoutLifecycleEventCreated = onDocumentCreated(
-  'users/{uid}/workoutLifecycleEvents/{eventId}',
+  { document: 'users/{uid}/workoutLifecycleEvents/{eventId}', maxInstances: 3 },
   async (event) => {
     const snapshot = event.data;
     if (!snapshot) return;

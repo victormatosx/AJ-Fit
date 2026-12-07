@@ -106,7 +106,7 @@ import {
  * secret is confirmed configured.
  */
 export const revenueCatWebhook = onRequest(
-  { secrets: [REVENUECAT_WEBHOOK_SECRET, REVENUECAT_API_SECRET_KEY] },
+  { secrets: [REVENUECAT_WEBHOOK_SECRET, REVENUECAT_API_SECRET_KEY], maxInstances: 3 },
   handleRevenueCatWebhook,
 );
 
@@ -121,7 +121,7 @@ export const revenueCatWebhook = onRequest(
  * handler's Auth, authorization and request/response contract stay unchanged.
  */
 export const validatePromoCode = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   validatePromoCodeHandler,
 );
 
@@ -132,19 +132,19 @@ export const validatePromoCode = onCall(
  * from `couponRedemptions/{uid}` by the backend.
  */
 export const authorizePromoPurchase = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   authorizePromoPurchaseHandler,
 );
 
 /** PII-free operational lifecycle telemetry, authenticated and attested. */
 export const recordWorkoutLifecycleTelemetry = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   recordWorkoutLifecycleTelemetryHandler,
 );
 
 /** Short-lived, one-operation authority grant for semantically validated lifecycle mutations. */
 export const authorizeWorkoutLifecycleMutation = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   authorizeWorkoutLifecycleMutationHandler,
 );
 
@@ -162,7 +162,7 @@ export const authorizeWorkoutLifecycleMutation = onCall(
  * initialized lifecycle).
  */
 export const initializeWorkoutProgramV127 = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   initializeWorkoutProgramV127Handler,
 );
 
@@ -178,7 +178,7 @@ export const initializeWorkoutProgramV127 = onCall(
  * already-initialized/legacy lifecycle needing MIGRATE instead).
  */
 export const installActiveWorkoutProgram = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   installActiveWorkoutProgramHandler,
 );
 
@@ -190,7 +190,7 @@ export const installActiveWorkoutProgram = onCall(
  * candidate the manual resolver would reject.
  */
 export const applyExerciseSubstitution = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   applyExerciseSubstitutionHandler,
 );
 
@@ -209,7 +209,7 @@ export const completeWorkoutCardio = onCall(
 
 /** Atomic durable boundary for cardio (when prescribed), Execution and Schedule. */
 export const finalizeWorkoutSession = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   finalizeWorkoutSessionHandler,
 );
 
@@ -259,18 +259,18 @@ export { onTrustedWorkoutLifecycleEventCreated };
  * fields, create/update/activate split, and why `couponRedemptions` is
  * never touched here).
  */
-export const adminListPromoCodes = onCall(adminListPromoCodesHandler);
-export const adminCreatePromoCode = onCall(adminCreatePromoCodeHandler);
-export const adminUpdatePromoCode = onCall(adminUpdatePromoCodeHandler);
-export const adminSetPromoCodeActive = onCall(adminSetPromoCodeActiveHandler);
+export const adminListPromoCodes = onCall({ maxInstances: 3 }, adminListPromoCodesHandler);
+export const adminCreatePromoCode = onCall({ maxInstances: 3 }, adminCreatePromoCodeHandler);
+export const adminUpdatePromoCode = onCall({ maxInstances: 3 }, adminUpdatePromoCodeHandler);
+export const adminSetPromoCodeActive = onCall({ maxInstances: 3 }, adminSetPromoCodeActiveHandler);
 
 /**
  * Read-only user-management surface for ajfit-admin. Firestore Rules remain
  * owner-only for users: every request is authorized again on the backend and
  * reads Auth/Firestore through the Admin SDK. No mutation endpoint is exposed.
  */
-export const adminListUsers = onCall(adminListUsersHandler);
-export const adminGetUser = onCall(adminGetUserHandler);
+export const adminListUsers = onCall({ maxInstances: 3 }, adminListUsersHandler);
+export const adminGetUser = onCall({ maxInstances: 3 }, adminGetUserHandler);
 
 /**
  * Backend authority for `users/{uid}.metadata.accountClass` (QA/Sandbox vs
@@ -306,17 +306,17 @@ export const adminSetAccountClass = onCall(adminSetAccountClassHandler);
  * fixed here (which would be a behavior change outside this task's scope).
  */
 export const adminGrantFreeAccess = onCall(
-  { secrets: [REVENUECAT_ADMIN_GRANTS_API_KEY] },
+  { secrets: [REVENUECAT_ADMIN_GRANTS_API_KEY], maxInstances: 3 },
   adminGrantFreeAccessHandler,
 );
 export const adminRevokeFreeAccess = onCall(
-  { secrets: [REVENUECAT_ADMIN_GRANTS_API_KEY] },
+  { secrets: [REVENUECAT_ADMIN_GRANTS_API_KEY], maxInstances: 3 },
   adminRevokeFreeAccessHandler,
 );
 
 /** Commercial intelligence over the existing promo attribution + subscription mirrors. */
-export const adminListCoupons = onCall(adminListCouponsHandler);
-export const adminGetCoupon = onCall(adminGetCouponHandler);
+export const adminListCoupons = onCall({ maxInstances: 3 }, adminListCouponsHandler);
+export const adminGetCoupon = onCall({ maxInstances: 3 }, adminGetCouponHandler);
 
 // Only authenticated, policy-enforcing Photo Vault callables are exported.
 // The KMS wrap/unwrap layer stays internal and has no endpoint of its own.
@@ -393,7 +393,7 @@ export const releasePushDevice = onCall(
  * notification API and accepts no target, title, body, category or data.
  */
 export const dispatchTestNotification = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   dispatchTestNotificationHandler,
 );
 export const adminSaveCampaign = onCall(adminSaveCampaignHandler);
@@ -418,7 +418,7 @@ export const createSupportCase = onCall(
   createSupportCaseHandler,
 );
 export const sendSupportChatMessage = onCall(
-  { enforceAppCheck: true },
+  { enforceAppCheck: true, maxInstances: 3 },
   sendSupportChatMessageHandler,
 );
 export const markSupportMessageRead = onCall(
@@ -433,10 +433,10 @@ export const getSupportAttachmentAccess = onCall(
 // Admin Web does not have App Check configured yet; every handler performs a
 // fresh server-side role check. Enable enforcement only after a web provider
 // is rolled out, otherwise the existing panel would be locked out.
-export const adminReplyAndCloseSupportCase = onCall(adminReplyAndCloseSupportCaseHandler);
+export const adminReplyAndCloseSupportCase = onCall({ maxInstances: 3 }, adminReplyAndCloseSupportCaseHandler);
 export const adminStartSupportChat = onCall(adminStartSupportChatHandler);
 export const adminCloseSupportChat = onCall(adminCloseSupportChatHandler);
-export const adminSendSupportChatMessage = onCall(adminSendSupportChatMessageHandler);
+export const adminSendSupportChatMessage = onCall({ maxInstances: 3 }, adminSendSupportChatMessageHandler);
 export const adminGetSupportAttachmentAccess = onCall(adminGetSupportAttachmentAccessHandler);
 // Admin Web's own attachment-staging entry point: the mobile
 // prepareSupportAttachmentUpload above requires App Check, which Admin Web
