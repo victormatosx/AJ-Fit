@@ -42,9 +42,7 @@ describe('EditProfileScreen — draft resets explicitly per session, not via unm
     for (const setter of [
       'setName(savedName)',
       'setPendingPhoto(undefined)',
-      'setBirthDay(initialDate.day)',
-      'setBirthMonth(initialDate.month)',
-      'setBirthYear(initialDate.year)',
+      'setBirthDate(savedBirthDate)',
       'setHeightCmText(',
       'setHeightFeetText(',
       'setHeightInchesText(',

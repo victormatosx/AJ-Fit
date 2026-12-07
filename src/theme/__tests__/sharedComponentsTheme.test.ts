@@ -53,6 +53,9 @@ const PHASE_4_THEME_AWARE_AREAS = [
 ] as const;
 
 const PHASE_5_THEME_AWARE_AREAS = [
+  'src/screens/onboarding/AjFitProgressInterstitialScreen.tsx',
+  'src/screens/onboarding/GuidedWorkoutInterstitialScreen.tsx',
+  'src/screens/onboarding/EvolutionInterstitialScreen.tsx',
   'src/screens/ProfileScreen.tsx',
   'src/screens/ProgressScreen.tsx',
   'src/screens/ProgressPhotosScreen.tsx',
@@ -90,20 +93,6 @@ const PHASE_5_THEME_AWARE_AREAS = [
   'src/components/photoVault/PhotoVaultEmptyState.tsx',
   'src/components/photoVault/PhotoVaultFilterEmptyState.tsx',
   'src/components/photoVault/PhotoVaultDayRow.tsx',
-] as const;
-
-/**
- * Interstitial steps that render no chrome of their own: they pick copy and
- * media and hand both to `AjInterstitialLayout`. "Consumes `useTheme`" cannot
- * be the check for these, because they consume nothing visual at all — so
- * they are held to the stricter rule instead: no colour literal, and no theme
- * read either. A file that stays in this list cannot drift into hardcoding a
- * Dark value, which is the guarantee the `useTheme` check exists to provide.
- */
-const PHASE_5_DELEGATED_PRESENTATION = [
-  'src/screens/onboarding/GuidedWorkoutInterstitialScreen.tsx',
-  'src/screens/onboarding/EvolutionInterstitialScreen.tsx',
-  'src/screens/onboarding/AjFitProgressInterstitialScreen.tsx',
 ] as const;
 
 const STATIC_VISUAL_IMPORT =
@@ -209,15 +198,6 @@ describe('Phase 5 remaining visible UI coverage', () => {
     expect(source).not.toMatch(STATIC_VISUAL_IMPORT);
   });
 
-  it.each(PHASE_5_DELEGATED_PRESENTATION)('%s owns no visual values at all', (path) => {
-    const source = readFileSync(path, 'utf8');
-
-    expect(source).not.toMatch(STATIC_VISUAL_IMPORT);
-    expect(source).not.toMatch(/#[0-9a-f]{3,8}|rgba?\(/i);
-    expect(source).not.toContain('theme.colors');
-    expect(source).not.toContain('theme.fonts');
-  });
-
   it('keeps Photo Vault security/export media isolated while theming its UI chrome', () => {
     const chrome = [
       'src/screens/ProgressPhotosScreen.tsx',
@@ -289,6 +269,6 @@ describe('theme-independent visual boundaries', () => {
     expect(workout).toContain("const CONFETTI_COLORS = ['#0b70f9', '#4da3ff', '#ffffff', '#1f82ff']");
     expect(workout).toContain("backgroundColor: 'rgba(2,0,16,0.55)'");
     expect(assessment).toContain("classification: 'normal', c: '#22c55e'");
-    expect(auth).toContain('<Icon name="apple" size={19} color="#fff" />');
+    expect(auth).toContain('<Icon name="apple" size={19} color={theme.colors.textPrimary} />');
   });
 });

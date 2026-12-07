@@ -117,6 +117,20 @@ describe('preferences.language — allowed', () => {
 describe('other allowed updates continue to work', () => {
   beforeEach(seedUser);
 
+  it.each([100, 120, 230, 240])('allows profile height %i cm', async (height) => {
+    await assertSucceeds(updateDoc(doc(ownerDb(), 'users', UID), {
+      'profile.height': height,
+      'metadata.updatedAt': serverTimestamp(),
+    }));
+  });
+
+  it.each([99, 241])('rejects profile height %i cm', async (height) => {
+    await assertFails(updateDoc(doc(ownerDb(), 'users', UID), {
+      'profile.height': height,
+      'metadata.updatedAt': serverTimestamp(),
+    }));
+  });
+
   it('allows updating profile.name', async () => {
     await assertSucceeds(
       updateDoc(doc(ownerDb(), 'users', UID), {

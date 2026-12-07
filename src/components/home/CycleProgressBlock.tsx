@@ -105,7 +105,7 @@ export function CycleProgressBlock({
           >
             <Text style={{ fontFamily: 'Anton_400Regular', fontSize: 40, color: '#fff', lineHeight: 48 }}>
               <CountUp to={cyclePct} style={{ fontFamily: 'Anton_400Regular', fontSize: 40, color: '#fff' }} />
-              <Text style={{ fontSize: 18, color: 'rgba(255,255,255,0.45)' }}>%</Text>
+              <Text style={{ fontSize: 18, color: 'rgba(255,255,255,0.45)' }}>{' %'}</Text>
             </Text>
             <Text style={[evCap, { marginTop: 6 }]}>{t('evoRing.ofCycle')}</Text>
           </EvoRing>

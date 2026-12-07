@@ -1,4 +1,4 @@
-import { Alert, Keyboard, KeyboardAvoidingView, Platform, Text, Pressable, View } from 'react-native';
+import { Alert, Keyboard, KeyboardAvoidingView, Platform, Text, Pressable, TouchableWithoutFeedback, View } from 'react-native';
 import { randomUUID } from 'expo-crypto';
 import { NutritionProfileQuestion } from './nutrition/NutritionProfileScreen';
 import { canContinueProfileStep, isProfileDraftComplete, type ProfileStepId } from '../nutrition/ui/profileSteps';
@@ -45,7 +45,6 @@ import {
   NUTRITION_TARGET_WEIGHT_RANGE,
 } from '../components/onboarding/nutritionFunnelQuestions';
 import { AqTextAction } from '../components/ui/AcquisitionControls';
-import { formatWeightInputFromKg } from '../units/weightConversions';
 import { ajReactionLine } from '../components/onboarding/ajReactionLines';
 import type { LooseT } from '../components/onboarding/QuestionRenderer';
 import { useTheme } from '../theme';
@@ -345,7 +344,10 @@ export function OnboardingFunnelScreen({
         onMeasurementUnitChange={setMeasurementUnit(currentStepId)}
         validateBeforeNext={() => onboardingSafetyBlock(currentStepId, quiz)}
         answerControl={isScheduleQuestion ? (
-          <WeeklySchedulePicker value={scheduleValue} onChange={setSchedule} maxDays={maxWeeklyDays} />
+          <View style={{ gap: 28 }}>
+            <ScheduleModeLink value={scheduleValue} onChange={setSchedule} maxDays={maxWeeklyDays} />
+            <WeeklySchedulePicker value={scheduleValue} onChange={setSchedule} maxDays={maxWeeklyDays} />
+          </View>
         ) : isMuscleFocusQuestion && quiz.sex ? (
           <MuscleFocusBodyMapPicker
             sex={quiz.sex}
@@ -353,9 +355,6 @@ export function OnboardingFunnelScreen({
             onChange={setMuscleGroups}
             maxSelections={MAX_MUSCLE_FOCUS}
           />
-        ) : undefined}
-        answerFooter={isScheduleQuestion ? (
-          <ScheduleModeLink value={scheduleValue} onChange={setSchedule} maxDays={maxWeeklyDays} />
         ) : undefined}
         centerAnswerControlOnScreen={isScheduleQuestion}
         stretchAnswerControl={isMuscleFocusQuestion}
@@ -382,12 +381,8 @@ export function OnboardingFunnelScreen({
   if (currentStepId.startsWith('nutrition_') && quiz.goal) {
     const step = currentStepId.slice('nutrition_'.length) as ProfileStepId;
     const draft = nutritionDraftAnswers(funnel.nutrition);
-    // The target weight has always been stored as text plus the units it was
-    // typed in, so "imperial" is an existing, valid stored form here — the
-    // step's own KG/LB selector simply becomes what decides it, in place of
-    // the app-wide preference. `nutritionDraftAnswers` re-parses using the
-    // units stamped beside the text, so the kilogram value is read back
-    // correctly whichever unit was used to write it.
+    // Legacy drafts may contain text in kg or lb. Their stored unit is used
+    // when reading; new ruler answers stay in canonical kg, like Weight.
     const nutritionUnits = preferenceForUnit(weightDisplayUnit);
     const setAnswers = (next: Partial<typeof draft>) =>
       funnel.setNutrition((prev) => ({ ...prev, answers: { ...prev.answers, ...next }, completed: false }));
@@ -398,18 +393,14 @@ export function OnboardingFunnelScreen({
     const nutritionQuestion = nutritionFunnelQuestion(step, currentStepId);
     const subtitleKey = `profile.questions.${step}.subtitle`;
 
-    /**
-     * The target weight is stored as TEXT plus the units it was typed in —
-     * `nutritionDraftAnswers` re-parses that into kilograms and overwrites
-     * whatever `answers.targetWeightKg` holds. So the ruler writes the text,
-     * exactly as the keyboard input it replaces did, and the stored contract
-     * is untouched.
-     */
+    // NumberWheel emits canonical kg, just like Weight. Store that value
+    // losslessly rather than formatting it as rounded display lb and parsing
+    // it back. Existing text + unit drafts remain readable without migration.
     const writeTargetWeight = (kilograms: number) =>
       funnel.setNutrition((prev) => ({
         ...prev,
-        targetWeightText: formatWeightInputFromKg(kilograms, nutritionUnits),
-        targetWeightUnits: nutritionUnits,
+        targetWeightText: String(kilograms),
+        targetWeightUnits: 'metric',
         completed: false,
       }));
 
@@ -419,6 +410,7 @@ export function OnboardingFunnelScreen({
         case 'progressionPace': return draft.progressionPace ?? null;
         case 'nonTrainingActivityLevel': return draft.nonTrainingActivityLevel ?? null;
         case 'varietyPreference': return draft.varietyPreference ?? null;
+        case 'dietaryPattern': return draft.dietaryPattern ?? 'omnivore';
         case 'mealSlots': return draft.mealSlots ?? [];
         case 'excludedAllergens': return draft.excludedAllergens ?? [];
         case 'supplements': return draft.supplements ?? [];
@@ -437,6 +429,7 @@ export function OnboardingFunnelScreen({
         case 'progressionPace': return setAnswers({ progressionPace: value as never });
         case 'nonTrainingActivityLevel': return setAnswers({ nonTrainingActivityLevel: value as never });
         case 'varietyPreference': return setAnswers({ varietyPreference: value as never });
+        case 'dietaryPattern': return setAnswers({ dietaryPattern: value as never });
         case 'mealSlots': return setAnswers({ mealSlots: value as never });
         case 'excludedAllergens': return setAnswers({ excludedAllergens: value as never });
         case 'supplements': return setAnswers({ supplements: value as never });
@@ -454,8 +447,7 @@ export function OnboardingFunnelScreen({
       goNext();
     };
 
-    content = <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <QuestionStepScreen key={currentStepId}
+    const nutritionStep = <QuestionStepScreen key={currentStepId}
         question={nutritionQuestion ?? { id: currentStepId, kind: 'choice', options: [] }}
         title={tn(`profile.questions.${step}.title`)}
         subtitle={tnLoose(subtitleKey, { defaultValue: '' }) || null}
@@ -482,7 +474,14 @@ export function OnboardingFunnelScreen({
             }}
           />
         ) : undefined}
-        onNext={advance}
+        onNext={() => {
+          // The displayed starting weight is only an answer on explicit
+          // confirmation. Skip calls advance directly after clearing the text.
+          if (step === 'targetWeightKg' && draft.targetWeightKg == null) {
+            writeTargetWeight(nutritionValue() as number);
+          }
+          advance();
+        }}
         // The catalogue searches fill the step from the title down, instead
         // of floating in the middle of it — they are a field plus a growing
         // list, not a short answer.
@@ -500,8 +499,18 @@ export function OnboardingFunnelScreen({
               return id;
             }} />
         )}
-      />
-    </KeyboardAvoidingView>;
+      />;
+
+    // Weight renders the wheel directly. A dismiss-on-touch ancestor steals
+    // ruler/editor interactions; keyboard avoidance is already owned by the
+    // shared step. Keep the other nutrition controls' existing wrappers.
+    content = step === 'targetWeightKg' ? nutritionStep : (
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+          <View style={{ flex: 1 }}>{nutritionStep}</View>
+        </TouchableWithoutFeedback>
+      </KeyboardAvoidingView>
+    );
   }
 
   switch (currentStepId) {
@@ -560,9 +569,6 @@ export function OnboardingFunnelScreen({
     case 'place':
       content = renderQuestion();
       break;
-    case 'equipment':
-      content = renderQuestion();
-      break;
     case 'interstitial_guidedWorkout':
       content = <GuidedWorkoutInterstitialScreen progress={progress} onContinue={goNext} />;
       break;
@@ -601,6 +607,7 @@ export function OnboardingFunnelScreen({
         <PlanReadyScreen
           name={name}
           onContinue={handlePlanContinue}
+          onBack={canGoBack ? goBack : null}
           // Read-only: the Plan panel presents the nutrition answers, it never
           // writes them back. The draft stays owned by the funnel hook.
           nutrition={funnel.nutrition}

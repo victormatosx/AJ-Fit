@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, ScrollView, Pressable, Modal, Text } from 'react-native';
+import { View, ScrollView, Pressable, Modal, Text, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { useTranslation } from 'react-i18next';
@@ -41,6 +41,7 @@ import {
   readHealthIntegrationIntent,
 } from '../services/healthIntegrationPreferences';
 import type { HealthConnectionIntent } from '../types/healthIntegration';
+import { healthIntegrationEnabledLabelKey } from './healthIntegrationPresentation';
 import { useSubscription } from '../hooks/useSubscription';
 import { PREMIUM_ENTITLEMENT_ID } from '../lib/subscriptionConstants';
 import type { CustomerInfo } from 'react-native-purchases';
@@ -117,7 +118,7 @@ export function SettingsScreen({
   const healthIntegrationStatusLabel = healthIntegrationIntent === 'loading'
     ? t('settings:values.healthIntegrationLoading')
     : healthIntegrationIntent === 'enabled'
-      ? t('settings:values.healthIntegrationEnabled')
+      ? t(healthIntegrationEnabledLabelKey(Platform.OS))
       : healthIntegrationIntent === 'disabled'
         ? t('settings:values.healthIntegrationDisabled')
         : t('settings:values.healthIntegrationNotConfigured');

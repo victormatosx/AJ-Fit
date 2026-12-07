@@ -37,6 +37,7 @@
   "values": {
     "darkTheme": "Escuro",
     "healthIntegrationEnabled": "Conectado",
+    "healthIntegrationIosEnabled": "Habilitada",
     "healthIntegrationDisabled": "Desconectado",
     "healthIntegrationNotConfigured": "Não configurado",
     "healthIntegrationLoading": "Carregando..."

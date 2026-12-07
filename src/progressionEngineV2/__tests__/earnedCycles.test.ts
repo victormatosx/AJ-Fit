@@ -42,6 +42,26 @@ describe('countEarnedIntermediateCycles', () => {
     expect(countEarnedIntermediateCycles(cycles)).toBe(3);
   });
 
+  it('retains four explicit Intermediate credits when Advanced restarts at cycle one', () => {
+    const history = [1, 2, 3, 4].map(cycleNumber => cycle({
+      level: 'INTERMEDIATE', status: 'COMPLETED', cycleNumber,
+      completionReason: 'EARNED_EVOLUTION', progressionReason: 'EARNED_CYCLE_EVOLUTION',
+    }));
+    history.push(cycle({ level: 'ADVANCED', status: 'ACTIVE', cycleNumber: 1, progressionReason: 'EARNED_LEVEL_PROMOTION' }));
+    expect(countEarnedIntermediateCycles(history)).toBe(4);
+  });
+
+  it('does not fabricate the unproven final legacy credit across a level-number reset or mutate history', () => {
+    const history = [1, 2, 3, 4].map(cycleNumber => cycle({
+      level: 'INTERMEDIATE', status: 'COMPLETED', cycleNumber,
+      completionReason: null, progressionReason: cycleNumber === 1 ? 'INITIAL_PRESCRIPTION' : 'EARNED_CYCLE_EVOLUTION',
+    }));
+    history.push(cycle({ level: 'ADVANCED', status: 'ACTIVE', cycleNumber: 1, progressionReason: 'EARNED_LEVEL_PROMOTION' }));
+    const original = structuredClone(history);
+    expect(countEarnedIntermediateCycles(history)).toBe(3);
+    expect(history).toEqual(original);
+  });
+
   it('excludes motivational renewals', () => {
     const cycles = [
       cycle({ level: 'INTERMEDIATE', status: 'COMPLETED', progressionReason: 'INITIAL_PRESCRIPTION', completionReason: 'EARNED_EVOLUTION' }),

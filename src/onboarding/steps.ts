@@ -40,7 +40,6 @@ export type OnboardingStepId =
   | 'days'
   | 'duration'
   | 'place'
-  | 'equipment'
   | 'interstitial_guidedWorkout'
   | 'specialConditions'
   | 'pregnancyWeeks'
@@ -94,7 +93,6 @@ export const ONBOARDING_STEPS: readonly OnboardingStepDef[] = [
   { id: 'days', kind: 'question', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },
   { id: 'duration', kind: 'question', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },
   { id: 'place', kind: 'question', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },
-  { id: 'equipment', kind: 'question', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },
   { id: 'interstitial_guidedWorkout', kind: 'interstitial', countsTowardProgress: false, persistsToDraft: false, devJumpable: true },
   { id: 'muscleFocus', kind: 'question', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },
   // Fase 5 — the only health-integration offer in the app; reused nowhere
@@ -148,7 +146,6 @@ export const FORCED_QUESTIONNAIRE_STEP_IDS: readonly OnboardingStepId[] = [
   'days',
   'duration',
   'place',
-  'equipment',
   'interstitial_guidedWorkout',
   'muscleFocus',
   'specialConditions',
@@ -198,18 +195,6 @@ export type OnboardingFlowAnswers = {
 function isApplicableStep(id: OnboardingStepId, answers?: OnboardingFlowAnswers): boolean {
   if (!answers) return true;
   if (id === 'nutrition_nutritionGoalCategory') return !answers.goal || needsNutritionGoalCategory(answers.goal);
-  // v1.27 never considers a home equipment inventory in any generation step
-  // (selection, composition, or cycle evolution) — Home templates are
-  // already authored to be executable at home by definition (see
-  // homeEquipmentAuditV127.test.ts). Asking this question would only
-  // collect data no engine version acts on going forward, and produce a
-  // phantom `equipment_required` validation failure since it's never
-  // answered — so it's never shown, regardless of `place`. The `equipment`
-  // step/field stay registered (schema, draft persistence, legacy v2
-  // `equipmentContextFor`, manual exercise-substitution) for backward
-  // compatibility with already-persisted answers; only its visibility here
-  // changed.
-  if (id === 'equipment') return false;
   if (id === 'lipedemaScreening') return !!answers?.specialConditions?.includes('lipedema');
   if (id === 'dizzinessScreening') return !!answers?.specialConditions?.includes('dizziness_or_vertigo');
   if (id === 'postSurgicalStatus' || id === 'postSurgicalRegion') {
@@ -276,9 +261,18 @@ const QUESTION_STEP_IDS: readonly OnboardingStepId[] = ONBOARDING_STEPS.filter(
 export const PRESENTATION_SLIDE_COUNT = 3 as const;
 
 /**
- * Progresso para `SegBar`: só perguntas contam. Interstitials/prova
- * social/presentation/processing/result "congelam" a barra no valor da
- * última pergunta respondida em vez de fazê-la andar e parar.
+ * Progresso para `SegBar`/`StepOutlineNumber`: só perguntas contam, e a
+ * numeração é a da pergunta (01 = `name`, a primeira pergunta real), não a
+ * das slides de apresentação — `presentation` numera as próprias slides
+ * internamente (ver `OnboardingScreen`) e não entra nesta contagem.
+ * Interstitials/prova social/presentation/processing/result "congelam" a
+ * barra no valor da última pergunta respondida em vez de fazê-la andar e
+ * parar.
+ *
+ * `seq` (via `getStepSequence(mode, answers)`) já reflete os ramos abertos
+ * pelas respostas do usuário até aqui, então `current`/`total` variam de
+ * usuário para usuário conforme as condições especiais marcadas — cada um
+ * vê sua própria sequência de números, sem buracos nem saltos.
  */
 export function computeOnboardingProgress(
   currentStepId: OnboardingStepId,
@@ -286,20 +280,12 @@ export function computeOnboardingProgress(
   answers?: OnboardingFlowAnswers,
 ): { current: number; total: number } {
   const seq = getStepSequence(mode, answers);
-  // `presentation` renders PRESENTATION_SLIDE_COUNT slides of its own,
-  // numbered from 01. The questionnaire continues that count instead of
-  // restarting, so the user sees one unbroken sequence. `forcedQuestionnaire`
-  // skips the presentation entirely and therefore takes no offset.
-  const slideOffset = seq.includes('presentation') ? PRESENTATION_SLIDE_COUNT : 0;
-  const total = seq.filter((id) => QUESTION_STEP_IDS.includes(id)).length + slideOffset;
+  const total = seq.filter((id) => QUESTION_STEP_IDS.includes(id)).length;
   const idx = seq.indexOf(currentStepId);
   let current = 0;
   for (let i = 0; i <= idx; i++) {
     if (QUESTION_STEP_IDS.includes(seq[i])) current++;
   }
-  // The presentation itself stays at 0: it numbers its own slides internally,
-  // and the bar has nothing to hold at yet.
-  if (current > 0) current += slideOffset;
   return { current, total };
 }
 

@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { AJ_TYPING, ajTypingLineDurationMs, ajTypingMsPerChar } from '../useAjTypedText';
 import {
@@ -35,6 +37,26 @@ import {
  */
 const ajMoment = readFileSync(new URL('../AjMoment.tsx', import.meta.url), 'utf8');
 const ajBot = readFileSync(new URL('../AjBot.tsx', import.meta.url), 'utf8');
+const ajBotAst = ts.createSourceFile('AjBot.tsx', ajBot, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+function floatExpression(name: 'floating' | 'floatEnabled'): string {
+  let expression: ts.Expression | undefined;
+  const visit = (node: ts.Node) => {
+    if ((ts.isVariableDeclaration(node) || ts.isBindingElement(node))
+      && node.name.getText(ajBotAst) === name && node.initializer) expression = node.initializer;
+    ts.forEachChild(node, visit);
+  };
+  visit(ajBotAst);
+  if (!expression) throw new Error(`AjBot ${name} expression/default was not found`);
+  return expression.getText(ajBotAst);
+}
+
+// Execute the production predicate and its actual parameter default, without
+// loading the native animation runtime or substituting animation outcomes.
+const defaultFloatEnabled = runInNewContext(floatExpression('floatEnabled')) as boolean;
+function floats(phase: string, reduceMotion: boolean, floatEnabled = defaultFloatEnabled): boolean {
+  return runInNewContext(floatExpression('floating'), { phase, reduceMotion, floatEnabled }) as boolean;
+}
 const typed = readFileSync(new URL('../useAjTypedText.ts', import.meta.url), 'utf8');
 const paused = readFileSync(new URL('../AjCyclePausedMoment.tsx', import.meta.url), 'utf8');
 const missed = readFileSync(new URL('../../schedule/MissedSessionDecisionModal.tsx', import.meta.url), 'utf8');
@@ -141,7 +163,9 @@ describe('AjMoment — presentation only', () => {
     expect(ajMoment).toMatch(/reduceMotion \? 0 : AJ_BACKDROP_FADE_IN_MS/);
     expect(ajMoment).toMatch(/reduceMotion \? 0 : AJ_BACKDROP_FADE_OUT_MS/);
     expect(ajMoment).toContain('reduceMotion={reduceMotion}');
-    expect(ajBot).toContain('const floating = phase === \'idle\' && !reduceMotion;');
+    for (const phase of ['idle', 'armed', 'enter', 'hop', 'nod', 'exit']) {
+      for (const floatEnabled of [true, false]) expect(floats(phase, true, floatEnabled)).toBe(false);
+    }
     expect(ajBot).toContain('const mouthMoving = talking && !reduceMotion;');
   });
 
@@ -298,7 +322,12 @@ describe('AJ entrance sequence', () => {
     expect(ajMoment).toContain("advanceTo(reduceMotion ? 'speaking' : 'settling'");
     expect(ajMoment).toContain("if (stage === 'settling') {");
     expect(ajMoment).toContain("advanceTo('speaking', AJ_BOT_HOP.durationMs);");
-    expect(ajBot).toContain("const floating = phase === 'idle' && !reduceMotion;");
+    expect(defaultFloatEnabled).toBe(true);
+    expect(floats('idle', false)).toBe(true);
+    expect(floats('idle', false, false)).toBe(false);
+    for (const phase of ['armed', 'enter', 'hop', 'nod', 'exit']) {
+      expect(floats(phase, false)).toBe(false);
+    }
   });
 
   it('holds AJ off screen and silent until the sequence starts', () => {

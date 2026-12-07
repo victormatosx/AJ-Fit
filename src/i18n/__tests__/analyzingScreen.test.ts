@@ -40,8 +40,6 @@ describe('Analyzing screen i18n', () => {
       // Step labels and the line AJ says about each one are both addressed
       // through `STEP_KEYS`, so the literal prefixes are what the screen holds.
       'analyzing.steps.',
-      'analyzing.speech.',
-      'analyzing.speech.done',
       'analyzing.accessibility.progress',
       'analyzing.accessibility.stepDone',
       'analyzing.accessibility.stepActive',
@@ -72,8 +70,15 @@ describe('Analyzing screen i18n', () => {
     expect(screen).toContain('useNativeDriver: true');
   });
 
-  it('presents the ring with AJ inside it and keeps the answer-review escape hatch', () => {
-    expect(screen).toContain('<AnalysisAjRing');
+  it('restores the percentage ring and keeps the answer-review escape hatch', () => {
+    const start = screen.indexOf("  if (variant === 'onboarding') {\n    return (");
+    const end = screen.indexOf("  // The swap's title", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const onboarding = screen.slice(start, end);
+    expect(onboarding).toContain('<CircularProgressRing');
+    expect(onboarding).not.toContain('<AnalysisAjRing');
+    expect(onboarding).not.toContain('<AjSpeechText');
     // The celebration occupies the 700ms that already existed; completion is
     // never declared on the timer alone.
     expect(screen).toContain("const completed = progress >= 100 && computeStatus === 'success'");

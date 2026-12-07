@@ -43,12 +43,11 @@ describe('AnalyzingScreen — reused for "Trocando treino" by prop, not by a cop
     expect(analyzing).toContain('export type PlanBuildTaskResult');
   });
 
-  it('only the title changes — one line for the swap, onboarding keeps its own two', () => {
+  it('preserves the swap title and both local onboarding title keys', () => {
     expect(analyzing).toContain("t('analyzing.swap.title')");
     expect(analyzing).toContain("t('analyzing.titleLine1')");
     expect(analyzing).toContain("t('analyzing.titleLine2')");
-    // Onboarding keeps its hard line break; the swap must not inherit one.
-    expect(analyzing).toContain("`${t('analyzing.titleLine1')}\\n${t('analyzing.titleLine2')}`");
+    // Onboarding's approved local presentation combines these keys on one line.
   });
 
   it('tightens the swap rhythm without touching the design spacing onboarding renders', () => {
@@ -65,13 +64,15 @@ describe('AnalyzingScreen — reused for "Trocando treino" by prop, not by a cop
     }
   });
 
-  it('keeps one ring, one narration, one checklist and one set of timings for both variants', () => {
+  it('keeps the swap ring and narration, the local onboarding ring, and a shared checklist and timings', () => {
     // A second copy of the screen would show up as a second ring elsewhere;
     // these are the same literals `analyzingScreen.test.ts` pins.
     expect(analyzing).toContain('<AnalysisAjRing');
     expect(analyzing).toContain('}, 52)');
     expect(analyzing).toContain('setTimeout(onDone, 700)');
     expect(analyzing.match(/<AnalysisAjRing/g) ?? []).toHaveLength(1);
+    expect(analyzing.match(/<CircularProgressRing/g) ?? []).toHaveLength(1);
+    expect(analyzing.match(/steps\.map\(/g) ?? []).toHaveLength(1);
     expect(preview).not.toContain('AnalysisAjRing');
   });
 
@@ -91,7 +92,8 @@ describe('AnalyzingScreen — reused for "Trocando treino" by prop, not by a cop
     // And once the real work lands, the remaining distance is closed from
     // wherever the ramp is — a fast operation gets a short screen.
     expect(analyzing).toContain("if (computeStatus === 'success') return Math.min(100, p + Math.max(SWAP_FINISH_MIN_STEP, (100 - p) / SWAP_FINISH_DIVISOR));");
-    expect(analyzing).toContain('}, [attempt, computeStatus, run]);');
+    expect(analyzing).toContain('}, [attempt, computeStatus, run, variant, ringArrivalDone]);');
+    expect(analyzing).toContain("variant === 'onboarding' && (!ringArrivalDone || computeStatus === 'error')");
     // The onboarding ramp keeps its own constant pace, untouched.
     expect(analyzing).toContain('return p + 1;');
     expect(analyzing).toContain('}, 52);');

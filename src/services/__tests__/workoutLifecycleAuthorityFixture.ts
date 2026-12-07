@@ -1,6 +1,8 @@
+import { buildSeedDocuments } from '../../../scripts/seedWorkoutTemplates';
+import { EXERCISES_SEED } from '../../data/exercisesSeedData';
 import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import {
-  deleteDoc, doc, getDoc, runTransaction, serverTimestamp, setDoc, Timestamp,
+  deleteDoc, doc, getDoc, runTransaction, serverTimestamp, setDoc, Timestamp, writeBatch,
 } from 'firebase/firestore';
 
 import {
@@ -29,29 +31,13 @@ import { adherenceBasisPoints } from '../../progressionEngineV2/adherence';
 import { evaluateProgressionV2ForUserFull } from '../workoutProgressionV2';
 import { loadWorkoutLifecycle } from '../workoutLifecycle';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { authorizeWorkoutLifecycleMutationHandler, canonicalContentIdentity, persistLegacyMigration, type AuthorityRequest } from '../../../functions/src/workoutLifecycle/authorizeMutation';
 import { generateWorkoutPrescriptionRouted } from '../../workoutPrescription/generatePrescription';
-import { getCanonicalTemplateV127ById } from '../../workoutPrescription/canonicalCatalog';
-import { toWorkoutTemplateDocumentBody, type WorkoutTemplateDocument } from '../../workoutPrescription/templateDocument';
-import { PRESCRIPTION_VERSIONS_V127, type TemplateId } from '../../workoutPrescription/types';
+import { localWorkoutTemplateDocumentV127 as localTemplateMetadataForTests } from '../../../functions/src/workoutLifecycle/templateDocumentV127';
 import { contentIdentityFor } from '../workoutPrograms';
 import type { FinalWorkoutPlan, QuestionnaireAnswers } from '../../workoutPrescription/types';
-
-/**
- * Test-only equivalent of `src/services/templateDocumentV127.ts`'s
- * `localWorkoutTemplateDocumentV127` — same pure `toWorkoutTemplateDocumentBody`
- * call, but hashed with `node:crypto` instead of `expo-crypto` (which
- * transitively imports `react-native` — a Flow-syntax module Vite's
- * SSR/Rolldown transform cannot parse, and which this Node-only test
- * fixture never needs: the hash only has to be internally consistent
- * within a single simulated backend call, never byte-identical to what the
- * real device/Cloud Function would compute).
- */
-function localTemplateMetadataForTests(templateId: TemplateId): WorkoutTemplateDocument {
-  const template = getCanonicalTemplateV127ById(templateId);
-  const body = toWorkoutTemplateDocumentBody(template, PRESCRIPTION_VERSIONS_V127.templateLibrary, 'workout_templates_T001_T102_canonical');
-  const contentHash = createHash('sha256').update(JSON.stringify(body)).digest('hex');
-  return { ...body, contentHash };
-}
 
 type CanonicalResponseOverride = (
   request: WorkoutLifecycleAuthorityRequest,
@@ -73,6 +59,15 @@ function stableHash(value: string): string {
     hash = Math.imul(hash, 0x01000193);
   }
   return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function canonicalMigrationFixtureValue(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalMigrationFixtureValue).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const object = value as Record<string, unknown>;
+    return `{${Object.keys(object).sort().map(key => `${JSON.stringify(key)}:${canonicalMigrationFixtureValue(object[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
 }
 
 /**
@@ -249,10 +244,8 @@ async function persistLifecycleActivationV127ForTests(
         : {}),
       updatedAt: now,
     });
+    if (request.operation === 'ACTIVATE' || request.operation === 'ADAPT') transaction.delete(pendingRef);
   });
-  if (request.operation === 'ACTIVATE' || request.operation === 'ADAPT') {
-    await deleteDoc(pendingRef).catch(() => undefined);
-  }
   return { programId: targetContentIdentity, programInstanceId: targetProgramInstanceId };
 }
 
@@ -393,14 +386,28 @@ async function initializeWorkoutProgramV127ForTests(
     const currentTrainingLevel = startingLevelFromQuestionnaire(answers.level) ?? 'INTERMEDIATE';
     const result = generateWorkoutPrescriptionRouted(answers, currentTrainingLevel, {}, 'v1.27');
     if (result.status !== 'SUCCESS') throw new Error('workout_lifecycle_v127_initialize_not_applicable');
-    const plan = JSON.parse(JSON.stringify(result.plan)) as typeof result.plan;
-    const template = localTemplateMetadataForTests(plan.templateId);
-    const contentIdentity = contentIdentityFor({
+    let plan = JSON.parse(JSON.stringify(result.plan)) as typeof result.plan;
+    let template = localTemplateMetadataForTests(plan.templateId);
+    let contentIdentity = contentIdentityFor({
       questionnaireId: request.questionnaireId,
       questionnaireVersion: request.questionnaireVersion,
       plan,
       template,
     });
+    if (canonicalResponseOverride) {
+      const canonical = await canonicalResponseOverride({
+        operation: 'INITIALIZE', targetContentIdentity: contentIdentity,
+        questionnaireId: request.questionnaireId, questionnaireVersion: request.questionnaireVersion,
+      }, {
+        targetPlan: plan, targetContentIdentity: contentIdentity, targetPrescriptionIdentity: plan.planId,
+        targetTemplateVersion: template.version, targetTemplateSourceVersion: template.sourceVersion,
+        targetTemplateContentHash: template.contentHash,
+      });
+      plan = canonical.targetPlan;
+      contentIdentity = canonical.targetContentIdentity;
+      template = { ...template, version: canonical.targetTemplateVersion,
+        sourceVersion: canonical.targetTemplateSourceVersion, contentHash: canonical.targetTemplateContentHash };
+    }
     const operationKey = `v2-initial:${contentIdentity}`;
     const targetProgramInstanceId = programInstanceIdForOperation(operationKey);
     const targetCycleId = cycleIdForOperation(operationKey);
@@ -547,6 +554,18 @@ function plainRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+/** Complete real v2 preview/catalog boundary, including T002. v1.27 (T092
+ * included) is bundled and must never be impersonated by a v2 Firestore doc. */
+export async function seedWorkoutLifecycleCatalogForTests(testEnv: RulesTestEnvironment): Promise<void> {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    const fixtureDb = context.firestore();
+    const batch = writeBatch(fixtureDb);
+    for (const template of buildSeedDocuments()) batch.set(doc(fixtureDb, 'workoutTemplates', template.id), template);
+    for (const exercise of EXERCISES_SEED) batch.set(doc(fixtureDb, 'exercises', exercise.id), exercise);
+    await batch.commit();
+  });
+}
+
 export function installWorkoutLifecycleAuthorityFixture(
   testEnv: RulesTestEnvironment,
   uid: string,
@@ -554,9 +573,23 @@ export function installWorkoutLifecycleAuthorityFixture(
   setInitializeWorkoutProgramV127CallerForTests((request) => initializeWorkoutProgramV127ForTests(testEnv, uid, request));
   installActiveWorkoutProgramFixture(testEnv, uid);
   setWorkoutLifecycleAuthorityAuthorizerForTests(async (request: WorkoutLifecycleAuthorityRequest) => {
+    // Current canonical generation/activation must cross the real handler,
+    // including pending validation and tamper rejection. Only explicit catalog-
+    // race tests substitute the response via canonicalResponseOverride.
+    if ((request.operation === 'ACTIVATE' && plainRecord(request.targetPlan?.versions))
+      || (['ADAPT', 'PREPARE'].includes(request.operation) && !canonicalResponseOverride)) {
+      if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('activation_fixture_requires_emulator');
+      const requireFunctions = createRequire(resolve(__dirname, '../../../functions/package.json'));
+      const { Firestore } = requireFunctions('firebase-admin/firestore') as typeof import('firebase-admin/firestore');
+      const adminDb = new Firestore({ projectId: testEnv.projectId });
+      try {
+        return await authorizeWorkoutLifecycleMutationHandler({ auth: { uid }, data: request } as never, adminDb) as Awaited<ReturnType<Parameters<typeof setWorkoutLifecycleAuthorityAuthorizerForTests>[0]>>;
+      } finally { await adminDb.terminate(); }
+    }
     const expiresAtMs = Date.now() + 60_000;
     let responseCanonical: WorkoutLifecycleAuthorityCanonicalContent | undefined;
     let persistedResult: { programId: string; programInstanceId: string } | undefined;
+    let migrationResult: Awaited<ReturnType<typeof persistLegacyMigration>> | undefined;
     // EARN: RECOMPUTE the fact, never echo the caller's. Echoing is exactly
     // the circularity that let the client/authority basis-point divergence
     // survive every test in the repo — the fixture confirmed whatever the
@@ -584,32 +617,51 @@ export function installWorkoutLifecycleAuthorityFixture(
             ? submittedPlan.planId : String(request.targetPrescriptionIdentity),
           templateId: typeof submittedPlan.templateId === 'string' ? submittedPlan.templateId : 'T001',
         } as unknown as FinalWorkoutPlan;
-        // Fase 16 — ADAPT never re-selects a template library: the real
-        // backend's `authoritativeGenerationVersionForActiveProgram`
-        // ALWAYS preserves the currently-active program's own version,
-        // completely ignoring whatever version the client's local
-        // candidate happened to compute (`saveAndActivateWorkoutProgram`'s
-        // v2-only `prepareWorkoutProgram` local preview is never version-
-        // routed — see that call site's own comment). Mirrored here: if an
-        // active v1.27 program already exists, the synthesized response
-        // preserves ITS version fields, exactly like the real backend
-        // would — never the client's (possibly v2-shaped) submitted plan's.
-        if (request.operation === 'ADAPT' && baselineContentIdentity) {
-          const activeProgram = await getDoc(doc(fixtureDb, 'users', uid, 'workoutPrograms', baselineContentIdentity));
-          const activeVersions = activeProgram.data()?.versions;
-          if (activeVersions) {
-            targetPlan = { ...targetPlan, versions: activeVersions };
-          }
+        // Mirror the backend version boundary: ADAPT and promotion regenerate
+        // on the active library; cycle/renewal retain the active metadata.
+        const activeProgram = baselineContentIdentity
+          ? (await getDoc(doc(fixtureDb, 'users', uid, 'workoutPrograms', baselineContentIdentity))).data()
+          : undefined;
+        const preservesActive = request.operation === 'ADAPT' || request.operation === 'PREPARE';
+        const regenerates = request.operation === 'ADAPT'
+          || (request.operation === 'PREPARE' && request.earnedFact?.type === 'LEVEL_PROMOTION');
+        if (preservesActive && regenerates && activeProgram?.templateSourceVersion === '1.27.0') {
+          const inputs = request.targetPrescriptionInputSnapshot?.inputs as QuestionnaireAnswers;
+          const level = request.operation === 'ADAPT'
+            ? (await getDoc(doc(fixtureDb, 'users', uid, 'workoutLifecycleState', 'current'))).get('currentTrainingLevel')
+            : request.earnedFact?.toLevel;
+          const generated = generateWorkoutPrescriptionRouted(inputs, level, {}, 'v1.27');
+          if (generated.status !== 'SUCCESS') throw new Error(`fixture_canonical_generation_failed:${generated.status}`);
+          targetPlan = JSON.parse(JSON.stringify(generated.plan)) as FinalWorkoutPlan;
         }
         const templateSnapshot = await getDoc(doc(fixtureDb, 'workoutTemplates', targetPlan.templateId));
-        const template = templateSnapshot.data();
+        const template = preservesActive && regenerates && activeProgram?.templateSourceVersion === '1.27.0'
+          ? localTemplateMetadataForTests(targetPlan.templateId)
+          : preservesActive && !regenerates && activeProgram
+            ? { version: activeProgram.templateVersion, sourceVersion: activeProgram.templateSourceVersion, contentHash: activeProgram.templateContentHash }
+            : templateSnapshot.data();
+        const templateVersion = request.targetTemplateVersion ?? Number(template?.version);
+        const templateSourceVersion = request.targetTemplateSourceVersion ?? String(template?.sourceVersion);
+        const templateContentHash = request.targetTemplateContentHash ?? String(template?.contentHash);
+        const sourceInstance = request.sourceProgramInstanceId
+          ? (await getDoc(doc(fixtureDb, 'users', uid, 'programInstances', request.sourceProgramInstanceId))).data()
+          : undefined;
+        const questionnaireId = request.questionnaireId ?? sourceInstance?.questionnaireId ?? activeProgram?.questionnaireId;
+        const questionnaireVersion = request.questionnaireVersion ?? activeProgram?.questionnaireVersion;
         responseCanonical = {
           targetPlan,
-          targetContentIdentity: String(request.targetContentIdentity),
+          targetContentIdentity: plainRecord(submittedPlan.versions)
+            ? canonicalContentIdentity({
+                questionnaireId, questionnaireVersion, plan: targetPlan,
+                templateMetadata: { version: templateVersion, contentHash: templateContentHash },
+              })
+            // Primitive lifecycle tests explicitly seed synthetic content ids;
+            // they test lifecycle/Rules, not prescription generation.
+            : String(request.targetContentIdentity),
           targetPrescriptionIdentity: targetPlan.planId,
-          targetTemplateVersion: request.targetTemplateVersion ?? Number(template?.version),
-          targetTemplateSourceVersion: request.targetTemplateSourceVersion ?? String(template?.sourceVersion),
-          targetTemplateContentHash: request.targetTemplateContentHash ?? String(template?.contentHash),
+          targetTemplateVersion: templateVersion,
+          targetTemplateSourceVersion: templateSourceVersion,
+          targetTemplateContentHash: templateContentHash,
         };
         if (canonicalResponseOverride) {
           responseCanonical = await canonicalResponseOverride(request, responseCanonical);
@@ -662,32 +714,32 @@ export function installWorkoutLifecycleAuthorityFixture(
         persistedResult = await persistLifecycleActivationV127ForTests(fixtureDb, uid, request, authoritativeRequest);
         return;
       }
-      // This fixture normally impersonates only the validated grant; the
-      // client save transaction creates content in these Rules tests. Direct
-      // legacy MIGRATE is the one path that relies on the callable's Admin
-      // seal before it writes lifecycle pointers, so materialize that seal.
-      if (responseCanonical && request.operation === 'MIGRATE') {
-        const sealedRef = doc(
-          fixtureDb, 'users', uid, 'workoutPrograms', responseCanonical.targetContentIdentity,
-        );
-        const sealed = await getDoc(sealedRef);
-        if (!sealed.exists()) {
-          await setDoc(sealedRef, {
-            ...responseCanonical.targetPlan,
-            programId: responseCanonical.targetContentIdentity,
-            prescriptionId: responseCanonical.targetPrescriptionIdentity,
-            status: 'active',
-            source: authoritativeRequest.targetProgramSource,
-            templateVersion: responseCanonical.targetTemplateVersion,
-            templateSourceVersion: responseCanonical.targetTemplateSourceVersion,
-            templateContentHash: responseCanonical.targetTemplateContentHash,
-            questionnaireId: authoritativeRequest.questionnaireId,
-            questionnaireVersion: authoritativeRequest.questionnaireVersion,
-            createdAt: Timestamp.now(),
-            activatedAt: Timestamp.now(),
-            updatedAt: Timestamp.now(),
-          });
+      // Exercise the actual administrative writer for canonical-content races.
+      // Other primitive tests deliberately submit partial/synthetic programs
+      // without an active pointer or complete immutable plan metadata; keep
+      // their existing grant fixture. Real same-content migration is covered
+      // by the backend handler's emulator integration suite.
+      if (responseCanonical && request.operation === 'MIGRATE' && baselineProgram?.exists()
+        && responseCanonical.targetContentIdentity !== baselineContentIdentity) {
+        if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('migration_fixture_requires_emulator');
+        const requireFunctions = createRequire(resolve(__dirname, '../../../functions/package.json'));
+        const { Firestore } = requireFunctions('firebase-admin/firestore') as typeof import('firebase-admin/firestore');
+        const migrationDb = new Firestore({ projectId: testEnv.projectId });
+        try {
+          const questionnaire = await migrationDb.collection('users').doc(uid).collection('questionnaires')
+            .doc(String(request.questionnaireId)).get();
+          migrationResult = await persistLegacyMigration(uid, request as AuthorityRequest, {
+            ...authoritativeRequest,
+            targetTrainingLevel: startingLevelFromQuestionnaire(questionnaire.data()?.answers?.level) ?? 'BEGINNER',
+            baselineContentIdentity,
+            baselinePrescriptionIdentity: baselineProgram?.data()?.prescriptionId,
+            migrationQuestionnaireHash: createHash('sha256')
+              .update(canonicalMigrationFixtureValue(questionnaire.data())).digest('hex'),
+          }, migrationDb);
+        } finally {
+          await migrationDb.terminate();
         }
+        return;
       }
       // Fase 17 — legacy INITIALIZE compatibility: mirror the real backend's
       // `persistNewLifecycleV127` call inside `authorizeWorkoutLifecycleMutationHandler`.
@@ -768,6 +820,7 @@ export function installWorkoutLifecycleAuthorityFixture(
           : {}),
       });
     });
+    if (migrationResult) return migrationResult;
     if (persistedResult) return { persisted: persistedResult };
     return {
       grantId: WORKOUT_LIFECYCLE_AUTHORITY_GRANT_ID,

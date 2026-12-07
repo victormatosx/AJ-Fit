@@ -1,10 +1,12 @@
 import React from 'react';
-import { Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Icon } from '../../components/ui/Icon';
 import { NutritionErrorState } from '../../components/nutrition/NutritionStates';
-import { NU, NuCap } from '../../components/nutrition/NuKit';
+import { NuGenerationRing } from '../../components/nutrition/NuGenerationRing';
+import { NU } from '../../components/nutrition/NuKit';
+import { useReducedMotionPreference } from '../../lib/reducedMotion';
 import { generationFailureCopyKey, generationStageKey, isGenerationRetryable, type GenerationStageKey } from '../../nutrition/ui/generationStage';
 import type { NutritionGenerationJobDoc } from '../../services/nutritionGeneration';
 
@@ -30,6 +32,7 @@ export function NutritionGeneratingScreen({
   observationFailed?: boolean;
 }) {
   const { t } = useTranslation('nutrition');
+  const reduceMotion = useReducedMotionPreference();
 
   if (observationFailed || job?.status === 'failed') {
     const copyKey = observationFailed ? 'observationInterrupted' : generationFailureCopyKey(job?.errorCode);
@@ -52,51 +55,77 @@ export function NutritionGeneratingScreen({
 
   const stageKey = job ? generationStageKey(job.status) : null;
   const currentIndex = stageKey ? STAGE_ORDER.indexOf(stageKey) : -1;
+  // The backend has no granular percentage — "settled" is the one honest
+  // completion signal this screen has: the job really is `completed`
+  // (`stageKey === 'completing'`), not a timer or a guess. `NutritionShell`
+  // holds the route on this screen for one short beat after this becomes
+  // true so Jotinha’s celebration has time to play before the plan screen replaces it.
+  const settled = stageKey === 'completing' && !retrying;
 
   return (
     <View style={{ flex: 1, backgroundColor: NU.bg }}>
-      <SafeAreaView style={{ flex: 1, paddingHorizontal: 22 }} edges={['top', 'bottom']}>
-        <View style={{ paddingTop: 34 }}>
-          <NuCap>{t('onboarding.preparingTitle')}</NuCap>
-          <Text style={{ fontFamily: 'Archivo_400Regular', color: NU.faint, marginTop: 12 }}>{t('onboarding.preparingBody')}</Text>
-          {stageKey ? <Text style={{ fontFamily: 'Archivo_700Bold', fontSize: 22, color: NU.white, marginTop: 14, lineHeight: 28 }}>
-            {t(`generating.stages.${stageKey}`)}
-          </Text> : null}
+      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingVertical: 24, alignItems: 'center' }}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={{ flexGrow: 1, width: '100%', maxWidth: 420 }}>
+            <View accessibilityLiveRegion="polite" style={{ alignItems: 'center', gap: 10 }}>
+              <Text style={{ fontFamily: 'Archivo_600SemiBold', fontSize: 24, lineHeight: 31, color: NU.white, textAlign: 'center' }}>
+                {t(settled ? 'onboarding.readyTitle' : 'onboarding.preparingTitle')}
+              </Text>
+              <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 14, lineHeight: 21, color: NU.secondary, textAlign: 'center', maxWidth: 340 }}>
+                {t(settled ? 'onboarding.readyBody' : 'onboarding.preparingBody')}
+              </Text>
+            </View>
 
-          {job ? <View style={{ marginTop: 28 }}>
-            {STAGE_ORDER.map((stage, index) => {
-              const done = index < currentIndex || (retrying && index <= currentIndex);
-              const current = index === currentIndex && !retrying;
-              return (
-                <View
-                  key={stage}
-                  style={{
-                    flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 15,
-                    borderTopWidth: index ? 1 : 0, borderTopColor: NU.hairline,
-                    opacity: done || current ? 1 : 0.35,
-                  }}
-                >
-                  <View style={{
-                    width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                    backgroundColor: done ? NU.blue : 'transparent',
-                    borderWidth: done ? 0 : 1, borderColor: current ? NU.blueHi : 'rgba(255,255,255,0.25)',
-                  }}>
-                    {done ? <Icon name="check" size={12} color="#fff" /> : current ? (
-                      <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: NU.blueHi }} />
-                    ) : null}
-                  </View>
-                  <Text style={{ fontFamily: current ? 'Archivo_600SemiBold' : 'Archivo_500Medium', fontSize: 14.5, color: NU.white }}>
-                    {t(`generating.stages.${stage}`)}
-                  </Text>
-                </View>
-              );
-            })}
-          </View> : null}
+            <View style={{ flexGrow: 1, minHeight: 224, paddingVertical: 24, justifyContent: 'center' }}>
+              <NuGenerationRing settled={settled} reduceMotion={reduceMotion} />
+            </View>
 
-          <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, lineHeight: 20, color: NU.faint, marginTop: 24 }}>
-            {t('onboarding.preparingNote')}
-          </Text>
-        </View>
+            {job ? (
+              <View style={{ gap: 6 }}>
+                {STAGE_ORDER.map((stage, index) => {
+                  const done = index < currentIndex || settled || (retrying && index <= currentIndex);
+                  const current = index === currentIndex && !retrying && !settled;
+                  return (
+                    <View
+                      key={stage}
+                      style={{
+                        flexDirection: 'row', alignItems: 'center', gap: 14,
+                        minHeight: 56, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14,
+                        backgroundColor: current ? NU.surfaceSubtleStrong : 'transparent',
+                      }}
+                    >
+                      <View style={{
+                        width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                        backgroundColor: done ? NU.blue : 'transparent',
+                        borderWidth: done ? 0 : 1, borderColor: current ? NU.blueHi : NU.hairline,
+                      }}>
+                        {done ? <Icon name="check" size={13} color={NU.white} /> : current ? (
+                          <View style={{ width: 7, height: 7, borderRadius: 3.5, backgroundColor: NU.blueHi }} />
+                        ) : (
+                          <Text style={{ fontFamily: 'JetBrainsMono_400Regular', fontSize: 10, color: NU.faint }}>{index + 1}</Text>
+                        )}
+                      </View>
+                      <Text style={{ flex: 1, fontFamily: current ? 'Archivo_600SemiBold' : 'Archivo_500Medium', fontSize: 14, lineHeight: 21, color: done || current ? NU.strong : NU.faint }}>
+                        {t(`generating.stages.${stage}`)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            <View style={{ marginTop: 24, paddingTop: 20, borderTopWidth: 1, borderTopColor: NU.hairline, flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+              <View style={{ paddingTop: 2 }}><Icon name="info" size={15} color={NU.faint} /></View>
+              <Text style={{ flex: 1, fontFamily: 'Archivo_400Regular', fontSize: 12, lineHeight: 19, color: NU.faint }}>
+                {t('onboarding.preparingNote')}
+              </Text>
+            </View>
+          </View>
+        </ScrollView>
       </SafeAreaView>
     </View>
   );

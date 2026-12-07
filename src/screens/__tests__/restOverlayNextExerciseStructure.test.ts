@@ -1,107 +1,105 @@
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { materializeRestNextAction } from '../../workoutExecution/restActivityProjection';
 
 const source = readFileSync(new URL('../WorkoutScreen.tsx', import.meta.url), 'utf8');
+const parsed = ts.createSourceFile('WorkoutScreen.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 
-/**
- * In-app extension of the rest overlay: during the countdown after the
- * LAST set of the current exercise (not the last set of the whole workout),
- * the overlay now says "next exercise" and names it, instead of "next set".
- * This reuses the exact decision (`materializeRestNextAction`) already
- * authoritative for the Live Activity/Dynamic Island — no parallel rule.
- */
-describe('WorkoutScreen rest overlay — nextSet vs nextExercise is a single decision', () => {
-  it('(E) computes the next-exercise lookup exactly once, feeding both the Live Activity call site and the in-app one', () => {
-    // The branching rule itself ("is there another exercise after this set")
-    // must exist in exactly one place in the file — never duplicated with
-    // rules that could drift apart.
-    const ruleOccurrences = source.split(
-      'if (completedSetIndex + 1 < totalSetsForCurrent || order.length <= 1) {',
-    ).length - 1;
-    expect(ruleOccurrences).toBe(1);
+// Execute the actual screen expressions, without loading React Native in Node
+// or reproducing the queue/last-set predicate in the test.
+function expression(name: string, context: Record<string, unknown>) {
+  let initializer: ts.Expression | undefined;
+  function visit(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(parsed) === name) initializer = node.initializer;
+    ts.forEachChild(node, visit);
+  }
+  visit(parsed);
+  if (!initializer) throw new Error(`Missing screen expression: ${name}`);
+  return runInNewContext(`(${initializer.getText(parsed)})`, context);
+}
 
-    // `materializeRestNextAction` — the authoritative nextSet/nextExercise
-    // decision — is called exactly twice: once for `completeSet` (feeds
-    // `startRest`/the Live Activity) and once for the in-app `restNextAction`
-    // memo. A third call site would mean a second, divergence-prone rule.
-    const decisionCalls = source.split('materializeRestNextAction({').length - 1;
-    expect(decisionCalls).toBe(2);
+function queueFixture(setIdx: number, remaining: number, resting = true) {
+  return {
+    resting, pending: { exIdx: 0, setIdx },
+    exercises: [{ sets: [0, 1, 2] }, { sets: [0, 1, 2, 3] }],
+    order: Array.from({ length: remaining }, (_, index) => index),
+    resolve: (_exercise: unknown, index: number) => ({ name: index === 1 ? 'Row' : 'Squat' }),
+  };
+}
+
+function nativeDecision(setIdx: number, remaining: number) {
+  const context = queueFixture(setIdx, remaining);
+  return expression('nextAction', { ...context, setIdx, ex: context.exercises[0], materializeRestNextAction });
+}
+
+function overlayDecision(setIdx: number, remaining: number, resting = true) {
+  const context = queueFixture(setIdx, remaining, resting);
+  const nextExerciseAfterRest = expression('nextExerciseAfterRest', context);
+  return { nextExerciseAfterRest, name: expression('nextExerciseName', { ...context, nextExerciseAfterRest }) };
+}
+
+const completeStart = source.indexOf('const completeSet = () => {');
+const complete = source.slice(completeStart, source.indexOf('const skipRest = () => {', completeStart));
+const overlayStart = source.indexOf('function RestOverlay({');
+const overlay = source.slice(overlayStart, source.indexOf('function PROverlay({', overlayStart));
+
+describe('WorkoutScreen rest overlay — current queue and native projection', () => {
+  it('uses the real remaining queue for the next exercise and resolves its name', () => {
+    expect(overlayDecision(2, 2)).toEqual({ nextExerciseAfterRest: true, name: 'Row' });
+    expect(overlayDecision(2, 1)).toEqual({ nextExerciseAfterRest: false, name: null });
   });
 
-  it('completeSet feeds the shared lookup into the Live Activity decision', () => {
-    const fnStart = source.indexOf('const completeSet = () => {');
-    const fnBody = source.slice(fnStart, source.indexOf('const skipRest = () => {', fnStart));
-    expect(fnBody).toContain('nextExerciseContext(setIdx, ex.sets.length)');
-    expect(fnBody).toContain('materializeRestNextAction({');
-    expect(fnBody).toContain('nextExerciseName,');
-    expect(fnBody).toContain('nextExerciseTotalSets,');
-    expect(fnBody).toContain('...nextAction,');
+  it('completeSet feeds the native projection from the same remaining queue', () => {
+    expect(completeStart).toBeGreaterThan(-1);
+    expect(complete).toContain('const nextAction = materializeRestNextAction({');
+    expect(complete).toContain('resolve(exercises[order[1]], order[1]).name');
+    expect(complete).toContain('exercises[order[1]].sets.length');
+    expect(complete).toContain('...nextAction,');
+    expect(nativeDecision(2, 2))
+      .toEqual({ nextAction: 'next_exercise', nextExerciseName: 'Row', nextExerciseTotalSets: 4 });
   });
 
-  it('restNextAction rebuilds the same decision from the authoritative, restorable rest record (not fresh component state)', () => {
-    const memoStart = source.indexOf('const restNextAction = useMemo(');
-    const memoBody = source.slice(memoStart, source.indexOf('const skipRest = () => {', memoStart));
-    expect(memoStart).toBeGreaterThan(-1);
-    expect(memoBody).toContain('if (!resting || !rest) return null;');
-    expect(memoBody).toContain('nextExerciseContext(rest.setIndex, rest.totalSets)');
-    expect(memoBody).toContain('materializeRestNextAction({');
-    expect(memoBody).toContain('completedSetIndex: rest.setIndex,');
-    expect(memoBody).toContain('totalSets: rest.totalSets,');
+  it('does not show a next exercise without an active rest, even with a pending last set', () => {
+    expect(overlayDecision(2, 2, false)).toEqual({ nextExerciseAfterRest: false, name: null });
+    expect(expression('nextExerciseAfterRest', { resting: true, pending: null })).toBeNull();
   });
 
-  it('passes the decision down to RestOverlay as a single prop, not re-derived props', () => {
-    expect(source).toContain('nextAction={restNextAction}');
-    expect(source).toContain('nextAction?: MaterializedRestNextAction | null;');
-  });
-});
-
-describe('WorkoutScreen rest overlay — button label and next-exercise indicator', () => {
-  const overlayStart = source.indexOf('function RestOverlay({');
-  const overlayBody = source.slice(overlayStart, source.indexOf('function PROverlay({', overlayStart));
-
-  it('derives nextExerciseAction only from the shared nextAction decision, never standalone', () => {
-    expect(overlayBody).toContain(
-      "nextAction?.nextAction === REST_ACTIVITY_NEXT_ACTION.NEXT_EXERCISE",
-    );
-    expect(overlayBody).toContain('!finalSetLoadEntry && nextAction?.nextAction');
+  it('passes the current queue decision and resolved name to the in-app overlay', () => {
+    expect(source).toContain('nextExerciseAfterRest={!!nextExerciseAfterRest}');
+    expect(source).toContain('nextExerciseName={nextExerciseName}');
   });
 
-  it('(A) an intermediate set keeps "next set"', () => {
-    // When nextExerciseAction is null (nextAction is NEXT_SET, or there is
-    // no active rest yet), the button falls through to the unchanged label.
-    expect(overlayBody).toContain("t('rest.nextSet')");
-    const ternaryIdx = overlayBody.indexOf('nextExerciseAction');
-    const nextSetIdx = overlayBody.indexOf("t('rest.nextSet')", ternaryIdx);
-    expect(nextSetIdx).toBeGreaterThan(ternaryIdx);
+  it('gates the next-exercise content on both the decision and its name', () => {
+    expect(overlay).toContain('{nextExerciseAfterRest && nextExerciseName ? (');
+    expect(overlay).toContain('{nextExerciseName}');
   });
 
-  it('(B) the last set of an exercise (with another exercise left) switches the label and shows the next exercise', () => {
-    expect(overlayBody).toContain("t('rest.nextExercise')");
-    expect(overlayBody).toContain('{nextExerciseAction && (');
-    expect(overlayBody).toContain('{nextExerciseAction.nextExerciseName}');
-    expect(overlayBody).toContain(
-      "t('rest.nextExerciseSets', { count: nextExerciseAction.nextExerciseTotalSets })",
-    );
-    // The label switch and the indicator are gated by the exact same value.
-    const buttonBranchIdx = overlayBody.lastIndexOf('nextExerciseAction');
-    const indicatorIdx = overlayBody.indexOf('{nextExerciseAction && (');
-    expect(indicatorIdx).toBeGreaterThan(-1);
-    expect(buttonBranchIdx).toBeGreaterThan(indicatorIdx);
+  it('an intermediate set keeps next set on both surfaces', () => {
+    expect(overlayDecision(0, 2)).toEqual({ nextExerciseAfterRest: false, name: null });
+    expect(nativeDecision(0, 2))
+      .toEqual({ nextAction: 'next_set', nextSetIndex: 2 });
+    expect(overlay).toContain("t('rest.nextSet')");
   });
 
-  it('(C) the true last set of the workout keeps "finish workout" untouched, and always wins over next-exercise', () => {
-    expect(overlayBody).toContain("t('rest.finishWorkout')");
-    expect(overlayBody).toContain('finalSetLoadEntry');
-    // finalSetLoadEntry gates nextExerciseAction itself, so the button's
-    // outer `finalSetLoadEntry ? … : …` branch is untouched and always wins.
-    const finalSetIdx = overlayBody.indexOf('{finalSetLoadEntry');
-    const finishWorkoutIdx = overlayBody.indexOf("t('rest.finishWorkout')", finalSetIdx);
-    expect(finalSetIdx).toBeGreaterThan(-1);
-    expect(finishWorkoutIdx).toBeGreaterThan(finalSetIdx);
+  it('the last set with another exercise shows its name and next-exercise action', () => {
+    expect(overlayDecision(2, 2)).toEqual({ nextExerciseAfterRest: true, name: 'Row' });
+    expect(overlay).toContain("t('rest.nextExercise')");
+    expect(overlay).toContain('{nextExerciseName}');
   });
 
-  it('(D) the cardio transition label is unchanged', () => {
-    expect(overlayBody).toContain("t('rest.continueToCardio')");
-    expect(overlayBody).toContain('continuesToCardio');
+  it('the true last set opens load entry instead of starting a rest', () => {
+    const finalSetGuard = complete.indexOf('if (isLastOverall) return;');
+    expect(finalSetGuard).toBeGreaterThan(-1);
+    expect(finalSetGuard).toBeLessThan(complete.indexOf('materializeRestNextAction({'));
+    expect(finalSetGuard).toBeLessThan(complete.indexOf('startRest({'));
+    expect(expression('finalSetLoadEntry', { isLastOverall: true, pending: {}, resting: false })).toBe(true);
+    expect(overlay).toContain("t('rest.finishWorkout')");
+  });
+
+  it('the final cardio transition retains its distinct label', () => {
+    expect(overlay).toContain("? continuesToCardio\n                      ? t('rest.continueToCardio')");
+    expect(overlay).toContain("t('rest.finishWorkout')");
   });
 });

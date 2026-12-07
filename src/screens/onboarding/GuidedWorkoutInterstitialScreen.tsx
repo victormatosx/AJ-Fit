@@ -1,36 +1,66 @@
 import React from 'react';
+import { ScrollView, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { AjInterstitialLayout } from '../../components/onboarding/AjInterstitialLayout';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Display, Slash } from '../../components/ui/Display';
+import { AqPrimaryButton } from '../../components/ui/AcquisitionControls';
+import { SegBar } from '../../components/ui/SegBar';
+import { AjSpeechText } from '../../components/aj/AjSpeechText';
+import { AJ_TYPING_MS_PER_CHAR } from '../../components/aj/ajMomentTiming';
+import { useAjFunnelDirector } from '../../components/onboarding/AjFunnelStage';
 import { GuidedWorkoutCarousel } from '../../components/onboarding/GuidedWorkoutCarousel';
+import { sizes, spacing } from '../../theme/tokens';
+import { useTheme } from '../../theme';
 import type { OnboardingProgress } from '../../onboarding/useOnboardingFunnel';
 
-/**
- * Product-demo interstitial: an auto-advancing carousel of three short demo
- * clips (`video-01/02/03.mp4`) *is* the pitch — see `GuidedWorkoutCarousel`
- * for the playback/preload architecture (`onboardingVideoPreload.ts`), which
- * this redesign does not touch. AJ introduces it from above the frame; the
- * body line that used to sit under the carousel is now his second line.
- */
-export function GuidedWorkoutInterstitialScreen({
-  progress,
-  onContinue,
-}: {
+/** The original product-demo composition, with AJ beside the heading. */
+export function GuidedWorkoutInterstitialScreen({ progress, onContinue }: {
   progress: OnboardingProgress;
   onContinue: () => void;
 }) {
   const { t } = useTranslation('onboarding');
+  const { theme } = useTheme();
+  const aj = useAjFunnelDirector();
 
   return (
-    <AjInterstitialLayout
-      progress={progress}
-      lines={[
-        `${t('interstitials.guidedWorkout.titleLine1')} ${t('interstitials.guidedWorkout.titleLine2')}`,
-        t('interstitials.guidedWorkout.body'),
-      ]}
-      ctaLabel={t('interstitials.guidedWorkout.cta')}
-      onContinue={onContinue}
-    >
-      <GuidedWorkoutCarousel />
-    </AjInterstitialLayout>
+    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ paddingHorizontal: sizes.screenGutter, paddingTop: 15 }}>
+          <SegBar value={progress.total ? progress.current / progress.total : 0} segs={progress.total || 1} />
+        </View>
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={{ flexGrow: 1, paddingTop: spacing[6], paddingBottom: spacing[4] }}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={{ paddingHorizontal: sizes.screenGutter, paddingRight: sizes.screenGutter + 88 }}>
+            <Slash>{t('interstitials.guidedWorkout.eyebrow')}</Slash>
+            <View style={{ marginTop: spacing[3] }}>
+              <Display size={30}>{t('interstitials.guidedWorkout.titleLine1')}</Display>
+              <Display size={30} color={theme.colors.primaryEmphasis}>
+                {t('interstitials.guidedWorkout.titleLine2')}
+              </Display>
+            </View>
+          </View>
+          <View style={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center',
+            transform: [{ translateY: 16 }], paddingVertical: spacing[5] }}>
+            <GuidedWorkoutCarousel />
+          </View>
+          <AjSpeechText
+            text={t('interstitials.guidedWorkout.body')}
+            msPerChar={AJ_TYPING_MS_PER_CHAR.explanation}
+            reduceMotion={aj.reduceMotion}
+            onStart={() => { aj.setTalking(true); aj.setMood('talk'); }}
+            onDone={() => { aj.setTalking(false); aj.setMood('happy'); }}
+            style={{ fontFamily: theme.fonts.uiMed, fontSize: 15, lineHeight: 22,
+              color: theme.colors.textMuted, textAlign: 'center', maxWidth: 300,
+              paddingHorizontal: 12, alignSelf: 'center', transform: [{ translateY: 16 }] }}
+          />
+        </ScrollView>
+        <View style={{ paddingHorizontal: sizes.screenGutter, paddingTop: 12, paddingBottom: 12 }}>
+          <AqPrimaryButton onPress={onContinue} label={t('interstitials.guidedWorkout.cta')} />
+        </View>
+      </SafeAreaView>
+    </View>
   );
 }

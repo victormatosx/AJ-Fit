@@ -1,3 +1,4 @@
+import { concurrentTransactions, concurrentValues } from '../../../functions/src/__tests__/concurrentTransactions';
 /** Opt-in real Firestore Emulator coverage for the Fase 4 Lifecycle Orchestrator (activation, deferral, adaptation). */
 import { initializeTestEnvironment,type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { Timestamp,collection,deleteDoc,doc,getDoc,getDocs,setDoc } from 'firebase/firestore';
@@ -75,7 +76,7 @@ import {
 import { contentIdentityFor,generateAndPersistWorkoutProgram,loadActiveWorkoutProgram } from '../workoutPrograms';
 import { evaluateProgressionV2ForUser } from '../workoutProgressionV2';
 import {
-  installWorkoutLifecycleAuthorityFixture,
+  seedWorkoutLifecycleCatalogForTests, installWorkoutLifecycleAuthorityFixture,
   resetWorkoutLifecycleAuthorityFixture,
   setWorkoutLifecycleCanonicalResponseOverrideForTests,
 } from './workoutLifecycleAuthorityFixture';
@@ -290,6 +291,7 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
     setWorkoutLifecycleCanonicalResponseOverrideForTests(null);
     await testEnv.clearFirestore();
     await enableWorkoutLifecycleRollout(testEnv);
+    await seedWorkoutLifecycleCatalogForTests(testEnv);
   });
 
   it('8B real finish → schedule → V2 orchestrator creates pending without UI mount or V1 mutation', async () => {
@@ -816,8 +818,12 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
 
   it('frequency 4→5→4 uses ADAPT, preserves history/old instances and reconciles ScheduleConfig', async () => {
     await seedBaseUser();
+    await testEnv.withSecurityRulesDisabled(async ctx => setDoc(
+      doc(ctx.firestore(), 'users', UID, 'questionnaires', QUESTIONNAIRE_ID),
+      { answers: toPersistedAnswers(INTERMEDIATE_ANSWERS) }, { merge: true },
+    ));
     const generated = await generateAndPersistWorkoutProgram({
-      uid: UID, questionnaireId: QUESTIONNAIRE_ID, questionnaireVersion: 1, answers: BEGINNER_ANSWERS, source: 'onboarding',
+      uid: UID, questionnaireId: QUESTIONNAIRE_ID, questionnaireVersion: 1, answers: INTERMEDIATE_ANSWERS, source: 'onboarding',
     });
     if (generated.status !== 'SUCCESS') throw new Error('setup failed');
     const firstInstanceId = generated.program.programInstanceId!;
@@ -898,7 +904,7 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
   }, 30_000);
 
   it.each([0, 1, 2] as const)(
-    'adaptation invalidates READY/DEFERRED(%s) and does not carry an old instance earned fact forward',
+    'adaptation replaces READY/DEFERRED(%s) using the new instance and preserves earned cycle progress',
     async (deferralCount) => {
     await seedBaseUser();
     const generated = await generateAndPersistWorkoutProgram({
@@ -924,16 +930,22 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
       if (deferred.status !== 'DEFERRED') return;
       timelinePending = deferred.pending;
     }
-    await adaptWorkoutProgram({ uid: UID, updatedFields: { goal: 'lose_fat' }, reason: 'GOAL', idempotencyKey: 'adapt-invalidate' });
+    const adapted = await adaptWorkoutProgram({ uid: UID, updatedFields: { goal: 'lose_fat' }, reason: 'GOAL', idempotencyKey: 'adapt-invalidate' });
+    expect(adapted.status, JSON.stringify(adapted)).toBe('SUCCESS');
 
-    // The immutable old-instance ledger survives, but its earned fact is not
-    // outstanding for the newly-active ProgramInstance. The new progression
-    // window must earn independently before another pending can be prepared.
+    // Old pending/deferrals belong to the old instance. Reconciliation may
+    // prepare a fresh pending because the SAME cycle retains its earned progress.
     const afterLifecycle = (await loadWorkoutLifecycle(UID))!;
-    expect(await loadPendingEvolution(UID)).toBeNull();
+    const replacementPending = await loadPendingEvolution(UID);
+    expect(replacementPending).not.toBeNull();
+    expect(replacementPending!.sourceProgramInstanceId).toBe(afterLifecycle.programInstance.programInstanceId);
+    expect(replacementPending!.sourceCycleId).toBe(afterLifecycle.cycle.cycleId);
+    if (prepared.status !== 'PREPARED') throw new Error('pending setup failed');
+    expect(replacementPending!.pendingEvolutionId).not.toBe(prepared.pending.pendingEvolutionId);
+    expect(replacementPending!.deferralCount).toBe(0);
     expect(afterLifecycle.programInstance.programInstanceId).not.toBe(generated.program.programInstanceId);
     const events = await getDocs(collection(mocks.db as never, 'users', UID, 'workoutLifecycleEvents'));
-    expect(events.docs.filter((item) => item.data().type === 'EVOLUTION_EARNED')).toHaveLength(1);
+    expect(events.docs.filter((item) => item.data().type === 'EVOLUTION_EARNED')).toHaveLength(2);
     expect(events.docs.filter((item) => item.data().type === 'EVOLUTION_DEFERRED')).toHaveLength(deferralCount);
     const afterLevel = afterLifecycle.lifecycle.currentTrainingLevel;
     expect(afterLevel).toBe('BEGINNER');
@@ -941,7 +953,7 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
     30_000,
   );
 
-  it('Fase 8A P0 — adaptation resets only the progression window and the new ProgramInstance progresses independently', async () => {
+  it('cycle accounting — adaptation preserves earned progress and history within the same TrainingCycle', async () => {
     await seedBaseUser();
     const generated = await generateAndPersistWorkoutProgram({
       uid: UID, questionnaireId: QUESTIONNAIRE_ID, questionnaireVersion: 1,
@@ -951,7 +963,8 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
     const programAInstanceId = generated.program.programInstanceId!;
     const careerBefore = (await loadWorkoutLifecycle(UID))!;
     await backdateCycleWithQualifyingHistory(UID, 30, programAInstanceId, generated.program.programId);
-    expect((await evaluateProgressionV2ForUser(UID))?.type).toBe('LEVEL_PROMOTION_ELIGIBLE');
+    const progressionBefore = await evaluateProgressionV2ForUser(UID);
+    expect(progressionBefore?.type).toBe('LEVEL_PROMOTION_ELIGIBLE');
 
     const adapted = await adaptWorkoutProgram({
       uid: UID, updatedFields: { duration: '45' }, reason: 'AVAILABILITY', idempotencyKey: 'phase8a-reset',
@@ -965,12 +978,9 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
     expect(careerAfter.lifecycle.currentCycleId).toBe(careerBefore.lifecycle.currentCycleId);
 
     const immediate = await evaluateProgressionV2ForUser(UID);
-    expect(immediate).toMatchObject({
-      type: 'PROGRESS_CONTINUES',
-      reason: 'MINIMUM_ACTIVE_TIME_NOT_REACHED',
-      validSessionCount: 0,
-      adherence: { ratio: 0, quality: 'BELOW_TARGET' },
-    });
+    expect(immediate).toEqual(progressionBefore);
+    if (!immediate || !('validSessionCount' in immediate)) throw new Error('cycle progression decision missing');
+    expect(immediate.validSessionCount).toBeGreaterThan(0);
     const oldExecutions = await getDocs(collection(mocks.db as never, 'users', UID, 'workoutExecutions'));
     expect(oldExecutions.docs.some((item) => item.data().programInstanceId === programAInstanceId)).toBe(true);
 
@@ -988,7 +998,7 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
     }
   }, 60_000);
 
-  it('Fase 8A — a user starting Intermediate earns C1..C4 exactly once and C4 promotes to Advanced', async () => {
+  async function verifyFourthEarnedCycle(concurrentRequests: number, failure: 'none' | 'aborted' | 'lost-ack' = 'none') {
     await seedBaseUser();
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'users', UID, 'questionnaires', QUESTIONNAIRE_ID), {
@@ -1053,19 +1063,91 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
     expect(prepared.status).toBe('PREPARED');
     if (prepared.status !== 'PREPARED') return;
     expect(prepared.pending.type).toBe('LEVEL_PROMOTION');
-    let activated: Awaited<ReturnType<typeof activatePendingEvolution>>;
+    const seededHistory = await getDocs(collection(mocks.db as never, 'users', UID, 'workoutExecutions'));
+    expect(seededHistory.empty).toBe(false);
+    const recorded = seededHistory.docs[0];
+    const recordedExercises = recorded.get('exercises') as { sets: Record<string, unknown>[] }[];
+    await testEnv.withSecurityRulesDisabled(async context => setDoc(doc(context.firestore(), 'users', UID, 'workoutExecutions', recorded.id), {
+      exercises: recordedExercises.map(exercise => ({ ...exercise,
+        sets: exercise.sets.map(set => ({ ...set, weightKg: 37.5, actualReps: 8 })),
+      })),
+    }, { merge: true }));
+    const historyBefore = await getDocs(collection(mocks.db as never, 'users', UID, 'workoutExecutions'));
+    const sourceSessions = (await getDoc(doc(mocks.db as never, 'users', UID, 'workoutPrograms', generated.program.programId))).get('sessions');
+    const authority = await import('../../../functions/src/workoutLifecycle/authorizeMutation');
+    const actualAuthorize = authority.authorizeWorkoutLifecycleMutationHandler;
+    let loseAcknowledgement = failure === 'lost-ack';
+    const authorizeSpy = vi.spyOn(authority, 'authorizeWorkoutLifecycleMutationHandler').mockImplementation(async (request, database) => {
+      if (request.data?.operation !== 'ACTIVATE') return actualAuthorize(request, database);
+      const result = await actualAuthorize(request, adminDb);
+      if (loseAcknowledgement) {
+        loseAcknowledgement = false;
+        throw Object.assign(new Error('Lost commit acknowledgement'), { code: 'unavailable' });
+      }
+      return result;
+    });
+    let results: Awaited<ReturnType<typeof activatePendingEvolution>>[];
     try {
-      activated = await activatePendingEvolution({ uid: UID, trigger: 'MANUAL' });
-    } catch (error) {
-      throw new Error('PHASE8A_INTERMEDIATE_ACTIVATE_FAILED', { cause: error });
+      const { outcomes, metrics } = await concurrentTransactions(adminDb,
+        Array.from({ length: concurrentRequests }, () => () => activatePendingEvolution({ uid: UID, trigger: 'MANUAL' })),
+        { label: `C4:${concurrentRequests}:${failure}`, abortFirstAttempt: failure === 'aborted' });
+      results = concurrentValues(outcomes);
+      expect(metrics.entered).toBe(concurrentRequests);
+      expect(metrics.maxActive).toBeGreaterThanOrEqual(concurrentRequests);
+      if (failure === 'aborted') expect(metrics.attempts[0]).toBeGreaterThanOrEqual(2);
+    } finally { authorizeSpy.mockRestore(); }
+    if (failure === 'lost-ack') {
+      // Existing client contract reports its now-superseded source as stale
+      // after transport acknowledgement loss. Durable state, not that label,
+      // proves the commit; retry must not create a second credit.
+      expect(results).toEqual([{ status: 'STALE_PENDING', reasonCodes: ['SOURCE_PROGRAM_INSTANCE_CHANGED_CONCURRENTLY'] }]);
+    } else {
+      expect(results.some(result => result.status === 'ACTIVATED')).toBe(true);
+      for (const result of results) expect(['ACTIVATED', 'NO_PENDING_EVOLUTION']).toContain(result.status);
+      if (concurrentRequests === 1) expect(results[0].status).toBe('ACTIVATED');
     }
-    expect(activated.status).toBe('ACTIVATED');
+    const historyAfter = await getDocs(collection(mocks.db as never, 'users', UID, 'workoutExecutions'));
+    expect(historyAfter.docs.map(snapshot => ({ id: snapshot.id, data: snapshot.data() })))
+      .toEqual(historyBefore.docs.map(snapshot => ({ id: snapshot.id, data: snapshot.data() })));
 
     const afterC4 = await listTrainingCycles(UID);
-    expect(countEarnedIntermediateCycles(afterC4)).toBe(4);
-    expect(afterC4.filter((cycle) => cycle.level === 'INTERMEDIATE' && cycle.status === 'COMPLETED'))
-      .toHaveLength(4);
-    expect((await loadWorkoutLifecycle(UID))!.lifecycle.currentTrainingLevel).toBe('ADVANCED');
+    const completedIntermediate = afterC4.filter((cycle) => cycle.level === 'INTERMEDIATE' && cycle.status === 'COMPLETED');
+    expect(completedIntermediate).toHaveLength(4);
+    expect(countEarnedIntermediateCycles(afterC4), JSON.stringify(completedIntermediate.map(cycle => ({
+      cycleNumber: cycle.cycleNumber, completionReason: cycle.completionReason, progressionReason: cycle.progressionReason,
+    })))).toBe(4);
+    const promotedLifecycle = (await loadWorkoutLifecycle(UID))!;
+    expect(promotedLifecycle.lifecycle.currentTrainingLevel).toBe('ADVANCED');
+    if (prepared.status !== 'PREPARED') throw new Error('prepared promotion missing');
+    expect(promotedLifecycle.programInstance.programInstanceId).toBe(prepared.pending.targetProgramInstanceId);
+    expect(completedIntermediate.every(cycle => cycle.completionReason === 'EARNED_EVOLUTION')).toBe(true);
+    const advanced = afterC4.filter(cycle => cycle.level === 'ADVANCED');
+    expect(advanced).toHaveLength(1);
+    expect(advanced[0]).toMatchObject({ cycleNumber: 1, status: 'ACTIVE', completionReason: null });
+    const events = await getDocs(collection(mocks.db as never, 'users', UID, 'workoutLifecycleEvents'));
+    expect(events.docs.filter(snapshot => snapshot.get('type') === 'LEVEL_PROMOTED')).toHaveLength(1);
+    expect(await loadPendingEvolution(UID)).toBeNull();
+    expect((await listProgramInstances(UID)).filter(instance => instance.supersededAt === null)).toHaveLength(1);
+    const cyclesBeforeReplay = afterC4;
+    expect(await activatePendingEvolution({ uid: UID, trigger: 'MANUAL' })).toMatchObject({ status: 'NO_PENDING_EVOLUTION' });
+    expect(await listTrainingCycles(UID)).toEqual(cyclesBeforeReplay);
+    expect((await getDoc(doc(mocks.db as never, 'users', UID, 'workoutPrograms', generated.program.programId))).get('sessions')).toEqual(sourceSessions);
+  }
+
+  it('Fase 8A — a user starting Intermediate earns C1..C4 exactly once and C4 promotes to Advanced', async () => {
+    await verifyFourthEarnedCycle(1);
+  }, 60_000);
+
+  it.each([2, 10])('C4 promotion with %i simultaneous requests credits exactly four cycles once', async requests => {
+    await verifyFourthEarnedCycle(requests);
+  }, 60_000);
+
+  it('C4 activation retries a real SDK abort without partial credits', async () => {
+    await verifyFourthEarnedCycle(2, 'aborted');
+  }, 60_000);
+
+  it('C4 activation recognizes a committed promotion after acknowledgement loss', async () => {
+    await verifyFourthEarnedCycle(1, 'lost-ack');
   }, 60_000);
 
   describe('QA_TRANSITION — real pipeline, eligibility bypassed (docs/workout-lifecycle/v2/qa/)', () => {
@@ -1238,6 +1320,13 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
 
       it('the pre-write defensive invariant fails PREPARE loudly and diagnosably, and persists nothing, if the identity and the plan ever diverge again (item 3)', async () => {
         await seedBaseUser();
+        // The promotion needs the real T002 document. Without it this test
+        // stopped at MISSING_TEMPLATE and never exercised its identity spy.
+        const targetTemplate = buildSeedDocuments().find(template => template.id === 'T002');
+        if (!targetTemplate) throw new Error('T002 fixture missing from catalog');
+        await testEnv.withSecurityRulesDisabled(async context => {
+          await setDoc(doc(context.firestore(), 'workoutTemplates', 'T002'), targetTemplate);
+        });
         const generated = await generateAndPersistWorkoutProgram({
           uid: UID, questionnaireId: QUESTIONNAIRE_ID, questionnaireVersion: 1,
           answers: BEGINNER_ANSWERS, source: 'onboarding',
@@ -1248,13 +1337,9 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
         // Force the invariant's recompute to disagree with the frozen
         // `targetContentIdentity`, simulating a future edit that
         // reintroduces two divergent plan representations. `prepareEvolution`
-        // (which `prepareQaTransitionEvolution` delegates to) transparently
-        // retries a failed `prepareEvolutionAttempt` up to 3 times, each
-        // attempt making its own 3 `contentIdentityFor` calls (candidate,
-        // persisted-plan identity, defensive invariant) — so the mock must
-        // tamper the 3rd call of EVERY attempt (`% 3 === 0`), not just a
-        // single global 3rd call, to observe the invariant actually winning
-        // over the retry instead of being silently absorbed by it.
+        // (which `prepareQaTransitionEvolution` delegates to) must reject a
+        // permanent invariant failure on the first attempt. The three calls
+        // are the candidate, persisted-plan identity and defensive invariant.
         const workoutProgramsModule = await import('../workoutPrograms');
         const realContentIdentityFor = workoutProgramsModule.contentIdentityFor;
         let callCount = 0;
@@ -1266,11 +1351,9 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
           });
 
         try {
-          const result = await prepareQaTransitionEvolution({ uid: UID });
-          // Every retry attempt hits the same tampered invariant, so all 3
-          // are exhausted — `prepareEvolution` reports failure as a typed
-          // result rather than a rejection (its documented retry contract).
-          expect(result.status).toBe('PREPARATION_FAILED');
+          await expect(prepareQaTransitionEvolution({ uid: UID }))
+            .rejects.toThrow('WORKOUT_LIFECYCLE_PENDING_IDENTITY_INCONSISTENT');
+          expect(callCount).toBe(3); // one attempt, never three attempts
           const afterFailure = await loadPendingEvolution(UID);
           expect(afterFailure).toBeNull(); // nothing partially/inconsistently persisted across any attempt
         } finally {
@@ -1306,7 +1389,7 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
         await testEnv.withSecurityRulesDisabled(async (ctx) => {
           await setDoc(doc(ctx.firestore(), 'users', UID, 'pendingEvolutions', 'current'), {
             ...prepared.pending,
-            plan: { ...originalPlan, },
+            plan: { ...originalPlan, planId: `${String(originalPlan.planId)}_LEGACY_MISMATCH` },
           });
         });
 

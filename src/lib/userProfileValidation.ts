@@ -6,8 +6,8 @@ export const DISPLAY_NAME_MAX_LENGTH = 50;
 export const PROFILE_MIN_AGE = 18;
 export const PROFILE_MAX_AGE = 75;
 // Matches the onboarding height wheel's range (src/onboarding/questionDefs.ts).
-export const PROFILE_MIN_HEIGHT_CM = 140;
-export const PROFILE_MAX_HEIGHT_CM = 220;
+export const PROFILE_MIN_HEIGHT_CM = 100;
+export const PROFILE_MAX_HEIGHT_CM = 240;
 
 /**
  * Validators return a structured code (never a localized string). The UI

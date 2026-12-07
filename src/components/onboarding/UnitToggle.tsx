@@ -70,24 +70,26 @@ export function UnitToggle({
         styles.track,
         {
           marginBottom: compact ? 20 : 30,
-          backgroundColor: theme.colors.choiceBackground,
+          backgroundColor: theme.colors.background,
           borderColor: theme.colors.choiceBorder,
+          borderRadius: theme.radii.md,
         },
       ]}
     >
+      <View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: theme.colors.choiceBackground, borderRadius: theme.radii.md },
+        ]}
+      />
       <Animated.View
         pointerEvents="none"
         style={[
           styles.indicator,
           {
-            backgroundColor: theme.colors.primary,
-            // Matches the design's `0 0 16 rgba(11,112,249,0.45)`. Android
-            // ignores `shadow*`; the pill reads correctly there without it,
-            // so it is simply absent rather than faked with a second layer.
-            shadowColor: theme.colors.primary,
-            shadowOpacity: 0.45,
-            shadowRadius: 16,
-            shadowOffset: { width: 0, height: 0 },
+            backgroundColor: theme.colors.inverseSurface,
+            borderRadius: Math.max(0, theme.radii.md - TRACK_PADDING),
           },
           indicatorStyle,
         ]}
@@ -115,7 +117,7 @@ export function UnitToggle({
                 fontSize: 10.5,
                 letterSpacing: 1.6,
                 textAlign: 'center',
-                color: selected ? theme.colors.primaryForeground : theme.colors.textSubtleStrong,
+                color: selected ? theme.colors.inverseForeground : theme.colors.textSubtleStrong,
               }}
             >
               {t(`units.${unit}`).toUpperCase()}
@@ -133,7 +135,6 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     flexDirection: 'row',
     padding: TRACK_PADDING,
-    borderRadius: 999,
     borderWidth: 1,
   },
   indicator: {
@@ -142,7 +143,6 @@ const styles = StyleSheet.create({
     bottom: TRACK_PADDING,
     left: TRACK_PADDING,
     width: INDICATOR_WIDTH,
-    borderRadius: 999,
   },
   label: {
     flex: 1,

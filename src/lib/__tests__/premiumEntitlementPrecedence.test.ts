@@ -213,7 +213,7 @@ describe('FASE 6 — entitlement wins over commercial status (access side)', () 
   it.each(ENTITLEMENT_ACTIVE_FIXTURES)(
     'status=%s with an active entitlement: resolveSubscriptionCenterModel reports hasPremiumAccess=true',
     (expectedStatus, customerInfo) => {
-      const model = resolveSubscriptionCenterModel({ customerInfo, offerings: null }, );
+      const model = resolveSubscriptionCenterModel({ customerInfo, offerings: null, now: NOW });
       expect(model.status).toBe(expectedStatus);
       expect(model.hasPremiumAccess).toBe(true);
     },

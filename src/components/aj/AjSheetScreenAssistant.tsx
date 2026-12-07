@@ -34,6 +34,8 @@ export function AjSheetScreenAssistant({
   maxSize = 116,
   /** Distance from the gap's top edge down to AJ's box, when measured. */
   topInset = 0,
+  /** How far the sheet has been nudged up to clear the keyboard, if at all. */
+  keyboardHeight = 0,
   onLinesDone,
 }: {
   sheetHeight: number;
@@ -46,6 +48,7 @@ export function AjSheetScreenAssistant({
   minSize?: number;
   maxSize?: number;
   topInset?: number;
+  keyboardHeight?: number;
   onLinesDone?: () => void;
 }) {
   const { theme } = useTheme();
@@ -66,7 +69,7 @@ export function AjSheetScreenAssistant({
     return () => clearTimeout(timer);
   }, [reduceMotion]);
 
-  const sheetTop = sheetHeight > 0 ? height - sheetHeight : height * 0.6;
+  const sheetTop = sheetHeight > 0 ? height - sheetHeight - keyboardHeight : height * 0.6;
   const gapHeight = Math.max(0, sheetTop - topInset);
   const size = Math.max(minSize, Math.min(maxSize, sheetTop - 220));
   // Centred in the gap, then nudged up by the speech block's own share of it.

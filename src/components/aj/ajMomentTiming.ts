@@ -59,12 +59,14 @@ export const AJ_CYCLE_PAUSED_DELAY_MS = 1400;
 export const AJ_TYPING_MS_PER_CHAR = {
   /** Question titles, and the reaction lines that follow a key answer. */
   question: 18,
-  reaction: 18,
+  reaction: 10,
+  /** Explanations between questionnaire steps. */
+  explanation: 14,
   /** The oversized first line of an interstitial. */
   headline: 24,
-  plan: 22,
+  /** Active narration in the workout-swap preview. */
+  plan: 16,
   auth: 21,
-  paywall: 21,
 } as const;
 
 /** Delay before a question title starts typing, measured from the step mount. */
@@ -73,8 +75,8 @@ export const AJ_TYPING_QUESTION_DELAY_MS = 420;
 /** Pause between one line finishing and the next starting, for chained speech. */
 export const AJ_TYPING_CHAIN_GAP_MS = 600;
 
-/** Plan narration pauses a beat longer than Auth/Paywall between its five lines. */
-export const AJ_TYPING_PLAN_CHAIN_GAP_MS = 650;
+/** Pause between typed lines in the active workout-swap preview narration. */
+export const AJ_TYPING_PLAN_CHAIN_GAP_MS = 420;
 
 /**
  * Mounting a question step. `travelTo` fires immediately because the stage
@@ -172,23 +174,11 @@ export const AJ_GATE = {
   nodAtMs: 1100,
 } as const;
 
-/** The Plan screen's narration. */
+/** Active workout-swap narration and the Plan screen's continuation delay. */
 export const AJ_PLAN = {
-  travelAtMs: 120,
-  sheetRiseAtMs: 400,
-  hopAtMs: 1000,
-  firstLineAtMs: 1000,
   /** Gap after a line finishes before the nod/glance that precedes the next. */
-  lineSettleMs: 500,
-  /** Gap from that nod to the next line starting. */
-  nextLineAtMs: 900,
-  /** The narration switches to the Diet tab as its fourth line begins. */
-  dietLineIndex: 3,
-  tabCrossFadeMs: 350,
-  tabCrossFadeTranslateX: 14,
-  /** CTA tap: AJ bounces, leaves, and only then is `onContinue` called. */
-  ctaExitAtMs: 300,
-  ctaExitMs: 600,
+  lineSettleMs: 320,
+  /** Delay after the CTA's hop before continuing. */
   ctaContinueAtMs: 900,
 } as const;
 
@@ -201,9 +191,6 @@ export const AJ_SHEET_SCREEN = {
   /** Auth form sub-steps focus their first field once the sheet has settled. */
   autoFocusAtMs: 350,
 } as const;
-
-/** Paywall-only: the close affordance waits so it never competes with AJ. */
-export const AJ_PAYWALL_CLOSE_RISE_AT_MS = 2000;
 
 /** Content entering a sheet or a step: the design's "rise". */
 export const AJ_RISE = {

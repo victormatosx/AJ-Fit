@@ -9,6 +9,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -71,12 +72,9 @@ import {
   AqPrimaryButton,
   AqSecondaryButton,
   AqSegmented,
-  AqSheet,
 } from '../components/ui/AcquisitionControls';
 import { AjBot } from '../components/aj/AjBot';
 import { splitStorePrice } from './paywall/storePriceParts';
-import { AjSheetScreenAssistant } from '../components/aj/AjSheetScreenAssistant';
-import { AJ_SHEET_SCREEN, AJ_TYPING_MS_PER_CHAR } from '../components/aj/ajMomentTiming';
 import { useReducedMotionPreference } from '../lib/reducedMotion';
 import { useTheme } from '../theme';
 import { useDevSubscriptionOverrideContext } from '../dev/DevSubscriptionOverrideContext';
@@ -181,6 +179,19 @@ type EffectivePurchaseRoute =
   | IOSPromoRoute
   | { kind: 'blocked'; reason: string };
 
+/**
+ * A flexible gap between two content sections. `flexGrow: 1` on every one of
+ * these (as direct children of the scroll content's own `flexGrow: 1`
+ * column) means any height left over after the fixed-size content is laid
+ * out splits evenly across all of them — the scroll content fills the screen by
+ * growing its breathing room, not by growing any one section or pinning
+ * things to the bottom. `minHeight` is the floor once a short screen (or a
+ * lot of content) leaves no slack to distribute.
+ */
+function Spacer({ minHeight = 16 }: { minHeight?: number }) {
+  return <View style={{ flexGrow: 1, minHeight }} />;
+}
+
 export function PaywallScreen({
   onClose,
   closeAccessibilityLabel = 'Sair desta conta',
@@ -191,7 +202,7 @@ export function PaywallScreen({
   closeAccessibilityLabel?: string;
   /**
    * Copy-only context from the onboarding funnel (see
-   * src/onboarding/authContext.ts) — narrative framing only. Never read by
+   * src/onboarding/authContext.ts) — presentation context only. Never read by
    * offerings/purchase/restore/promo-code/entitlement logic below.
    */
   entryContext?: OnboardingAuthContext | null;
@@ -215,11 +226,9 @@ export function PaywallScreen({
     purchaseOption,
     restore,
   } = useSubscription();
-  // The approved design replaces the hero photograph with AJ (§7.4). The
-  // sex-resolved asset mapping is preserved in `paywall/paywallHeroImage.ts`
-  // so reinstating the photo is a render change, not a rebuild.
-  const entryName = entryContext?.name ?? null;
-
+  // The ready Paywall has no hero photograph or speaking assistant. The
+  // bundled image mapping remains in paywall/paywallHeroImage.ts; it is not
+  // rendered by this composition.
   // Dev/QA only — same DevSubscriptionOverrideContext as Settings > Developer
   // (see docs/13_assinaturas_e_billing.md). Lets a brand-new account, which
   // has no Premium yet and is blocked here by the real navigation gate,
@@ -237,7 +246,6 @@ export function PaywallScreen({
   // Presentation only — none of these reach a commercial decision.
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotionPreference();
-  const [sheetHeight, setSheetHeight] = useState(0);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [purchaseState, setPurchaseState] = useState<PurchaseUiState>({ kind: 'idle' });
@@ -1044,26 +1052,26 @@ export function PaywallScreen({
   const supportingSavings =
     selectedPackage?.packageType === 'ANNUAL' ? t('paywall.sheet.annualSavings') : null;
 
-  const ajLines = (): string[] => {
-    if (isPurchasing) return [presentedTrialDuration ? t('paywall.aj.activatingTrial') : t('paywall.aj.activating')];
-    if (isRestoring) return [t('paywall.aj.restoring')];
-    if (purchaseState.kind === 'error') return [purchaseState.message];
-    if (restoreState.kind === 'error') return [restoreState.message];
-    if (purchaseState.kind === 'notice') return [purchaseState.message];
-    if (restoreState.kind === 'notice') return [restoreState.message];
-    if (promoApplied && promoState.applied?.code) {
-      return [t('paywall.aj.couponApplied', { code: promoState.applied.code })];
-    }
-    // Purchase cancelled: the design is explicit that AJ says nothing.
-    if (purchaseState.kind === 'cancelled') return [];
-    const intro = entryName ? t('paywall.aj.introWithName', { name: entryName }) : t('paywall.aj.intro');
-    if (presentedTrialDuration) {
-      return [intro, t('paywall.aj.introTrial', { duration: presentedTrialDuration })];
-    }
-    return [intro];
-  };
-
-  const ajMood = isPurchasing || isRestoring ? 'think' : 'idle';
+  /**
+   * The price block's hero state: "R$ 0,00" in front of the post-trial
+   * price, so the free period — not the eventual charge — is what reads as
+   * the main figure. Gated on exactly the same `presentedTrialDuration` the
+   * headline and CTA already use, so it is never shown on its own: Android's
+   * hedged "possible" signal keeps `presentedTrialDuration` (and so this)
+   * `null`, same as today.
+   *
+   * The zero price itself prefers the Store-confirmed introductory price
+   * string (`zeroCostTodayString`) and only falls back to the fixed copy
+   * figure when StoreKit hasn't confirmed one yet — the same fallback the
+   * CTA's own "R$ 0,00 hoje" support label already relies on.
+   */
+  const trialPriceHighlight = presentedTrialDuration
+    ? {
+        weekLabel: t('paywall.sheet.firstWeekLabel'),
+        zeroPrice: zeroCostTodayString ?? t('paywall.sheet.fixedZeroPrice'),
+        freeWeekLabel: t('paywall.sheet.freeWeekHighlight'),
+      }
+    : null;
 
   // Exactly two packages is the one shape the design's segmented selector
   // describes; anything else keeps the vertical `PackageCard` list.
@@ -1071,43 +1079,22 @@ export function PaywallScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <SafeAreaView edges={['top']}>
-        {/* Dev/QA only — temporarily hidden from the Paywall UI per request
-            while the paywall UI/UX is redesigned. The underlying
-            DevSubscriptionOverrideContext logic (Settings > Developer) is
-            untouched — only this screen's entry point into it is hidden.
-            Flip HIDE_DEV_OVERRIDE_ROW back to re-enable. */}
-        {devOverrideAllowed && !HIDE_DEV_OVERRIDE_ROW ? (
+      {/* Dev/QA only — temporarily hidden from the Paywall UI per request
+          while the paywall UI/UX is redesigned. The underlying
+          DevSubscriptionOverrideContext logic (Settings > Developer) is
+          untouched — only this screen's entry point into it is hidden.
+          Flip HIDE_DEV_OVERRIDE_ROW back to re-enable. */}
+      {devOverrideAllowed && !HIDE_DEV_OVERRIDE_ROW ? (
+        <SafeAreaView edges={['top']}>
           <DevSubscriptionOverrideRow
             current={devOverride}
             onPress={() => setDevOverridePickerOpen(true)}
           />
-        ) : null}
-        <PaywallHeader
-          onClose={handleClose}
-          disabled={busy}
-          closeAccessibilityLabel={closeAccessibilityLabel}
-        />
-      </SafeAreaView>
-
-      {/* This screen's own AJ — it is a root screen (App.tsx), outside the
-          onboarding funnel, so it owns one inline mascot of its own. */}
-      {!centerState ? (
-        <AjSheetScreenAssistant
-          sheetHeight={sheetHeight}
-          lines={ajLines()}
-          msPerChar={AJ_TYPING_MS_PER_CHAR.paywall}
-          mood={ajMood}
-          look={AJ_PAYWALL_LOOK}
-          reduceMotion={reduceMotion}
-          minSize={64}
-          maxSize={104}
-          topInset={insets.top}
-        />
+        </SafeAreaView>
       ) : null}
 
       <KeyboardAvoidingView
-        style={{ flex: 1, justifyContent: 'flex-end' }}
+        style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         {centerState ? (
@@ -1124,132 +1111,149 @@ export function PaywallScreen({
             </View>
           </View>
         ) : (
-          <AqSheet
-            delay={reduceMotion ? 0 : AJ_SHEET_SCREEN.sheetRiseAtMs}
-            reduceMotion={reduceMotion}
-            onSheetLayout={setSheetHeight}
-            style={{ paddingBottom: Math.max(34, insets.bottom + 16) }}
+          <ScrollView
+            ref={contentScrollRef}
+            onLayout={() => {
+              if (promoInputFocusedRef.current) revealPromoInput();
+            }}
+            keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            contentContainerStyle={{
+              flexGrow: 1,
+              paddingTop: insets.top + 28,
+              paddingHorizontal: 22,
+              paddingBottom: Math.max(24, insets.bottom + 12),
+            }}
           >
-            <ScrollView
-              ref={contentScrollRef}
-              onLayout={() => {
-                if (promoInputFocusedRef.current) revealPromoInput();
-              }}
-              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              bounces={false}
-            >
-              {/* Headline block: trial phrase + promise, subtitle 6pt under it. */}
-              <View style={{ marginBottom: 18 }}>
-                <PaywallHeadline
-                  accent={headlineAccent}
-                  tail={headlineTail}
-                  accentColor={theme.colors.primaryEmphasis}
-                />
+            {/* Headline block: trial phrase + promise, subtitle 6pt under it.
+                Every section below is a direct child of this flex column, so
+                the `Spacer`s between them share out whatever height the
+                fixed-size content doesn't use — see `Spacer` above. */}
+            <View>
+              <PaywallHeadline
+                accent={headlineAccent}
+                tail={headlineTail}
+                accentColor={theme.colors.primaryEmphasis}
+              />
 
-                <Text
-                  style={{
-                    marginTop: 6,
-                    textAlign: 'center',
-                    fontFamily: theme.fonts.ui,
-                    fontSize: 13.5,
-                    lineHeight: 19,
-                    color: theme.colors.textMuted,
-                  }}
-                >
-                  {trialEligibilityChecking
-                    ? t('paywall.trial.checking')
-                    : entryContext?.origin === 'planCompleted'
-                      ? t('paywall.plans.subtitlePlanCompleted')
-                      : t('paywall.sheet.subtitle')}
-                </Text>
+              <Text
+                style={{
+                  marginTop: 6,
+                  textAlign: 'center',
+                  fontFamily: theme.fonts.ui,
+                  fontSize: 13.5,
+                  lineHeight: 19,
+                  color: theme.colors.textMuted,
+                }}
+              >
+                {trialEligibilityChecking
+                  ? t('paywall.trial.checking')
+                  : entryContext?.origin === 'planCompleted'
+                    ? t('paywall.plans.subtitlePlanCompleted')
+                    : t('paywall.sheet.subtitle')}
+              </Text>
+            </View>
+
+            <Spacer />
+
+            {useSegmentedSelector ? (
+              <AqSegmented
+                role="radio"
+                accessibilityLabel={t('paywall.plans.selectorPrompt')}
+                selectedId={selectedPackage?.identifier ?? packages[0].identifier}
+                onSelect={(identifier) => setSelectedId(identifier)}
+                badgeVariant="chip"
+                trackRadius={14}
+                thumbRadius={10}
+                options={packages.map((pkg) => ({
+                  id: pkg.identifier,
+                  label: packageTitle(pkg),
+                  // The design's "-X%" seal on the longer period. The
+                  // percentage is fixed copy, not derived from the store
+                  // prices — the plan prices are fixed, by instruction.
+                  badge: pkg.packageType === 'ANNUAL'
+                    ? t('paywall.plans.annualDiscountBadge')
+                    : null,
+                }))}
+              />
+            ) : (
+              <View style={{ gap: 8 }}>
+                {packages.map((pkg) => {
+                  const presentation = introPresentations[pkg.product.identifier] ?? null;
+                  const trialDuration =
+                    presentation?.kind === 'free_trial'
+                      ? marketingTrialDuration(presentation.terms.duration)
+                      : null;
+                  const title =
+                    Platform.OS === 'ios' &&
+                    trialDuration?.unit === 'day' &&
+                    trialDuration.count === 7
+                      ? t('paywall.plans.trialTitle', { plan: packageTitle(pkg) })
+                      : packageTitle(pkg);
+                  const offerLine =
+                    Platform.OS === 'ios'
+                      ? presentation?.kind === 'free_trial'
+                        ? t('paywall.trial.afterTrial')
+                        : packagePeriodLabel(pkg)
+                      : Platform.OS === 'android' && resolveAndroidTrialSignal(pkg) === 'possible'
+                        ? t('paywall.trial.afterTrial')
+                        : packagePeriodLabel(pkg);
+                  const bestValue = pkg.packageType === 'ANNUAL';
+                  const valueLine =
+                    bestValue && pkg.product.pricePerMonthString
+                      ? t('paywall.plans.annualValueLine', {
+                          price: pkg.product.pricePerMonthString,
+                        })
+                      : null;
+                  return (
+                    <PackageCard
+                      key={pkg.identifier}
+                      pkg={pkg}
+                      title={title}
+                      selected={pkg.identifier === selectedPackage?.identifier}
+                      disabled={busy}
+                      offerLine={offerLine}
+                      bestValue={bestValue}
+                      valueLine={valueLine}
+                      onSelect={() => setSelectedId(pkg.identifier)}
+                    />
+                  );
+                })}
               </View>
+            )}
 
-              {useSegmentedSelector ? (
-                <AqSegmented
-                  role="radio"
-                  accessibilityLabel={t('paywall.plans.selectorPrompt')}
-                  selectedId={selectedPackage?.identifier ?? packages[0].identifier}
-                  onSelect={(identifier) => setSelectedId(identifier)}
-                  badgeVariant="chip"
-                  trackRadius={14}
-                  thumbRadius={10}
-                  options={packages.map((pkg) => ({
-                    id: pkg.identifier,
-                    label: packageTitle(pkg),
-                    // The design's "-X%" seal on the longer period. The
-                    // percentage is fixed copy, not derived from the store
-                    // prices — the plan prices are fixed, by instruction.
-                    badge: pkg.packageType === 'ANNUAL'
-                      ? t('paywall.plans.annualDiscountBadge')
-                      : null,
-                  }))}
-                />
-              ) : (
-                <View style={{ gap: 8 }}>
-                  {packages.map((pkg) => {
-                    const presentation = introPresentations[pkg.product.identifier] ?? null;
-                    const trialDuration =
-                      presentation?.kind === 'free_trial'
-                        ? marketingTrialDuration(presentation.terms.duration)
-                        : null;
-                    const title =
-                      Platform.OS === 'ios' &&
-                      trialDuration?.unit === 'day' &&
-                      trialDuration.count === 7
-                        ? t('paywall.plans.trialTitle', { plan: packageTitle(pkg) })
-                        : packageTitle(pkg);
-                    const offerLine =
-                      Platform.OS === 'ios'
-                        ? presentation?.kind === 'free_trial'
-                          ? t('paywall.trial.afterTrial')
-                          : packagePeriodLabel(pkg)
-                        : Platform.OS === 'android' && resolveAndroidTrialSignal(pkg) === 'possible'
-                          ? t('paywall.trial.afterTrial')
-                          : packagePeriodLabel(pkg);
-                    const bestValue = pkg.packageType === 'ANNUAL';
-                    const valueLine =
-                      bestValue && pkg.product.pricePerMonthString
-                        ? t('paywall.plans.annualValueLine', {
-                            price: pkg.product.pricePerMonthString,
-                          })
-                        : null;
-                    return (
-                      <PackageCard
-                        key={pkg.identifier}
-                        pkg={pkg}
-                        title={title}
-                        selected={pkg.identifier === selectedPackage?.identifier}
-                        disabled={busy}
-                        offerLine={offerLine}
-                        bestValue={bestValue}
-                        valueLine={valueLine}
-                        onSelect={() => setSelectedId(pkg.identifier)}
-                      />
-                    );
-                  })}
-                </View>
-              )}
+            <Spacer />
 
-              <PaywallPrice
-                afterTrialLabel={presentedTrialDuration ? t('paywall.sheet.afterTrialLabel') : null}
-                price={headlinePrice}
-                period={headlinePricePeriod}
-                supporting={supportingPrice}
-                savings={supportingSavings}
-              />
+            <PaywallPrice
+              trialPriceHighlight={trialPriceHighlight}
+              afterTrialLabel={
+                presentedTrialDuration
+                  ? t('paywall.sheet.afterTrialLabel', { duration: presentedTrialDuration })
+                  : null
+              }
+              price={headlinePrice}
+              period={headlinePricePeriod}
+              supporting={supportingPrice}
+              savings={supportingSavings}
+            />
 
-              {/* The design's reassurance card, with the design's own copy.
-                  Fixed by instruction: these terms do not vary with the
-                  store's answer, so the card is not gated on one. */}
-              <AssuranceCard
-                lead={t('paywall.sheet.assuranceLead')}
-                text={t('paywall.sheet.assuranceBody')}
-              />
+            <Spacer />
 
-              <ActionNotices purchaseState={purchaseState} restoreState={restoreState} />
+            {/* The design's reassurance card, with the design's own copy.
+                Fixed by instruction: these terms do not vary with the
+                store's answer, so the card is not gated on one. */}
+            <AssuranceCard
+              lead={t('paywall.sheet.assuranceLead')}
+              text={t('paywall.sheet.assuranceBody')}
+            />
 
+            <ActionNotices purchaseState={purchaseState} restoreState={restoreState} />
+
+            <Spacer />
+
+            <View>
               <AqPrimaryButton
                 glow
                 label={purchaseLabel}
@@ -1269,12 +1273,12 @@ export function PaywallScreen({
                   (effectiveRoute.kind === 'ios_promo_package' &&
                     selectedIntroReadiness.status !== 'ready')
                 }
-                style={{ marginTop: 14, opacity: isPurchasing ? 0.6 : undefined }}
+                style={{ opacity: isPurchasing ? 0.6 : undefined }}
               />
 
               <Text
                 style={{
-                  marginTop: 10,
+                  marginTop: 16,
                   fontFamily: theme.fonts.ui,
                   fontSize: 12,
                   lineHeight: 17.5,
@@ -1298,8 +1302,12 @@ export function PaywallScreen({
                   {t('paywall.legal.androidTrialDisclosure')}
                 </Text>
               ) : null}
+            </View>
 
-              {PROMO_CODE_SUPPORTED_PLATFORM && (
+            {PROMO_CODE_SUPPORTED_PLATFORM && (
+              <>
+                <Spacer />
+
                 <PromoCodeCard
                   value={promoInput}
                   onChangeValue={setPromoInput}
@@ -1322,18 +1330,26 @@ export function PaywallScreen({
                   }
                   disabled={busy}
                 />
-              )}
+              </>
+            )}
 
-              <LegalLinks
-                onOpen={setLegalDocument}
-                onRestore={handleRestore}
-                isRestoring={isRestoring}
-                disabled={busy}
-              />
-            </ScrollView>
-          </AqSheet>
+            <Spacer minHeight={12} />
+
+            <LegalLinks
+              onOpen={setLegalDocument}
+              onRestore={handleRestore}
+              isRestoring={isRestoring}
+              disabled={busy}
+            />
+          </ScrollView>
         )}
       </KeyboardAvoidingView>
+
+      <PaywallHeader
+        onClose={handleClose}
+        disabled={busy}
+        closeAccessibilityLabel={closeAccessibilityLabel}
+      />
 
       {devOverrideAllowed && !HIDE_DEV_OVERRIDE_ROW ? (
         <DevSubscriptionOverridePickerSheet
@@ -1351,11 +1367,8 @@ export function PaywallScreen({
   );
 }
 
-/** Where AJ looks on the Paywall: slightly down, toward the sheet. */
-const AJ_PAYWALL_LOOK = [0, 1.6] as const;
-
 /**
- * The sheet headline, in the design's two-part form: the trial phrase in the
+ * The Paywall headline, in the design's two-part form: the trial phrase in the
  * accent (with the accent's own glow behind it), the promise after it in
  * white, as one sentence for assistive tech.
  *
@@ -1375,20 +1388,10 @@ function PaywallHeadline({
 }) {
   const { theme } = useTheme();
   return (
-    <Text
-      style={{
-        textAlign: 'center',
-        fontFamily: theme.fonts.uiBold,
-        fontSize: 32,
-        // The design's `line-height: 1.06` is a CSS value; CSS lets a glyph
-        // overflow its line box and React Native clips it instead. 1.15 is
-        // the tightest ratio that still clears Archivo's ascenders at this
-        // weight and size.
-        lineHeight: 37,
-        letterSpacing: -1,
-        color: theme.colors.textPrimary,
-      }}
-    >
+    // Same `Display` component (font, uppercase, letter-spacing, skew,
+    // line-height) the Home, Treino, Dieta and onboarding Plan headers use,
+    // so this headline matches the app's main-title typography.
+    <Display size={34} style={{ textAlign: 'center' }}>
       {accent ? (
         <>
           <Text
@@ -1414,7 +1417,7 @@ function PaywallHeadline({
       ) : (
         <TrialHeroTitle title={tail} accentColor={accentColor} />
       )}
-    </Text>
+    </Display>
   );
 }
 
@@ -1424,14 +1427,16 @@ function PaywallHeadline({
  */
 function AssuranceCard({ lead, text }: { lead: string; text: string }) {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const compact = windowHeight - insets.top - insets.bottom < 820;
   return (
     <View
       style={{
         flexDirection: 'row',
         alignItems: 'center',
         gap: 10,
-        marginTop: 16,
-        paddingVertical: 12,
+        paddingVertical: compact ? 9 : 12,
         paddingHorizontal: 14,
         borderRadius: 12,
         borderWidth: 1,
@@ -1470,19 +1475,30 @@ function AssuranceCard({ lead, text }: { lead: string; text: string }) {
 }
 
 /**
- * The price block. Every string here comes from the store: the equivalent
+ * The price block. Renewal pricing comes from the store: the equivalent
  * monthly price when RevenueCat supplies `pricePerMonthString`, otherwise the
  * package's own `priceString`. No value is recomputed — the only thing this
  * does to a price is typeset it, and only when `splitStorePrice` can prove
  * the pieces are the price itself.
+ * The separate zero-price marketing highlight may use fixed copy; it does
+ * not establish the account's Store eligibility.
  */
 function PaywallPrice({
+  trialPriceHighlight,
   afterTrialLabel,
   price,
   period,
   supporting,
   savings,
 }: {
+  /**
+   * Present whenever the sheet is offering a trial (the same condition the
+   * headline/CTA gate on). When set, the bordered "R$ 0,00" card becomes the
+   * hero and the post-trial price below steps down to a smaller, muted
+   * figure. `null` reproduces the pre-trial-hero layout exactly — notably
+   * Android's hedged "possible" state, which never reaches this.
+   */
+  trialPriceHighlight: { weekLabel: string; zeroPrice: string; freeWeekLabel: string } | null;
   afterTrialLabel: string | null;
   price: string | null;
   period: string | null;
@@ -1491,22 +1507,111 @@ function PaywallPrice({
   savings: string | null;
 }) {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const compact = windowHeight - insets.top - insets.bottom < 820;
   if (!price) return null;
   const parts = splitStorePrice(price);
+  // The post-trial price is the secondary figure once the "R$ 0,00" card
+  // above it is the hero — still clearly a step down from the card, but
+  // sized up from the original secondary treatment so it reads as the
+  // plan's real price, not an afterthought. Without the card (no trial
+  // offered) it stays the screen's one hero figure, unchanged.
+  const wholeFontSize = trialPriceHighlight ? (compact ? 30 : 34) : 50;
+  const wholeLineHeight = trialPriceHighlight ? (compact ? 34 : 38) : 52;
+  const fractionFontSize = trialPriceHighlight ? (compact ? 15 : 17) : 19;
+  const periodFontSize = trialPriceHighlight ? (compact ? 12 : 13) : 13;
+  const prefixFontSize = trialPriceHighlight ? (compact ? 13 : 14) : 16;
+  const priceColor = trialPriceHighlight ? theme.colors.textSecondary : theme.colors.textPrimary;
   return (
-    <View style={{ alignItems: 'center', marginTop: 16 }}>
-      {afterTrialLabel ? (
-        <Text
+    <View style={{ alignItems: 'center' }}>
+      {trialPriceHighlight ? (
+        // The design's minimalist hero card: flat card surface, hairline
+        // border, rounded corners — no gradient, glow or decoration inside.
+        // Sized down (padding and the three type sizes inside it) so the
+        // card reads as a highlight, not the tallest element on the sheet.
+        <View
           style={{
-            marginBottom: 4,
-            fontFamily: theme.fonts.mono,
-            fontSize: 9.5,
-            letterSpacing: 1.6,
-            color: theme.colors.textLabelFaint,
+            alignSelf: 'stretch',
+            alignItems: 'center',
+            paddingVertical: compact ? 12 : 16,
+            paddingHorizontal: 20,
+            borderRadius: 18,
+            borderWidth: 1,
+            borderColor: theme.colors.cardBorder,
+            backgroundColor: theme.colors.cardBackground,
           }}
         >
-          {afterTrialLabel}
-        </Text>
+          <Text
+            style={{
+              textAlign: 'center',
+              textTransform: 'uppercase',
+              fontFamily: theme.fonts.mono,
+              fontSize: compact ? 9.5 : 10,
+              letterSpacing: 2,
+              color: theme.colors.textLabelFaint,
+            }}
+          >
+            {trialPriceHighlight.weekLabel}
+          </Text>
+          <Text
+            style={{
+              marginTop: compact ? 4 : 6,
+              textAlign: 'center',
+              fontFamily: theme.fonts.uiBold,
+              fontSize: compact ? 34 : 40,
+              lineHeight: compact ? 36 : 42,
+              letterSpacing: -2,
+              color: theme.colors.textPrimary,
+              fontVariant: ['tabular-nums'],
+            }}
+          >
+            {trialPriceHighlight.zeroPrice}
+          </Text>
+          <Text
+            style={{
+              marginTop: compact ? 3 : 4,
+              textAlign: 'center',
+              fontFamily: theme.fonts.uiBold,
+              fontSize: compact ? 13 : 15,
+              color: theme.colors.primaryEmphasis,
+            }}
+          >
+            {trialPriceHighlight.freeWeekLabel}
+          </Text>
+        </View>
+      ) : null}
+
+      {afterTrialLabel ? (
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            alignSelf: 'stretch',
+            gap: 10,
+            marginTop: trialPriceHighlight ? (compact ? 16 : 22) : 0,
+            marginBottom: compact ? 8 : 10,
+          }}
+        >
+          {trialPriceHighlight ? (
+            <View style={{ flex: 1, height: 1, backgroundColor: theme.colors.divider }} />
+          ) : null}
+          <Text
+            style={{
+              textAlign: 'center',
+              textTransform: 'uppercase',
+              fontFamily: theme.fonts.mono,
+              fontSize: 9.5,
+              letterSpacing: 1.6,
+              color: theme.colors.textLabelFaint,
+            }}
+          >
+            {afterTrialLabel}
+          </Text>
+          {trialPriceHighlight ? (
+            <View style={{ flex: 1, height: 1, backgroundColor: theme.colors.divider }} />
+          ) : null}
+        </View>
       ) : null}
 
       {parts ? (
@@ -1520,10 +1625,10 @@ function PaywallPrice({
           {parts.prefix ? (
             <Text
               style={{
-                marginTop: 7,
+                marginTop: trialPriceHighlight ? (compact ? 4 : 5) : 7,
                 marginRight: 4,
                 fontFamily: theme.fonts.uiSemi,
-                fontSize: 16,
+                fontSize: prefixFontSize,
                 color: theme.colors.textSpeechSoft,
               }}
             >
@@ -1533,22 +1638,28 @@ function PaywallPrice({
           <Text
             style={{
               fontFamily: theme.fonts.uiBold,
-              fontSize: 50,
-              lineHeight: 52,
+              fontSize: wholeFontSize,
+              lineHeight: wholeLineHeight,
               letterSpacing: -2,
-              color: theme.colors.textPrimary,
+              color: priceColor,
               fontVariant: ['tabular-nums'],
             }}
           >
             {parts.whole}
           </Text>
-          <View style={{ marginTop: 8, marginLeft: 4, alignItems: 'flex-start' }}>
+          <View
+            style={{
+              marginTop: trialPriceHighlight ? (compact ? 4 : 5) : 8,
+              marginLeft: 4,
+              alignItems: 'flex-start',
+            }}
+          >
             <Text
               style={{
                 fontFamily: theme.fonts.uiBold,
-                fontSize: 19,
+                fontSize: fractionFontSize,
                 letterSpacing: -0.5,
-                color: theme.colors.textPrimary,
+                color: priceColor,
                 fontVariant: ['tabular-nums'],
               }}
             >
@@ -1556,7 +1667,11 @@ function PaywallPrice({
             </Text>
             {period ? (
               <Text
-                style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.textMuted }}
+                style={{
+                  fontFamily: theme.fonts.ui,
+                  fontSize: periodFontSize,
+                  color: theme.colors.textMuted,
+                }}
               >
                 {period}
               </Text>
@@ -1568,10 +1683,10 @@ function PaywallPrice({
           <Text
             style={{
               fontFamily: theme.fonts.uiBold,
-              fontSize: 50,
-              lineHeight: 60,
+              fontSize: wholeFontSize,
+              lineHeight: trialPriceHighlight ? wholeLineHeight + 2 : 60,
               letterSpacing: -2,
-              color: theme.colors.textPrimary,
+              color: priceColor,
               fontVariant: ['tabular-nums'],
             }}
           >
@@ -1579,7 +1694,11 @@ function PaywallPrice({
           </Text>
           {period ? (
             <Text
-              style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.textMuted }}
+              style={{
+                fontFamily: theme.fonts.ui,
+                fontSize: periodFontSize,
+                color: theme.colors.textMuted,
+              }}
             >
               {period}
             </Text>
@@ -1590,7 +1709,7 @@ function PaywallPrice({
       {supporting ? (
         <Text
           style={{
-            marginTop: 8,
+            marginTop: compact ? 6 : 8,
             textAlign: 'center',
             fontFamily: theme.fonts.ui,
             fontSize: 13.5,
@@ -1681,15 +1800,13 @@ function DevSubscriptionOverrideRow({
 /**
  * The Paywall's only chrome: a close affordance.
  *
- * The overlay variant is gone with the photo hero it was built for — there is
- * no longer anything dark behind this control to contrast against, so it
- * reads directly on the screen background. Restore moved down to the link row
- * (`LegalLinks`), where the approved design groups it with terms and privacy.
+ * Floats directly over the content instead of reserving its own header row —
+ * the screen no longer has a bottom-sheet card with a gap above it for a
+ * header to sit in, so this renders as an absolutely positioned overlay.
  *
- * The button is visible from the first frame. The prototype reveals it after
- * two seconds; on the root Paywall this control is the logout path, and
- * hiding the only way out of a screen — even briefly — is a trap rather than
- * a flourish. Recorded as a deliberate difference.
+ * Visible from the first frame, not a delayed reveal: on the root Paywall
+ * this control is the logout path, and hiding the only way out of a screen —
+ * even briefly — is a trap rather than a flourish.
  */
 function PaywallHeader({
   onClose,
@@ -1701,26 +1818,28 @@ function PaywallHeader({
   closeAccessibilityLabel: string;
 }) {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   return (
-    <View style={{ paddingHorizontal: 16, paddingTop: 12, alignItems: 'flex-end' }}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={closeAccessibilityLabel}
-        onPress={onClose}
-        disabled={disabled}
-        hitSlop={10}
-        style={{
-          width: 36,
-          height: 36,
-          borderRadius: 18,
-          alignItems: 'center',
-          justifyContent: 'center',
-          opacity: disabled ? 0.3 : 0.55,
-        }}
-      >
-        <Icon name="x" size={16} color={theme.colors.textPrimary} />
-      </Pressable>
-    </View>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={closeAccessibilityLabel}
+      onPress={onClose}
+      disabled={disabled}
+      hitSlop={10}
+      style={{
+        position: 'absolute',
+        top: insets.top + 6,
+        right: 16,
+        width: 36,
+        height: 36,
+        borderRadius: 18,
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: disabled ? 0.3 : 0.55,
+      }}
+    >
+      <Icon name="x" size={16} color={theme.colors.textPrimary} />
+    </Pressable>
   );
 }
 
@@ -1986,10 +2105,7 @@ function PromoCodeCard({
     // The design drops the mono caption above the field — the placeholder
     // already names it — so the section keeps that same reviewed string as
     // its accessible name instead.
-    <View
-      accessibilityLabel={t('paywall.promo.label')}
-      style={{ marginTop: 10 }}
-    >
+    <View accessibilityLabel={t('paywall.promo.label')}>
       {applied ? (
         <View
           style={{
@@ -2210,9 +2326,8 @@ function CenteredState({
 
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32 }}>
-      {/* AJ stands in for the icon tile here, the same way he stands in for
-          the photo hero on the ready screen — one inline mascot, concerned
-          while the store is being reached, at rest once it has answered. */}
+      {/* AJ illustrates this store-status view. The ready commercial screen
+          has no speaking assistant or mascot hero. */}
       <AjBot
         size={96}
         mood={kind === 'loading' ? 'think' : 'idle'}
@@ -2244,7 +2359,7 @@ function CenteredState({
 }
 
 /**
- * The quiet link row at the foot of the sheet: restore, terms, privacy.
+ * The quiet footer link row: restore, terms and privacy.
  *
  * Restore lives here rather than in the header, which is where the previous
  * redesign put it — the approved design groups it with the other two
@@ -2277,7 +2392,10 @@ function LegalLinks({
         justifyContent: 'center',
         alignItems: 'center',
         gap: 18,
-        marginTop: 10,
+        // The Paywall's own scroll-content footer adds its own flexible
+        // `Spacer` above this; the other caller (`CenteredState`'s loading/
+        // error branch, with no spacer) relies on this fixed gap alone.
+        marginTop: 16,
       }}
     >
       <Pressable

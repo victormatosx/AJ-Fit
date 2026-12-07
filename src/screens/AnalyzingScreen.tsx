@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,9 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
+import Reanimated, { cancelAnimation, Easing as UIEasing, useAnimatedRef, useSharedValue, withTiming } from 'react-native-reanimated';
+import { CircularProgressRing } from '../components/ui/CircularProgressRing';
+import { useAjFunnelDirector } from '../components/onboarding/AjFunnelStage';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
@@ -88,11 +91,11 @@ export type PlanBuildTaskResult =
  * unchanged in every respect: it runs `prepareWorkoutProgramLocally(quiz)`
  * itself and publishes the prepared program to `AppState`.
  *
- * `swap` is the same screen retitled "Trocando treino" for an availability
+ * `swap` retains the main presentation titled "Trocando treino" for an availability
  * change (`AppShell`'s program-swap flow). It owns no work of its own: the
  * caller passes `run`, and this screen only narrates and gates it. Nothing
- * else about the composition differs — same ring, mascot, narration,
- * checklist, timings and completion gate.
+ * about its presentation changes; onboarding keeps the local progress ring
+ * and persistent mascot. Both variants share the task state and checklist.
  */
 export type AnalyzingVariant = 'onboarding' | 'swap';
 
@@ -115,6 +118,14 @@ export function AnalyzingScreen({
   const reduceMotion = useReducedMotionPreference();
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const aj = useAjFunnelDirector();
+  const { followOrbit, setVisible, setTalking: setAjTalking, setLook } = aj;
+  const ringRef = useAnimatedRef<View>();
+  const animatedProgress = useSharedValue(0);
+  const [ringArrivalDone, setRingArrivalDone] = useState(false);
+  const handleRingArrival = useCallback(() => setRingArrivalDone(true), []);
+  const compact = height - insets.top - insets.bottom < 740;
+  const ringSize = compact ? 184 : 224;
   const [progress, setProgress] = useState(0);
   const [talking, setTalking] = useState(false);
   const steps = STEP_KEYS.map((key) => t(`analyzing.steps.${key}`));
@@ -203,6 +214,7 @@ export function AnalyzingScreen({
   }, [attempt]);
 
   useEffect(() => {
+    if (variant === 'onboarding' && (!ringArrivalDone || computeStatus === 'error')) return;
     const id = setInterval(() => {
       setProgress((p) => {
         if (run) {
@@ -238,8 +250,9 @@ export function AnalyzingScreen({
     // `computeStatus` is a dependency only so the swap ramp can switch to its
     // finishing phase the moment the real work resolves; re-creating the
     // interval costs one tick and never touches `progress`.
-  }, [attempt, computeStatus, run]);
+  }, [attempt, computeStatus, run, variant, ringArrivalDone]);
 
+  const completionCallbackDependency = variant === 'onboarding' ? onDone : undefined;
   useEffect(() => {
     // Never advances on a timer alone (existing UX minimum) AND never
     // advances without the real result (Part D's "não avance... enquanto o
@@ -249,7 +262,8 @@ export function AnalyzingScreen({
       const id = setTimeout(onDone, 700);
       return () => clearTimeout(id);
     }
-  }, [progress, computeStatus]);
+    // Keep onboarding's local callback dependency without restarting swap's timer on caller renders.
+  }, [progress, computeStatus, completionCallbackDependency]);
 
   // Everything the presentation needs is derived from that same pair — the
   // visual state never runs ahead of, or behind, what the screen actually
@@ -266,6 +280,37 @@ export function AnalyzingScreen({
     [completed, activeIdx],
   );
 
+  const generationFailed = computeStatus === 'error';
+  useEffect(() => {
+    if (variant !== 'onboarding') return;
+    animatedProgress.value = reduceMotion ? progress : withTiming(progress, {
+      duration: 52, easing: UIEasing.linear,
+    });
+    return () => cancelAnimation(animatedProgress);
+  }, [progress, reduceMotion, animatedProgress, variant]);
+
+  useEffect(() => {
+    if (variant !== 'onboarding') return;
+    if (generationFailed) {
+      followOrbit(null);
+      setVisible(false);
+      return;
+    }
+    setVisible(true);
+    setAjTalking(false);
+    setLook([0, 0]);
+    // The persistent stage measures this native anchor on each UI frame.
+    // Arrival and orbit share one position; there is no timed handoff.
+    followOrbit({ anchor: ringRef, size: 44,
+      progress: animatedProgress, onArrived: handleRingArrival });
+    return () => followOrbit(null);
+  }, [followOrbit, setVisible, setAjTalking, setLook,
+    ringRef, animatedProgress, handleRingArrival, generationFailed, variant]);
+
+  useEffect(() => {
+    if (variant !== 'onboarding') return;
+    aj.setMood(completed ? 'happy' : 'think');
+  }, [aj, completed, variant]);
   if (computeStatus === 'error') {
     const presentation = failureStatus
       ? onboardingGenerationFailurePresentation(failureStatus)
@@ -291,6 +336,10 @@ export function AnalyzingScreen({
             <CtaButton
               onPress={presentation.action === 'retry'
                 ? () => {
+                    if (variant === 'onboarding') {
+                      setRingArrivalDone(false);
+                      animatedProgress.set(0);
+                    }
                     setProgress(0);
                     setFailureStatus(null);
                     setComputeStatus('pending');
@@ -325,6 +374,75 @@ export function AnalyzingScreen({
     );
   }
 
+  const announcedPercent = completed
+    ? 100
+    : Math.round((activeIdx / steps.length) * 100);
+
+  const renderSteps = (paddingVertical: number) => steps.map((label, i) => {
+    const done = completed || i < activeIdx;
+    const active = !completed && i === activeIdx;
+    return (
+      <StepPill
+        key={STEP_KEYS[i]}
+        label={label}
+        paddingVertical={paddingVertical}
+        reduceMotion={reduceMotion}
+        state={done ? 'done' : active ? 'active' : 'pending'}
+        accessibilityLabel={t(
+          done
+            ? 'analyzing.accessibility.stepDone'
+            : active
+              ? 'analyzing.accessibility.stepActive'
+              : 'analyzing.accessibility.stepPending',
+          { label },
+        )}
+      />
+    );
+  });
+
+  if (variant === 'onboarding') {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+          <View style={{ flex: 1, paddingHorizontal: 24, paddingTop: compact ? 20 : 36, paddingBottom: 12 }}>
+            <Reanimated.View ref={ringRef} collapsable={false} accessibilityLiveRegion="polite"
+              style={{ width: ringSize, height: ringSize, alignSelf: 'center', marginBottom: compact ? 18 : 26 }}>
+              <CircularProgressRing
+                progress={progress}
+                animatedProgress={animatedProgress}
+                size={ringSize}
+                percentScale={1.5}
+                label={completed ? t('analyzing.completed') : t('analyzing.compiling')}
+                accessibilityLabel={t('analyzing.accessibility.progress', { progress: announcedPercent })}
+                pulseGlow={!reduceMotion}
+              />
+            </Reanimated.View>
+            <View style={{ alignItems: 'center', marginBottom: compact ? 18 : 24 }}>
+              <Text numberOfLines={1} adjustsFontSizeToFit
+                style={{ fontFamily: theme.fonts.display, fontSize: compact ? 28 : 32,
+                lineHeight: displayLineHeight(compact ? 28 : 32), letterSpacing: 0.5,
+                textTransform: 'uppercase', color: theme.colors.textPrimary, textAlign: 'center',
+                transform: [{ skewX: '-8deg' }] }}>
+                {t('analyzing.titleLine1')}
+                {' '}
+                <Text style={{ color: theme.colors.primaryEmphasis }}>{t('analyzing.titleLine2')}</Text>
+              </Text>
+            </View>
+            <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 10 }} showsVerticalScrollIndicator={false}>
+              {renderSteps(compact ? 12 : 15)}
+            </ScrollView>
+            <Pressable accessibilityRole="button" onPress={onReviewAnswers}
+              style={{ minHeight: 44, marginTop: 8, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ fontFamily: theme.fonts.uiSemi, fontSize: 13.5, color: theme.colors.textSubtle }}>
+                {t('analyzing.error.reviewAnswers')}
+              </Text>
+            </Pressable>
+          </View>
+        </SafeAreaView>
+      </View>
+    );
+  }
+
   // The swap's title is one line and its rhythm is tightened — see
   // `ANALYSIS_DENSE_GAPS`. Onboarding passes nothing and keeps the design's
   // own spacing, value for value.
@@ -346,9 +464,6 @@ export function AnalyzingScreen({
     : `${t('analyzing.titleLine1')}\n${t('analyzing.titleLine2')}`;
   // Announced at step granularity, never per frame: a live region that
   // retriggered on every 1% tick would talk over itself for five seconds.
-  const announcedPercent = completed
-    ? 100
-    : Math.round((activeIdx / steps.length) * 100);
   const line = completed
     ? t('analyzing.speech.done')
     : t(`analyzing.speech.${STEP_KEYS[activeIdx]}`);
@@ -480,27 +595,7 @@ export function AnalyzingScreen({
             contentContainerStyle={{ gap: gaps.rowGap }}
             showsVerticalScrollIndicator={false}
           >
-            {steps.map((label, i) => {
-              const done = completed || i < activeIdx;
-              const active = !completed && i === activeIdx;
-              return (
-                <StepPill
-                  key={STEP_KEYS[i]}
-                  label={label}
-                  paddingVertical={composition.rowPaddingVertical}
-                  reduceMotion={reduceMotion}
-                  state={done ? 'done' : active ? 'active' : 'pending'}
-                  accessibilityLabel={t(
-                    done
-                      ? 'analyzing.accessibility.stepDone'
-                      : active
-                        ? 'analyzing.accessibility.stepActive'
-                        : 'analyzing.accessibility.stepPending',
-                    { label },
-                  )}
-                />
-              );
-            })}
+            {renderSteps(composition.rowPaddingVertical)}
           </ScrollView>
 
           {/* ── Escape hatch — unchanged behaviour, it still goes back a step

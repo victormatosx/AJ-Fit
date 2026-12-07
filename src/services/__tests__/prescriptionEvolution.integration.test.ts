@@ -21,7 +21,7 @@ vi.mock('../../lib/firebase', () => ({ get db() { return mocks.db; } }));
 
 import { evolvePrescription } from '../prescriptionEvolution';
 import { generateAndPersistWorkoutProgram } from '../workoutPrograms';
-import { installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
+import { seedWorkoutLifecycleCatalogForTests, installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
 import { enableWorkoutLifecycleRollout } from './workoutLifecycleRolloutFixture';
 
 const T003_SEED = buildSeedDocuments().find((t) => t.id === 'T003');
@@ -68,9 +68,10 @@ describe.skipIf(!enabled)('Prescription Evolution Engine (Fase 3) — real Fires
   beforeEach(async () => {
     await testEnv.clearFirestore();
     await enableWorkoutLifecycleRollout(testEnv);
+    await seedWorkoutLifecycleCatalogForTests(testEnv);
   });
 
-  it('LEVEL_PROMOTION: Beginner -> Intermediate preserves frequency=4 and never writes/activates anything', async () => {
+  it('LEVEL_PROMOTION: Beginner -> Intermediate preserves the active frequency=3 and never writes/activates anything', async () => {
     await seedUserAndQuestionnaire();
     const generated = await generateAndPersistWorkoutProgram({
       uid: UID, questionnaireId: QUESTIONNAIRE_ID, questionnaireVersion: 1, answers: BEGINNER_ANSWERS, source: 'onboarding',
@@ -86,8 +87,8 @@ describe.skipIf(!enabled)('Prescription Evolution Engine (Fase 3) — real Fires
     const result = await evolvePrescription({ uid: UID, mode: 'LEVEL_PROMOTION', targetLevel: 'INTERMEDIATE' });
     expect(result.status).toBe('SUCCESS');
     if (result.status !== 'SUCCESS' || result.mode !== 'LEVEL_PROMOTION') return;
-    expect(result.preservedFrequency).toBe(4);
-    expect(result.plan.prescribedTrainingFrequency ?? result.plan.prescribedStructuredDays).toBe(4);
+    expect(result.preservedFrequency).toBe(3);
+    expect(result.plan.prescribedTrainingFrequency ?? result.plan.prescribedStructuredDays).toBe(3);
 
     const [instancesAfter, cyclesAfter] = await Promise.all([
       getDocs(collection(mocks.db as never, 'users', UID, 'programInstances')),

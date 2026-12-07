@@ -25,10 +25,11 @@ vi.mock('../src/lib/firebase', () => ({ db: {} }));
 let env: RulesTestEnvironment;
 const db = (uid: string) => env.authenticatedContext(uid, { email: `${uid}@ajfit.test`, email_verified: true }).firestore();
 
-/** Questionário no formato ATUAL: sem nenhum campo clínico. */
+/** Questionário atual: adulto elegível, sem os campos clínicos aposentados. */
 const questionario = (overrides: Record<string, unknown> = {}) => ({
   answers: {
     sex: 'male', goal: 'hypertrophy', level: 'intermediate',
+    birthDate: Timestamp.fromDate(new Date('1990-01-01')),
     specialConditions: [], duration: 60, days: 5,
     ...overrides,
   },

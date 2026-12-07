@@ -79,7 +79,7 @@ export function OnboardingScreen({
         </Svg>
       </View>
 
-      <StepOutlineNumber value={step + 1} />
+      <StepOutlineNumber value="AJ" />
 
       <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
         <View

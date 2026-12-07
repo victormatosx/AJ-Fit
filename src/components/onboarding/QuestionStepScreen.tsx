@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, Pressable, ScrollView, useWindowDimensions } from 'react-native';
+import { View, Text, Pressable, ScrollView, Keyboard, Platform, useWindowDimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { SegBar } from '../ui/SegBar';
@@ -80,6 +80,7 @@ export function QuestionStepScreen({
   validateBeforeNext,
   answerControl,
   answerFooter,
+  hideAnswerFooterWithKeyboard = false,
   centerAnswerControlOnScreen,
   stretchAnswerControl,
   canContinueOverride,
@@ -130,6 +131,8 @@ export function QuestionStepScreen({
   answerControl?: React.ReactNode;
   /** Optional action anchored below the scrollable answer area and above the CTA. */
   answerFooter?: React.ReactNode;
+  /** Keep secondary footer controls out of the search area while typing. */
+  hideAnswerFooterWithKeyboard?: boolean;
   /** Positions a composed control at the geometric center of the full viewport. */
   centerAnswerControlOnScreen?: boolean;
   /** Stretches an inline (non-centered) answer control to fill the leftover
@@ -148,8 +151,15 @@ export function QuestionStepScreen({
   const aj = useAjFunnelDirector();
   const { reduceMotion } = aj;
   const [safetyBlock, setSafetyBlock] = useState<OnboardingSafetyBlockStatus | null>(null);
+  const [keyboardVisible, setKeyboardVisible] = useState(() => Keyboard.isVisible());
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const canContinue = canContinueOverride ?? canContinueQuestion(question, value);
   const inlineAnswerControl = centerAnswerControlOnScreen ? undefined : answerControl;
+  const visibleAnswerFooter = hideAnswerFooterWithKeyboard && keyboardVisible ? null : answerFooter;
 
   const compact = height <= COMPACT_HEIGHT;
   const isSingleChoice = question.kind === 'choice' || question.kind === 'choice-large';
@@ -365,6 +375,13 @@ export function QuestionStepScreen({
     }
     if (advancedRef.current || liftValue || reacting) return;
 
+    // These measurements advance on confirmation without AJ's acknowledgement
+    // or reaction interlude.
+    if (question.id === 'height' || question.id === 'weight' || question.id === 'birthDate') {
+      finish();
+      return;
+    }
+
     if (reduceMotion) {
       resolveStep();
       return;
@@ -398,8 +415,17 @@ export function QuestionStepScreen({
     [aj],
   );
 
-  const titleFontSize = compact ? 26 : 30.4;
+  const isVarietyQuestion = question.id === 'nutrition_varietyPreference';
+  const titleFontSize = isVarietyQuestion ? 24 : compact ? 26 : 30.4;
   const questionTitle = (title ?? tLoose(`quiz:${question.id}.title`)).toUpperCase();
+  const titleEmphasis: Record<string, string | string[]> = {
+    muscleFocus: 'PRIORIZAR',
+    specialConditions: 'ESPECIAL',
+    commitment: 'DISPOSTO',
+    nutrition_preferredFoodIds: 'INCLUIR',
+    nutrition_excludedFoodIds: 'DIETA',
+    nutrition_varietyPreference: ['VARIEDADE', 'REPETIR'],
+  };
   const questionSubKey = `quiz:${question.id}.sub`;
   const questionSub = subtitle !== undefined ? subtitle : i18n.exists(questionSubKey) ? tLoose(questionSubKey) : null;
   // Date and ruler steps place their own oversized value where the title's
@@ -410,7 +436,7 @@ export function QuestionStepScreen({
     <View style={{ flex: 1, backgroundColor: theme.colors.background, overflow: 'hidden' }}>
       <StepOutlineNumber value={stepNumber} />
 
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <SafeAreaView style={{ flex: 1 }} edges={keyboardVisible ? ['top'] : ['top', 'bottom']}>
         <View
           style={{
             paddingHorizontal: 22,
@@ -464,7 +490,7 @@ export function QuestionStepScreen({
             flex: 1,
             paddingHorizontal: 22,
             paddingTop: 12,
-            paddingBottom: 34,
+            paddingBottom: keyboardVisible ? 8 : 34,
             width: '100%',
             maxWidth: CONTENT_MAX_WIDTH,
             alignSelf: 'center',
@@ -488,6 +514,9 @@ export function QuestionStepScreen({
             ) : null}
             <AjSpeechText
               text={questionTitle}
+              emphasis={i18n.language.startsWith('pt') && titleEmphasis[question.id]
+                ? { text: titleEmphasis[question.id], color: theme.colors.primaryEmphasis }
+                : undefined}
               msPerChar={AJ_TYPING_MS_PER_CHAR.question}
               startDelayMs={AJ_TYPING_QUESTION_DELAY_MS}
               reduceMotion={reduceMotion}
@@ -506,7 +535,8 @@ export function QuestionStepScreen({
                 lineHeight: displayLineHeight(titleFontSize),
                 letterSpacing: 0.5,
                 color: theme.colors.textPrimary,
-                transform: [{ skewX: '-8deg' }],
+                textAlign: 'left',
+                transform: isVarietyQuestion ? undefined : [{ skewX: '-8deg' }],
               }}
             />
             {questionSub ? (
@@ -514,8 +544,8 @@ export function QuestionStepScreen({
                 style={{
                   marginTop: 10,
                   color: theme.colors.textSubtleStrong,
-                  fontSize: 13.5,
-                  lineHeight: 20,
+                  fontSize: question.id === 'muscleFocus' ? 12.5 : 13.5,
+                  lineHeight: question.id === 'muscleFocus' ? 18 : 20,
                   fontFamily: theme.fonts.ui,
                   opacity: titleDone ? 1 : 0,
                 }}
@@ -530,7 +560,7 @@ export function QuestionStepScreen({
           <View
             style={{
               flex: 1,
-              marginTop: reservesTitleBlock ? 26 : 0,
+              marginTop: reservesTitleBlock ? question.id === 'muscleFocus' ? 10 : 26 : 0,
               opacity: titleDone ? 1 : 0,
             }}
             pointerEvents={titleDone && !liftValue && !reacting ? 'auto' : 'none'}
@@ -701,7 +731,7 @@ export function QuestionStepScreen({
             </Text>
           ) : null}
 
-          {answerFooter ? <View style={{ marginTop: 14 }}>{answerFooter}</View> : null}
+          {visibleAnswerFooter ? <View style={{ marginTop: 14 }}>{visibleAnswerFooter}</View> : null}
 
             {/* Single choice has no confirm button: the tap IS the answer
                 (see `handleChoiceSelect`). Everything that takes more than one
@@ -712,7 +742,7 @@ export function QuestionStepScreen({
                 label={ctaLabel ?? t('common:actions.continue')}
                 onPress={handleNext}
                 disabled={!canContinue}
-                style={{ marginTop: answerFooter ? 10 : 'auto' }}
+                style={{ marginTop: visibleAnswerFooter ? 10 : 'auto' }}
               />
             )}
           </View>
@@ -720,8 +750,9 @@ export function QuestionStepScreen({
       </SafeAreaView>
       {centerAnswerControlOnScreen && answerControl ? (
         <View
-          pointerEvents="box-none"
+          pointerEvents={titleDone ? 'box-none' : 'none'}
           style={{
+            opacity: titleDone ? 1 : 0,
             position: 'absolute',
             top: 0,
             right: 0,
@@ -764,9 +795,10 @@ export function QuestionStepScreen({
               left: 30,
               right: 30,
               textAlign: 'center',
-              fontFamily: theme.fonts.ui,
-              fontSize: 16,
-              lineHeight: 23,
+              fontFamily: theme.fonts.uiSemi,
+              fontSize: 18,
+              lineHeight: 27,
+              letterSpacing: -0.2,
               color: theme.colors.textSpeechSoft,
             }}
           />

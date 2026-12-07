@@ -16,19 +16,21 @@ import { equivalenceScore, nutritionFailure, restrictionFailure, verifiedEvidenc
 import type { CatalogCandidate } from '../catalogLinking/search';
 import type { RawAiFoodItem } from '../generation/domain';
 import { approveReview, rejectReview } from './reviewFixture';
+import { concurrentTransactions, concurrentValues, drainConcurrentTransactions, CONCURRENT_EMULATOR_TIMEOUT_MS } from '../../__tests__/concurrentTransactions';
 
 const callable = (uid: string, data: object) => ({ auth: { uid }, data } as CallableRequest);
 const createdUsers: string[] = [];
 const createdFoods: string[] = [];
 describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('independent review + durable budgets (Firestore Emulator)', () => {
   afterEach(async () => {
+    await drainConcurrentTransactions();
     vi.unstubAllEnvs(); vi.restoreAllMocks();
     for (const uid of createdUsers.splice(0)) {
       await deleteUserNutritionResources(uid, db); await db.recursiveDelete(db.collection('users').doc(uid));
       await db.collection('accountDeletionLocks').doc(uid).delete();
     }
     for (const id of createdFoods.splice(0)) await db.collection('foodLogCatalog').doc(id).delete();
-  });
+  }, CONCURRENT_EMULATOR_TIMEOUT_MS);
   async function seed(withPrior = false) {
     vi.stubEnv('NUTRITION_CATALOG_LINKING_ENABLED', 'false');
     const uid = `dual-ai-${randomUUID()}`; createdUsers.push(uid);
@@ -131,9 +133,20 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('independent review + dura
     expect((await f.job.get()).get('aiCallCount')).toBe(4);
     expect((await f.user.collection('nutritionPlans').doc('prior-plan').get()).get('status')).toBe('active');
   });
-  it('creates a lactose-compatible vegetarian plan without catalog prerequisites, once across concurrent workers', async () => {
+  it.each([
+    { count: 2, abortFirstAttempt: false },
+    { count: 4, abortFirstAttempt: false },
+    { count: 10, abortFirstAttempt: false },
+    { count: 2, abortFirstAttempt: true },
+  ])('creates a lactose-compatible vegetarian plan once across concurrent workers ($count workers, abort=$abortFirstAttempt)', async ({ count, abortFirstAttempt }) => {
     const f = await seed();
-    const results = await Promise.all(Array.from({ length: 4 }, () => processNutritionGenerationJob(f.uid, f.generationId, f.provider, db)));
+    const { outcomes, metrics } = await concurrentTransactions(db,
+      Array.from({ length: count }, () => () => processNutritionGenerationJob(f.uid, f.generationId, f.provider, db)),
+      { label: `NUTRITION_WORKERS:${count}:abort=${abortFirstAttempt}`, abortFirstAttempt });
+    const results = concurrentValues(outcomes);
+    expect(metrics.entered).toBe(count);
+    expect(metrics.maxActive).toBeGreaterThanOrEqual(count);
+    if (abortFirstAttempt) expect(metrics.attempts[0]).toBeGreaterThanOrEqual(2);
     expect(results.filter(Boolean)).toHaveLength(1);
     expect(f.provider.generatePlan).toHaveBeenCalledTimes(1); expect(f.provider.reviewPlan).toHaveBeenCalledTimes(1);
     expect((await f.job.get()).get('aiCallCount')).toBe(2);
@@ -144,7 +157,15 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('independent review + dura
     expect(ops.size).toBe(2); expect(ops.docs.map(d => d.get('agentRole')).sort()).toEqual(['creator', 'reviewer']);
     expect(ops.docs.find(d => d.get('agentRole') === 'reviewer')?.get('resultStatus')).toBe('validated');
     for (const op of ops.docs) { expect(op.get('inputTokens')).toBe(100); expect(op.get('output')).toBeUndefined(); }
-  });
+    expect((await f.job.get()).get('status')).toBe('completed');
+    expect((await f.user.collection('nutritionPlans').where('status', '==', 'active').get()).size).toBe(1);
+    // Re-delivery after a lost worker acknowledgement must not call either
+    // mock AI agent again or reserve a third operation.
+    expect(await processNutritionGenerationJob(f.uid, f.generationId, f.provider, db)).toBe(false);
+    expect(f.provider.generatePlan).toHaveBeenCalledTimes(1);
+    expect(f.provider.reviewPlan).toHaveBeenCalledTimes(1);
+    expect((await db.collection('nutritionAiOperations').where('generationId', '==', f.generationId).get()).size).toBe(2);
+  }, CONCURRENT_EMULATOR_TIMEOUT_MS);
   it('corrects a rejected preference and activates only the independently approved second candidate', async () => {
     const f = await seed(true); const first = structuredClone(f.output);
     first.meals[0].foods[0].name = 'Banana'; first.meals[0].foods[0].ingredients[0].name = 'Banana';

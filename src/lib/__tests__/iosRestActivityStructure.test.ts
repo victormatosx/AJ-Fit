@@ -182,10 +182,12 @@ describe('versioned Live Activity extension', () => {
     expect(pluginSource).toContain("'PBXResourcesBuildPhase'");
   });
 
-  it('does not add storage sharing or push entitlements preemptively', () => {
-    expect(pluginSource).not.toContain('com.apple.security.application-groups');
+  it('shares only the action capability App Group between targets and adds no push entitlement', () => {
+    expect(pluginSource).toContain("const APP_GROUP_IDENTIFIER = 'group.com.ajfit.app.restactivity'");
+    expect(pluginSource).toContain("'com.apple.security.application-groups': [APP_GROUP_IDENTIFIER]");
+    expect(pluginSource).toContain('withEntitlementsPlist');
+    expect(pluginSource).toContain('CODE_SIGN_ENTITLEMENTS');
     expect(pluginSource).not.toContain('aps-environment');
-    expect(pluginSource).not.toContain('AppGroup');
   });
 
   it('versions the Widget Extension sources and WidgetKit plist', () => {

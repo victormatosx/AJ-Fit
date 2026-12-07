@@ -23,7 +23,7 @@ import { toPersistedAnswers } from '../../lib/questionnaireAnswers';
 import { WEEKDAY_ORDER } from '../../state/AppState';
 import { buildPrescriptionInputSnapshot } from '../../workoutLifecycle/prescriptionInputs';
 import { completeAnswers } from '../../workoutPrescription/__tests__/fixtures';
-import { installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
+import { seedWorkoutLifecycleCatalogForTests, installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
 import { enableWorkoutLifecycleRollout } from './workoutLifecycleRolloutFixture';
 
 const PROJECT_ID = 'ajfit-rules-test';
@@ -46,6 +46,7 @@ import {
   persistPreparedWorkoutProgram,
   prepareWorkoutProgramLocally,
   saveAndActivateWorkoutProgram,
+  questionnaireFingerprint,
 } from '../workoutPrograms';
 
 const T003_SEED = buildSeedDocuments().find((t) => t.id === 'T003');
@@ -73,6 +74,7 @@ describe.skipIf(!enabled)('prepared-persist + automatic_reconciliation concurren
   beforeEach(async () => {
     await testEnv.clearFirestore();
     await enableWorkoutLifecycleRollout(testEnv);
+    await seedWorkoutLifecycleCatalogForTests(testEnv);
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const rawDb = ctx.firestore();
       await setDoc(doc(rawDb, 'users', UID), {
@@ -211,12 +213,20 @@ describe.skipIf(!enabled)('prepared-persist + automatic_reconciliation concurren
 
     expect(result.status).toBe('SUCCESS');
     if (result.status !== 'SUCCESS') return;
-    // If the mismatch had gone undetected, the beginner-volume `prepared.plan`
-    // would have been persisted verbatim. It wasn't — the persisted session
-    // has MORE total working sets than the stale prepared one, proving the
-    // authoritative path (using `VALID_ANSWERS`) actually ran.
-    expect(result.program.sessions[0].exercises.reduce((sum, exercise) => sum + (exercise.sets ?? 0), 0)).toBeGreaterThan(
-      prepared.plan.sessions[0].exercises.reduce((sum, exercise) => sum + (exercise.sets ?? 0), 0),
-    );
+    // Different answer fingerprints, not an incidental set-count delta,
+    // are the invalidation contract. New v1.27 generation independently
+    // recomputes from the persisted Intermediate questionnaire.
+    expect(prepared.questionnaireFingerprint).not.toBe(questionnaireFingerprint(VALID_ANSWERS));
+    const instance = await getDoc(doc(mocks.db as never, 'users', UID, 'programInstances', result.program.programInstanceId!));
+    expect(instance.get('prescriptionInputSnapshot.inputs.level')).toBe('intermediate');
+    expect(result.program.versions.templateLibrary).toBe('1.27.0');
+    const expected = await generateAndPersistWorkoutProgramDeduped({
+      uid: UID, questionnaireId: QUESTIONNAIRE_ID, questionnaireVersion: 1,
+      answers: VALID_ANSWERS, source: 'automatic_reconciliation',
+    });
+    expect(expected.status).toBe('SUCCESS');
+    if (expected.status !== 'SUCCESS') throw new Error('authoritative comparison failed');
+    expect(result.program.programId).toBe(expected.program.programId);
+    expect(result.program.sessions).toEqual(expected.program.sessions);
   });
 });

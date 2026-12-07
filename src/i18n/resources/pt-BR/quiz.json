@@ -226,6 +226,11 @@
     "flexible": {
       "label": "Quero treinar de forma livre"
     },
+    "modeLabel": "Como você quer treinar?",
+    "mode": {
+      "fixed": "Dias fixos",
+      "flexible": "Treino livre"
+    },
     "fixedModeLink": "Quero escolher os dias da semana",
     "flexibleFrequency": "Quantas vezes por semana?",
     "frequencyAccessibilityLabel": "{{count}} treinos por semana",
@@ -854,7 +859,7 @@
   },
   "muscleFocus": {
     "title": "Músculos para priorizar",
-    "sub": "Clique para selecionar os músculos que você quer priorizar, ou clique em Continuar para seguir sem priorizar.",
+    "sub": "Selecione os músculos a priorizar, ou toque em Seguir sem priorizar.",
     "selection": "Músculos selecionados",
     "front": "Frente",
     "back": "Costas",

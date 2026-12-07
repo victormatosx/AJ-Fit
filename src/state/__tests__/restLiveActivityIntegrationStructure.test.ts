@@ -168,8 +168,9 @@ describe('RestSessionContext live transition wiring', () => {
       appShell.indexOf('const discardWorkoutSession ='),
     );
     expect(completionBlock).toContain(
-      'if (!hasCardioFinisher) endWorkoutSession()',
+      "if (!hasCardioFinisher || mode === 'EARLY') endWorkoutSession()",
     );
+    expect(completionBlock).not.toContain('if (hasCardioFinisher) endWorkoutSession()');
     expect(finalCtaBlock).toContain('endWorkoutSession()');
   });
 

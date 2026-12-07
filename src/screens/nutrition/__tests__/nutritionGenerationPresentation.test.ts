@@ -8,11 +8,14 @@ const { renderToStaticMarkup } = createRequire(import.meta.url)('react-dom/serve
   renderToStaticMarkup: (element: React.ReactNode) => string;
 };
 
-vi.mock('react-native', () => ({ Text: 'span', View: 'div' }));
+vi.mock('react-native', () => ({ Text: 'span', View: 'div', ScrollView: 'article' }));
 vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'main' }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../../../components/ui/Icon', () => ({ Icon: () => null }));
 vi.mock('../../../components/nutrition/NuKit', () => ({ NU: {}, NuCap: 'h1' }));
+vi.mock('../../../components/ui/RiseIn', () => ({ RiseIn: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('../../../components/nutrition/NuGenerationRing', () => ({ NuGenerationRing: ({ settled }: { settled: boolean }) => React.createElement('div', { 'data-settled': String(settled) }) }));
+vi.mock('../../../lib/reducedMotion', () => ({ useReducedMotionPreference: () => false }));
 vi.mock('../../../components/nutrition/NutritionStates', () => ({
   NutritionErrorState: ({ title, body, retryLabel }: { title: string; body: string; retryLabel?: string }) =>
     React.createElement('section', null, title, body, retryLabel && React.createElement('button', null, retryLabel)),
@@ -27,7 +30,8 @@ const render = (status: NutritionGenerationJobDoc['status'], observationFailed =
 describe('generation feedback', () => {
   it.each(['queued', 'running', 'validating', 'completed'] as const)('renders real %s progress and the leave-app note', (status) => {
     const html = render(status);
-    expect(html).toContain('onboarding.preparingTitle');
+    expect(html).toContain(status === 'completed' ? 'onboarding.readyTitle' : 'onboarding.preparingTitle');
+    expect(html).toContain(`data-settled="${status === 'completed'}"`);
     expect(html).toContain('onboarding.preparingNote');
     expect(html).toContain('generating.stages.');
     expect(html).not.toContain('genericError');

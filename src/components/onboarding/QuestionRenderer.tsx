@@ -97,8 +97,9 @@ export function canContinueQuestion(q: Question, value: unknown): boolean {
 /**
  * A single answer row in the approved design: no card, no border box — just a
  * label, an optional description and a radio, separated from its neighbours by
- * a hairline. The list draws the top hairline; each row draws its own bottom
- * one, so a run of rows reads as one ruled block.
+ * a hairline. Each row draws its own bottom hairline except the last, so a run
+ * of rows reads as separators between alternatives only — no rule above the
+ * first option or below the last one closing off the block.
  *
  * `density` is a function of how many options the question has (and of the
  * screen's height — see `QuestionStepScreen`): single choice is never allowed
@@ -126,6 +127,8 @@ function ChoiceRow({
   onPress,
   onLayout,
   disabled,
+  /** Last row in the list draws no bottom hairline — nothing to separate from below it. */
+  isLast,
 }: {
   label: string;
   description?: string | null;
@@ -138,6 +141,7 @@ function ChoiceRow({
   onPress: () => void;
   onLayout?: (event: LayoutChangeEvent) => void;
   disabled?: boolean;
+  isLast?: boolean;
 }) {
   const { theme } = useTheme();
   const verticalPadding = dense ? 12 : description ? 14 : 18;
@@ -234,7 +238,10 @@ function ChoiceRow({
           gap: 14,
           paddingVertical: verticalPadding,
           paddingHorizontal: 2,
-          borderBottomWidth: 1,
+          // Once AJ is on his way to a row (this one lifting, the rest
+          // sinking out of the way), the ruled-list look is over — every
+          // hairline drops, not just the chosen row's.
+          borderBottomWidth: isLast || lift != null || sinking ? 0 : 1,
           borderBottomColor: theme.colors.divider,
         }}
       >
@@ -344,20 +351,12 @@ export function ChoiceGrid({
   labelFor?: (value: string) => string;
   descriptionFor?: (value: string) => string | null;
 }) {
-  const { theme } = useTheme();
   const { t, i18n } = useTranslation('quiz');
   const tLoose = t as unknown as LooseT;
   const key = translationKey ?? String(questionId);
   return (
-    <View
-      style={{
-        borderTopWidth: 1,
-        // The hairline above the first row belongs to the list, not to any
-        // row, so it has to go when the list breaks apart.
-        borderTopColor: liftValue ? 'transparent' : theme.colors.divider,
-      }}
-    >
-      {options.map((o) => {
+    <View>
+      {options.map((o, i) => {
         const sel = value === o.v;
         const label = labelFor ? labelFor(o.v) : tLoose(`${key}.options.${o.v}.label`);
         const descriptionKey = `quiz:${key}.options.${o.v}.description`;
@@ -377,6 +376,7 @@ export function ChoiceGrid({
             reduceMotion={reduceMotion}
             onPress={() => onChange(o.v)}
             onLayout={onRowLayout ? (event) => onRowLayout(o.v, event) : undefined}
+            isLast={i === options.length - 1}
           />
         );
       })}
@@ -516,17 +516,11 @@ export function ChoiceList({
   labelFor?: (value: string) => string;
   descriptionFor?: (value: string) => string | null;
 }) {
-  const { theme } = useTheme();
   const { t, i18n } = useTranslation('quiz');
   const tLoose = t as unknown as LooseT;
   return (
-    <View
-      style={{
-        borderTopWidth: 1,
-        borderTopColor: liftValue ? 'transparent' : theme.colors.divider,
-      }}
-    >
-      {options.map((o) => {
+    <View>
+      {options.map((o, i) => {
         const sel = value === o.v;
         const label = labelFor ? labelFor(o.v) : tLoose(`${String(questionId)}.options.${o.v}.label`);
         const descriptionKey = `quiz:${String(questionId)}.options.${o.v}.description`;
@@ -546,6 +540,7 @@ export function ChoiceList({
             reduceMotion={reduceMotion}
             onPress={() => onChange(o.v)}
             onLayout={onRowLayout ? (event) => onRowLayout(o.v, event) : undefined}
+            isLast={i === options.length - 1}
           />
         );
       })}
@@ -560,8 +555,6 @@ export function MultiList({
   onChange,
   maxSelections,
   exclusiveOption,
-  layout = 'grid',
-  dense,
   /** Fired after the selection changes, so AJ can react to the gesture. */
   onToggled,
   labelFor,
@@ -588,7 +581,7 @@ export function MultiList({
     onToggled?.(v, next.includes(v));
   };
   return (
-    <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.divider }}>
+    <View style={{ gap: 8, paddingBottom: 12 }}>
       {options.map((o) => {
         const sel = value.includes(o.v);
         const atLimit =
@@ -609,29 +602,39 @@ export function MultiList({
               width: '100%',
               flexDirection: 'row',
               alignItems: 'center',
-              gap: 14,
-              paddingVertical: dense ? 12 : 18,
-              paddingHorizontal: 2,
-              borderBottomWidth: 1,
-              borderBottomColor: theme.colors.divider,
+              gap: 12,
+              minHeight: 56,
+              paddingVertical: 12,
+              paddingHorizontal: 14,
+              borderRadius: theme.radii.md,
+              borderWidth: 1,
+              borderColor: sel ? theme.colors.choiceSelectedBorder : theme.colors.choiceBorder,
+              backgroundColor: sel ? theme.colors.choiceSelectedBackground : theme.colors.choiceBackground,
               // At the limit the unreachable options recede rather than
               // disappear: the user still needs to see what they traded away.
               opacity: atLimit ? 0.35 : 1,
             }}
           >
+              <View style={{
+                width: 22, height: 22, borderRadius: 6, borderWidth: sel ? 0 : 1,
+                borderColor: theme.colors.fieldBorderStrong,
+                backgroundColor: sel ? theme.colors.primary : 'transparent',
+                alignItems: 'center', justifyContent: 'center',
+              }}>
+                {sel ? <Icon name="check" size={15} color={theme.colors.primaryForeground} stroke={2.5} /> : null}
+              </View>
             <Text
               style={{
                 fontFamily: theme.fonts.uiMed,
-                fontSize: dense ? 16 : 17,
-                lineHeight: dense ? 21 : 22,
+                fontSize: 14,
+                lineHeight: 20,
                 letterSpacing: -0.2,
-                color: sel ? theme.colors.primaryEmphasis : theme.colors.choiceText,
+                color: theme.colors.textPrimary,
                 flex: 1,
               }}
             >
               {label}
             </Text>
-            <ChoiceRadio selected={sel} />
           </Pressable>
         );
       })}
@@ -1169,12 +1172,9 @@ export function BirthDateWheel({
         <Text
           style={{
             fontFamily: theme.fonts.display,
-            fontSize: 84,
+            fontSize: 92,
             color: theme.colors.textPrimary,
             transform: [{ skewX: '-8deg' }],
-            textShadowColor: theme.colors.primaryGlowStrong,
-            textShadowRadius: 28,
-            textShadowOffset: { width: -6, height: 6 },
           }}
         >
           {age}

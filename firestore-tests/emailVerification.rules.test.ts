@@ -6,12 +6,14 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, Timestamp, writeBatch } from 'firebase/firestore';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 
 const PROJECT_ID = 'ajfit-rules-test';
 const UID = 'email-verification-user';
 const EMAIL = 'person@example.com';
+// Valid adult answers keep these tests focused on email verification.
+const BIRTH_DATE = Timestamp.fromDate(new Date('1990-01-01'));
 let testEnv: RulesTestEnvironment;
 
 function passwordDb(verified: boolean) {
@@ -53,13 +55,13 @@ describe('Email/Password verification boundary', () => {
     const questionnaire = doc(db, 'users', UID, 'questionnaires', 'initial');
     const batch = writeBatch(db);
     batch.set(user, userData());
-    batch.set(questionnaire, { answers: { goal: 'health' }, version: 1, createdAt: serverTimestamp() });
+    batch.set(questionnaire, { answers: { goal: 'health', birthDate: BIRTH_DATE }, version: 1, createdAt: serverTimestamp() });
 
     await assertSucceeds(batch.commit());
     await assertSucceeds(getDoc(user));
     await assertSucceeds(getDoc(questionnaire));
     await assertFails(setDoc(doc(db, 'users', UID, 'questionnaires', 'later'), {
-      answers: { goal: 'strength' }, version: 1, createdAt: serverTimestamp(),
+      answers: { goal: 'strength', birthDate: BIRTH_DATE }, version: 1, createdAt: serverTimestamp(),
     }));
   });
 
@@ -73,7 +75,7 @@ describe('Email/Password verification boundary', () => {
       });
     });
     await assertSucceeds(setDoc(doc(passwordDb(true), 'users', UID, 'questionnaires', 'later'), {
-      answers: { goal: 'strength' }, version: 1, createdAt: serverTimestamp(),
+      answers: { goal: 'strength', birthDate: BIRTH_DATE }, version: 1, createdAt: serverTimestamp(),
     }));
   });
 });

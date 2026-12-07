@@ -26,9 +26,8 @@ import type { Question } from './QuestionRenderer';
  * untouched for everyone else.
  *
  * Two steps are deliberately absent: `preferredFoodIds` and `excludedFoodIds`
- * are catalogue searches (and the latter also carries the dietary-pattern
- * rows), which no questionnaire `kind` describes. They keep rendering through
- * `NutritionProfileQuestion`.
+ * are catalogue searches, which no questionnaire `kind` describes. They keep
+ * rendering through `NutritionProfileQuestion`.
  *
  * Nothing here is a rule. The option sets are the exported domain constants,
  * the order comes from `profileStepOrder`, and whether a step may advance
@@ -41,7 +40,7 @@ const toOptions = (values: readonly string[]) => values.map((v) => ({ v }));
 /** Mirrors the training questionnaire's own `weight` ruler, per the design. */
 export const NUTRITION_TARGET_WEIGHT_RANGE = {
   min: 40,
-  max: 180,
+  max: 260,
   default: 78,
   digits: { min: 2, max: 3 },
 } as const;
@@ -59,6 +58,9 @@ export function nutritionFunnelQuestion(
       return { id: stepId, kind: 'choice-large', options: toOptions(NON_TRAINING_ACTIVITY_LEVELS) };
     case 'varietyPreference':
       return { id: stepId, kind: 'choice-large', options: toOptions(VARIETY_PREFERENCES) };
+    // The fourth option explicitly selects the existing unrestricted pattern.
+    case 'dietaryPattern':
+      return { id: stepId, kind: 'choice-large', options: toOptions(['vegetarian', 'vegan', 'pescatarian', 'omnivore']) };
     case 'mealSlots':
       // The 2–6 range is `canContinueProfileStep`'s; only the upper bound is
       // expressible as a control affordance, and it is passed on as one so
@@ -92,5 +94,8 @@ export function nutritionFunnelQuestion(
  */
 export function nutritionOptionKey(step: ProfileStepId, value: string): string {
   if (step === 'mealSlots') return `mealSlots.${value}`;
+  if (step === 'dietaryPattern' && value === 'omnivore') {
+    return 'profile.questions.dietaryPattern.options.none';
+  }
   return `profile.questions.${step}.options.${value}`;
 }

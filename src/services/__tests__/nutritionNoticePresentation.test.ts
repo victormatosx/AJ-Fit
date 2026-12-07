@@ -10,14 +10,14 @@ describe('nutrition notice presentation acknowledgement', () => {
   }
   it('does not consume on scheduling, then acknowledges a presented foreground frame once', () => {
     const f = fixture(); expect(f.markSeen).not.toHaveBeenCalled();
-    f.notice.onLayout(); expect(f.markSeen).not.toHaveBeenCalled();
-    f.tick(); f.notice.onLayout(); expect(f.markSeen).toHaveBeenCalledTimes(1);
+    f.notice.onLayout(); f.notice.onPresented(); expect(f.markSeen).not.toHaveBeenCalled();
+    f.tick(); f.notice.onLayout(); f.notice.onPresented(); expect(f.markSeen).toHaveBeenCalledTimes(1);
   });
   it('preserves the notice if unmounted before presentation, even with a stale frame callback', () => {
-    const f = fixture(); f.notice.onLayout(); f.notice.dispose(); f.tick();
+    const f = fixture(); f.notice.onLayout(); f.notice.onPresented(); f.notice.dispose(); f.tick();
     expect(f.cancel).toHaveBeenCalledWith(1); expect(f.markSeen).not.toHaveBeenCalled();
   });
   it('does not acknowledge after identity/access/foreground eligibility changes', () => {
-    const f = fixture(); f.notice.onLayout(); f.changeIdentityOrBackground(); f.tick(); expect(f.markSeen).not.toHaveBeenCalled();
+    const f = fixture(); f.notice.onLayout(); f.notice.onPresented(); f.changeIdentityOrBackground(); f.tick(); expect(f.markSeen).not.toHaveBeenCalled();
   });
 });

@@ -39,6 +39,23 @@ afterAll(async () => env.cleanup());
 beforeEach(async () => env.clearFirestore());
 
 describe('Nutrition Rules', () => {
+  // The onboarding ruler is 40–260; the existing persisted contract remains
+  // (0, 500] so editing a legacy profile does not invalidate its saved target.
+  it.each([180, 181, 200, 260, 261, 500])('persists, reads and edits a %s kg target without changing the active diet', async targetWeightKg => {
+    const ref = doc(db('alice'), path('alice', 'nutritionProfile', 'current'));
+    const plan = { status: 'active', marker: 'unchanged-diet' };
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), path('alice', 'nutritionPlans', 'active-plan')), plan));
+    await assertSucceeds(setDoc(ref, { ...profile(), targetWeightKg }));
+    expect((await getDoc(ref)).get('targetWeightKg')).toBe(targetWeightKg);
+    const edited = targetWeightKg === 260 ? 200 : 260;
+    await assertSucceeds(updateDoc(ref, { targetWeightKg: edited, updatedAt: serverTimestamp() }));
+    expect((await getDoc(ref)).get('targetWeightKg')).toBe(edited);
+    expect((await getDoc(doc(db('alice'), path('alice', 'nutritionPlans', 'active-plan')))).data()).toEqual(plan);
+  });
+
+  it.each([0, -1, 500.1, '260', Infinity, NaN])('rejects invalid persisted target %s through direct writes', async targetWeightKg => {
+    await assertFails(setDoc(doc(db('alice'), path('alice', 'nutritionProfile', 'current')), { ...profile(), targetWeightKg }));
+  });
   it('keeps the onboarding automatic rollout authenticated and backend-write-only without changing active', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), 'nutritionRolloutConfig', 'onboardingAutomatic'), { schemaVersion: 1, enabled: false, percentage: 0 });

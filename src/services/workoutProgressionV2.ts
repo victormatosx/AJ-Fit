@@ -1,4 +1,5 @@
 import { countEarnedIntermediateCycles } from '../progressionEngineV2/earnedCycles';
+import { computeMotivationalRenewalWindow } from '../workoutLifecycle/motivationalRenewalWindow';
 import {
   computeCycleProgression,
   type CycleInstanceProgressionWindow,
@@ -484,7 +485,34 @@ export async function evaluateProgressionV2ForUserFull(
     validSessionCount,
   };
 
-  const decision = evaluateProgressionV2(snapshot, progressionConfig);
+  let decision = evaluateProgressionV2(snapshot, progressionConfig);
+  if (decision.type === 'MOTIVATIONAL_RENEWAL_AVAILABLE') {
+    const renewal = await computeMotivationalRenewalWindow({
+      cycleId: bundle.cycle.cycleId,
+      activeProgramInstanceId: bundle.programInstance.programInstanceId,
+      instances: cycleInstances.resolved.map(item => item.instance),
+      progression: { windows: cycleWindow.windows, todayLocalDate, executions, scheduleEvents },
+      readEvent: async eventId => {
+        countFirestoreRead('workout_lifecycle.events');
+        return (await getDoc(doc(db, 'users', uid, 'workoutLifecycleEvents', eventId))).data();
+      },
+    }, progressionConfig);
+    if (renewal) {
+      const renewalDecision = evaluateProgressionV2({
+        ...snapshot, activeTime: renewal.activeTime, adherence: renewal.adherence,
+        validSessionCount: renewal.validSessionCount,
+      }, progressionConfig);
+      if (renewalDecision.type !== 'MOTIVATIONAL_RENEWAL_AVAILABLE') {
+        decision = {
+          type: 'PROGRESS_CONTINUES', reason: renewal.activeTime.activeDays < (
+            snapshot.level === 'BEGINNER' ? progressionConfig.beginnerMinimumActiveDays
+              : progressionConfig.intermediateAdvancedMinimumActiveDays
+          ) ? 'MINIMUM_ACTIVE_TIME_NOT_REACHED' : 'ADHERENCE_BELOW_THRESHOLD',
+          activeDays: activeTime.activeDays, adherence, validSessionCount,
+        };
+      }
+    }
+  }
   return { decision, snapshot, expectedSessions, cycleNumber: bundle.cycle.cycleNumber, policyMode };
     } finally {
       stopLocal();

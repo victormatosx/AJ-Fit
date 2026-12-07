@@ -7,6 +7,7 @@
     "cancel": "Cancelar",
     "save": "Salvar",
     "close": "Fechar",
+    "openMessage": "Abrir mensagem",
     "back": "Voltar",
     "retry": "Tentar novamente",
     "confirm": "Confirmar",
@@ -41,7 +42,10 @@
   "paywall": {
     "sheet": {
       "subtitle": "Treino completo, dieta e o AJ com você desde hoje.",
-      "afterTrialLabel": "DEPOIS DO TESTE",
+      "afterTrialLabel": "Após os {{duration}} grátis",
+      "firstWeekLabel": "Primeira semana",
+      "freeWeekHighlight": "Totalmente grátis",
+      "fixedZeroPrice": "R$ 0,00",
       "startTrial": "Começar meus {{duration}} grátis",
       "startTrialToday": "{{price}} hoje",
       "trialHeadline": "{{duration}} grátis",

@@ -1,22 +1,14 @@
 import React, { useRef } from 'react';
 import { View, Text } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
+import { Display, Slash } from '../components/ui/Display';
+import { AqPrimaryButton } from '../components/ui/AcquisitionControls';
 import { Icon } from '../components/ui/Icon';
-import { AjInterstitialLayout } from '../components/onboarding/AjInterstitialLayout';
 import { SocialProofCarousel } from '../components/onboarding/SocialProofCarousel';
+import { sizes, spacing } from '../theme/tokens';
 import { useTheme } from '../theme';
 
-/**
- * AJ hands over to other people's results. The testimonial carousel, its copy
- * keys and the privacy reassurance below the CTA are all unchanged (§4.6) —
- * what changed is that the headline is now spoken rather than set as a
- * standalone display heading.
- *
- * The faint radial wash this screen used to draw across its top is gone. It
- * predates the funnel having a mascot at all; now that AJ stands exactly
- * there, it would read as a halo behind him, which the design explicitly
- * rules out.
- */
 export function SocialProofScreen({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation('onboarding');
   const { theme } = useTheme();
@@ -30,31 +22,57 @@ export function SocialProofScreen({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <AjInterstitialLayout
-      lines={[
-        `${t('socialProof.headlineLine1')} ${t('socialProof.headlineLine2')}`,
-        t('socialProof.subtitle'),
-      ]}
-      ctaLabel={t('socialProof.cta')}
-      onContinue={handleContinue}
-      footer={
+    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
         <View
           style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 6,
-            marginTop: 12,
+            flex: 1,
+            paddingHorizontal: sizes.screenGutter,
+            paddingTop: spacing[6],
+            paddingBottom: spacing[3],
           }}
         >
-          <Icon name="lock" size={12} color={theme.colors.textFaint} />
-          <Text style={{ fontFamily: theme.fonts.ui, fontSize: 11.5, color: theme.colors.textFaint }}>
-            {t('socialProof.privacy')}
-          </Text>
+          <View style={{ alignItems: 'center' }}>
+            <Slash>{t('socialProof.eyebrow')}</Slash>
+
+            <View style={{ alignItems: 'center', marginTop: spacing[1.5] }}>
+              <Display size={28} skew={false} style={{ textAlign: 'center' }}>
+                {t('socialProof.headlineLine1')}
+              </Display>
+              <Display size={28} skew={false} color={theme.colors.primaryEmphasis} style={{ textAlign: 'center' }}>
+                {t('socialProof.headlineLine2')}
+              </Display>
+            </View>
+
+          </View>
+
+          <View style={{ flex: 1, marginTop: spacing[3] }}>
+            <SocialProofCarousel />
+          </View>
+
+          <AqPrimaryButton
+            onPress={handleContinue}
+            accessibilityLabel={t('socialProof.accessibility.continue')}
+            label={t('socialProof.cta')}
+            style={{ marginTop: spacing[3] }}
+          />
+
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              marginTop: spacing[2],
+            }}
+          >
+            <Icon name="lock" size={12} color={theme.colors.textFaint} />
+            <Text style={{ fontFamily: theme.fonts.ui, fontSize: 11.5, color: theme.colors.textFaint }}>
+              {t('socialProof.privacy')}
+            </Text>
+          </View>
         </View>
-      }
-    >
-      <SocialProofCarousel />
-    </AjInterstitialLayout>
+      </SafeAreaView>
+    </View>
   );
 }

@@ -5,7 +5,6 @@ import { useAjStagePose, type AjFunnelLayout } from './AjFunnelStage';
 import {
   interstitialPose,
   questionPose,
-  videoInterstitialPose,
 } from './ajFunnelChoreography';
 import type { OnboardingStepId } from '../../onboarding/steps';
 
@@ -33,7 +32,6 @@ type PoseSpec =
   | { kind: 'pose'; build: (layout: AjFunnelLayout) => AjStagePose; mood?: AjBotMood };
 
 const centre = (layout: AjFunnelLayout) => interstitialPose(layout.width, layout.height);
-const videoTop = (layout: AjFunnelLayout) => videoInterstitialPose(layout.width, layout.safeTop);
 const questionCorner = (layout: AjFunnelLayout) => questionPose(layout.width, layout.safeTop);
 
 const POSE_BY_STEP: Partial<Record<OnboardingStepId, PoseSpec>> = {
@@ -46,16 +44,16 @@ const POSE_BY_STEP: Partial<Record<OnboardingStepId, PoseSpec>> = {
   welcome: { kind: 'pose', build: centre, mood: 'happy' },
   // Every other interstitial carries real media (a carousel, a player), so AJ
   // takes the small high pose and leaves the frame its room.
-  interstitial_evolution: { kind: 'pose', build: videoTop, mood: 'happy' },
-  interstitial_methodology: { kind: 'pose', build: videoTop, mood: 'idle' },
-  interstitial_guidedWorkout: { kind: 'pose', build: videoTop, mood: 'idle' },
-  interstitial_ajFitProgress: { kind: 'pose', build: videoTop, mood: 'happy' },
-  socialProof: { kind: 'pose', build: videoTop, mood: 'happy' },
+  interstitial_evolution: { kind: 'pose', build: questionCorner, mood: 'happy' },
+  interstitial_methodology: { kind: 'hidden' },
+  interstitial_guidedWorkout: { kind: 'pose', build: questionCorner, mood: 'idle' },
+  interstitial_ajFitProgress: { kind: 'pose', build: questionCorner, mood: 'happy' },
+  socialProof: { kind: 'hidden' },
   // A question-shaped step with its own dedicated screen: same corner as any
   // other question, so arriving at it is not a jump.
-  healthIntegration: { kind: 'pose', build: questionCorner, mood: 'idle' },
-  // A full-screen progress piece with no room for a mascot.
-  analyzing: { kind: 'hidden' },
+  healthIntegration: { kind: 'hidden' },
+  // `analyzing` directs the persistent mascot along its ring; `plan` then
+  // moves that same instance to its measured position above the sheet.
   // `plan` is absent on purpose: `PlanReadyScreen` directs AJ itself, because
   // his pose there is derived from the measured height of its own sheet —
   // something only that screen knows.

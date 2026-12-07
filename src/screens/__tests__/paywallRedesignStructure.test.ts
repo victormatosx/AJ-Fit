@@ -1,5 +1,12 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { runInNewContext } from 'node:vm';
+import React from 'react';
+import { createInstance, type TFunction } from 'i18next';
+import ts from 'typescript';
+import type { PurchasesIntroPrice, PurchasesPackage } from 'react-native-purchases';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { resolveIOSIntroOfferPresentation, resolveIOSPromoPurchaseReadiness, type IOSIntroEligibilityState } from '../../lib/iosIntroOffer';
+import { resolveAndroidTrialSignal } from '../../lib/subscriptionOffer';
 
 /**
  * Source-inspection suite (no React renderer in this Node-only vitest
@@ -11,16 +18,18 @@ import { describe, expect, it } from 'vitest';
  * This suite used to lock the *previous* compact redesign: a full-width
  * photo-strip hero with overlaid controls, a display headline inside it,
  * compact plan rows, a header-mounted restore action. The approved
- * acquisition design replaces that composition entirely — AJ stands where the
- * photo was, the commercial content lives in a bottom sheet, the period
+ * acquisition design now uses a full-page scroll without the ready-screen
+ * assistant/narration or bottom sheet. The period
  * selector is a segmented control when the offering has exactly two packages,
  * and restore joins terms/privacy in the footer link row.
  *
  * Every assertion below falls into one of two groups, and the distinction is
  * the whole point of this rewrite:
  *
- * - **Commercial and logic guarantees** — real prices only, trial claims only
- *   from confirmed Store eligibility, one purchase action, `handlePurchase`
+ * - **Commercial and logic guarantees** — Store-derived renewal prices and
+ *   eligibility remain separate from the approved fixed seven-day/zero-price
+ *   marketing presentation. That presentation is NOT a guarantee of Store
+ *   eligibility (see the characterization cases below). One purchase action, `handlePurchase`
  *   acting on `effectiveRoute`, promo wiring, restore wiring, every offering
  *   state still reachable, legal disclosure present. These are carried over
  *   verbatim, and several are now checked more tightly than before.
@@ -39,6 +48,125 @@ function stripComments(source: string): string {
 
 const PAYWALL_SOURCE = readFileSync('src/screens/PaywallScreen.tsx', 'utf8');
 const PAYWALL_CODE = stripComments(PAYWALL_SOURCE);
+const PAYWALL_AST = ts.createSourceFile('PaywallScreen.tsx', PAYWALL_SOURCE, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+
+function nodes<T extends ts.Node>(root: ts.Node, guard: (node: ts.Node) => node is T): T[] {
+  const result: T[] = [];
+  const visit = (node: ts.Node) => {
+    if (guard(node)) result.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+  return result;
+}
+
+function productionFunction(name: string): ts.FunctionDeclaration {
+  const found = nodes(PAYWALL_AST, ts.isFunctionDeclaration).find((node) => node.name?.text === name);
+  if (!found?.body) throw new Error(`Production function ${name} was not found`);
+  return found;
+}
+
+function initializer(name: string, scope: ts.Node = productionFunction('PaywallScreen')): ts.Expression {
+  const found = nodes(scope, ts.isVariableDeclaration).find((node) => node.name.getText(PAYWALL_AST) === name);
+  if (!found?.initializer) throw new Error(`Production initializer ${name} was not found`);
+  return found.initializer;
+}
+
+// Execute actual production expressions, including JSX, without importing the
+// screen's native/Firebase runtime. No commercial result or hook is mocked.
+const compiledExpressions = new Map<ts.Node, string>();
+function evaluate<T>(node: ts.Node, values: Record<string, unknown> = {}): T {
+  let compiled = compiledExpressions.get(node);
+  if (!compiled) {
+    compiled = ts.transpileModule(`(${node.getText(PAYWALL_AST)})`, {
+      compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2020 },
+    }).outputText;
+    compiledExpressions.set(node, compiled);
+  }
+  return runInNewContext(compiled, { React, ...values }) as T;
+}
+
+function returnedExpression(name: string): ts.Expression {
+  const returned = productionFunction(name).body!.statements.find(ts.isReturnStatement);
+  if (!returned?.expression) throw new Error(`Production return for ${name} was not found`);
+  return returned.expression;
+}
+
+function tags(scope: ts.Node): string[] {
+  return nodes(scope, (node): node is ts.JsxOpeningElement | ts.JsxSelfClosingElement =>
+    ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))
+    .map((node) => node.tagName.getText(PAYWALL_AST));
+}
+
+type PaywallT = TFunction<['common', 'errors']>;
+const translators = new Map<string, PaywallT>();
+beforeAll(async () => {
+  await Promise.all(['pt-BR', 'en', 'es'].map(async (language) => {
+    const instance = createInstance();
+    await instance.init({
+      lng: language, defaultNS: 'common',
+      resources: { [language]: {
+        common: loadCommon(language),
+        errors: JSON.parse(readFileSync(`src/i18n/resources/${language}/errors.json`, 'utf8')),
+      } },
+    });
+    translators.set(language, instance.getFixedT(language, ['common', 'errors']));
+  }));
+});
+
+function translator(language: string): PaywallT {
+  const t = translators.get(language);
+  if (!t) throw new Error(`Translations for ${language} were not initialized`);
+  return t;
+}
+
+function commercialPresentation(platform: 'ios' | 'android', pkg: PurchasesPackage,
+  intro: ReturnType<typeof resolveIOSIntroOfferPresentation> | null, t: PaywallT) {
+  const values: Record<string, unknown> = { Platform: { OS: platform }, selectedPackage: pkg, selectedIntroPresentation: intro, t, resolveAndroidTrialSignal };
+  values.INTRO_DURATION_UNIT_KEY = evaluate(initializer('INTRO_DURATION_UNIT_KEY', PAYWALL_AST));
+  values.marketingTrialDuration = evaluate(productionFunction('marketingTrialDuration'));
+  values.androidFreeTrialDuration = evaluate(productionFunction('androidFreeTrialDuration'), values);
+  values.formatIntroDuration = evaluate(productionFunction('formatIntroDuration'), {
+    INTRO_DURATION_UNIT_KEY: values.INTRO_DURATION_UNIT_KEY,
+  });
+  const memo = initializer('trialHighlight');
+  if (!ts.isCallExpression(memo) || memo.arguments.length === 0) throw new Error('Trial highlight factory was not found');
+  values.trialHighlight = evaluate<() => unknown>(memo.arguments[0], values)();
+  for (const name of ['trialEligibilityChecking', 'trialHeroTitle', 'trialDurationLabel', 'zeroCostTodayString', 'presentedTrialDuration', 'trialPriceHighlight', 'purchaseLabel']) {
+    values[name] = evaluate(initializer(name), values);
+  }
+  return values;
+}
+
+const storeFreeIntro = {
+  price: 0, priceString: '€ 0,00', cycles: 1, period: 'P7D', periodUnit: 'DAY', periodNumberOfUnits: 7,
+} as PurchasesIntroPrice;
+function storePackage(introPrice: PurchasesIntroPrice | null = storeFreeIntro): PurchasesPackage {
+  return { identifier: '$rc_monthly', packageType: 'MONTHLY', product: {
+    identifier: 'monthly', priceString: '€ 39,90', subscriptionPeriod: 'P1M', introPrice,
+  } } as PurchasesPackage;
+}
+
+type Notice = { tone: string; text: string };
+function renderedNotices(expression: ts.Expression, values: Record<string, unknown>): Notice[] {
+  // Inspect React elements produced by the real return expression. The leaf
+  // component itself is also the real function; native styling is not mounted.
+  const InlineNotice = evaluate<React.ComponentType>(productionFunction('InlineNotice'));
+  const tree = evaluate<React.ReactNode>(expression, { ...values, InlineNotice });
+  const notices: Notice[] = [];
+  const visit = (node: React.ReactNode) => {
+    if (!React.isValidElement(node)) return;
+    const props = node.props as Notice & { children?: React.ReactNode };
+    if (node.type === InlineNotice) notices.push({ tone: props.tone, text: props.text });
+    React.Children.forEach(props.children, visit);
+  };
+  React.Children.forEach(tree, visit);
+  return notices;
+}
+
+function actionNotices(purchaseState: Record<string, unknown>, restoreState: Record<string, unknown>, t: PaywallT): Notice[] {
+  return renderedNotices(returnedExpression('ActionNotices'), { purchaseState, restoreState, t });
+}
 const HERO_IMAGE_CODE = stripComments(
   readFileSync('src/screens/paywall/paywallHeroImage.ts', 'utf8'),
 );
@@ -580,26 +708,136 @@ describe('Paywall redesign — i18n coverage for new copy, no new hardcoded stri
   });
 
   it('entryContext-driven plan intro stays copy-only and goes through i18n', () => {
-    expect(PAYWALL_CODE).toContain("entryContext?.origin === 'planCompleted'");
-    expect(PAYWALL_CODE).toContain("t('paywall.plans.subtitlePlanCompleted')");
-    expect(PAYWALL_CODE).toContain("t('paywall.sheet.subtitle')");
-    // AJ addresses the user by the funnel-provided name and nothing else.
-    expect(PAYWALL_CODE).toContain('const entryName = entryContext?.name ?? null;');
-    expect(PAYWALL_CODE).toContain("t('paywall.aj.introWithName', { name: entryName })");
+    const subtitle = nodes(productionFunction('PaywallScreen'), ts.isConditionalExpression)
+      .find((node) => node.condition.getText(PAYWALL_AST) === 'trialEligibilityChecking');
+    if (!subtitle) throw new Error('Contextual subtitle was not found');
+    for (const language of ['pt-BR', 'en', 'es']) {
+      const t = translator(language);
+      for (const origin of [undefined, 'planCompleted', 'other']) for (const checking of [false, true]) {
+        const result = evaluate(subtitle, {
+          t, trialEligibilityChecking: checking, entryContext: origin ? { origin, name: 'Ana' } : undefined,
+        });
+        const key = checking ? 'paywall.trial.checking'
+          : origin === 'planCompleted' ? 'paywall.plans.subtitlePlanCompleted' : 'paywall.sheet.subtitle';
+        expect(t(key)).not.toBe(key);
+        expect(result).toBe(t(key));
+      }
+    }
   });
 
-  it('AJ never announces a trial, a coupon benefit or a purchase outcome it cannot source', () => {
-    const start = PAYWALL_CODE.indexOf('const ajLines = ():');
-    const end = PAYWALL_CODE.indexOf('const ajMood =', start);
-    const body = PAYWALL_CODE.slice(start, end);
-    // Trial line gated on the confirmed duration; coupon line on the applied
-    // code; every outcome line is the existing classified message.
-    expect(body).toContain('if (presentedTrialDuration) {');
-    expect(body).toContain("promoApplied && promoState.applied?.code");
-    expect(body).toContain('purchaseState.message');
-    expect(body).toContain('restoreState.message');
-    // A cancelled purchase is silent, exactly as the design specifies.
-    expect(body).toContain("if (purchaseState.kind === 'cancelled') return [];");
+  it('commercial presentation, eligibility and purchase/restore feedback remain separate without AJ narration', () => {
+    // Product decision: retain fixed seven-day/zero-price marketing, including
+    // its fallback when eligibility is NOT confirmed. These are characterization
+    // checks, NOT a claim that the fallback authorizes a free trial. The P1 risk
+    // remains: the displayed promise may differ from the Store's actual terms.
+    // Real eligibility/readiness helpers are exercised alongside the UI values.
+    const statuses: IOSIntroEligibilityState['status'][] = ['idle', 'checking', 'eligible', 'ineligible', 'unknown', 'no_intro_offer', 'error'];
+    for (const language of ['pt-BR', 'en', 'es']) {
+      const t = translator(language);
+      for (const status of statuses) {
+        const pkg = storePackage();
+        const intro = resolveIOSIntroOfferPresentation(pkg, { status });
+        const readiness = resolveIOSPromoPurchaseReadiness(intro);
+        const view = commercialPresentation('ios', pkg, intro, t);
+        const confirmed = status === 'eligible';
+        expect(intro.kind === 'free_trial').toBe(confirmed);
+        expect(readiness).toEqual(confirmed ? { status: 'ready', terms: 'free_trial' }
+          : status === 'ineligible' ? { status: 'ready', terms: 'regular_price' }
+            : { status: 'blocked', reason: status === 'idle' || status === 'checking' ? 'checking'
+              : status === 'no_intro_offer' ? 'intro_configuration' : status });
+        expect(view.trialEligibilityChecking).toBe(status === 'idle' || status === 'checking');
+        expect(view.zeroCostTodayString).toBe(confirmed ? storeFreeIntro.priceString : null);
+        const duration = confirmed ? t('paywall.promo.duration.day', { count: 7 }) : t('paywall.sheet.fixedTrialDuration');
+        expect(view.presentedTrialDuration).toBe(duration);
+        expect(view.purchaseLabel).toBe(t('paywall.sheet.startTrial', { duration }));
+        expect(view.trialPriceHighlight).toEqual({
+          weekLabel: t('paywall.sheet.firstWeekLabel'),
+          zeroPrice: confirmed ? storeFreeIntro.priceString : t('paywall.sheet.fixedZeroPrice'),
+          freeWeekLabel: t('paywall.sheet.freeWeekHighlight'),
+        });
+      }
+      for (const introPrice of [null, { ...storeFreeIntro, price: 1.99 }, { ...storeFreeIntro, cycles: 0 }]) {
+        const pkg = storePackage(introPrice);
+        const intro = resolveIOSIntroOfferPresentation(pkg, { status: 'eligible' });
+        expect(intro).toEqual({ kind: 'configuration_error', reason: !introPrice ? 'intro_missing'
+          : introPrice.price !== 0 ? 'intro_not_free_trial' : 'intro_invalid' });
+        expect(resolveIOSPromoPurchaseReadiness(intro)).toEqual({ status: 'blocked', reason: 'intro_configuration' });
+        const view = commercialPresentation('ios', pkg, intro, t);
+        expect(view.zeroCostTodayString).toBeNull();
+        expect(view.trialPriceHighlight).toEqual({ weekLabel: t('paywall.sheet.firstWeekLabel'),
+          zeroPrice: t('paywall.sheet.fixedZeroPrice'), freeWeekLabel: t('paywall.sheet.freeWeekHighlight') });
+      }
+      const android = { ...storePackage(), product: { ...storePackage().product, subscriptionOptions: [
+        { isBasePlan: false, freePhase: { billingPeriod: { unit: 'DAY', value: 7 } } },
+      ] } } as unknown as PurchasesPackage;
+      const androidView = commercialPresentation('android', android, null, t);
+      expect(androidView.trialHighlight).toEqual({ kind: 'android_possible', duration: { count: 7, unit: 'day' } });
+      expect(androidView.trialHeroTitle).toBe(t('paywall.trial.androidConditionalTitle', { duration: t('paywall.promo.duration.day', { count: 7 }) }));
+      expect(androidView.presentedTrialDuration).toBeNull();
+      expect(androidView.trialPriceHighlight).toBeNull();
+
+      const idle = { kind: 'idle' };
+      expect(actionNotices(idle, idle, t)).toEqual([]);
+      expect(actionNotices({ kind: 'purchasing' }, { kind: 'restoring' }, t)).toEqual([]);
+      // Cancelling remains silent for the removed narrator, while the existing
+      // inline cancellation notice must remain visible and localized.
+      expect(actionNotices({ kind: 'cancelled' }, idle, t)).toEqual([{ tone: 'neutral', text: t('paywall.feedback.cancelled') }]);
+      for (const kind of ['notice', 'error']) for (const offline of [false, true]) {
+        const purchase = { kind, offline, message: 'Mensagem da operação de compra' };
+        const restore = { kind, offline, message: 'Mensagem da operação de restauração' };
+        const tone = kind === 'error' ? 'error' : 'neutral';
+        expect(actionNotices(purchase, idle, t)).toEqual([{ tone, text: kind === 'error' && offline ? t('errors:network.unavailable') : purchase.message }]);
+        expect(actionNotices(idle, restore, t)).toEqual([{ tone, text: kind === 'error' && offline ? t('errors:network.unavailable') : restore.message }]);
+      }
+    }
+    expect(translator('pt-BR')('paywall.sheet.fixedTrialDuration')).toBe('7 dias');
+    expect(translator('pt-BR')('paywall.sheet.fixedZeroPrice')).toBe('R$ 0,00');
+    expect(translator('pt-BR')('paywall.sheet.freeWeekHighlight')).toBe('Totalmente grátis');
+
+    // Keep the coupon gate distinct from trial eligibility: only supported
+    // platforms with an applied, non-null validation result can mark it applied.
+    for (const supported of [false, true]) for (const phase of ['idle', 'validating', 'applied', 'error']) {
+      for (const applied of [null, { code: 'AJFIT' }]) {
+        const result = evaluate(initializer('promoApplied'), { PROMO_CODE_SUPPORTED_PLATFORM: supported, promoState: { phase, applied } });
+        expect(result).toBe(supported && phase === 'applied' && applied !== null);
+      }
+    }
+
+    const promoCard = productionFunction('PromoCodeCard');
+    const couponNotice = nodes(promoCard, ts.isBinaryExpression)
+      .find((node) => node.left.getText(PAYWALL_AST) === 'applied && !iosPromoNotice' && tags(node).includes('InlineNotice'));
+    const iosNotice = nodes(promoCard, ts.isBinaryExpression)
+      .find((node) => node.left.getText(PAYWALL_AST) === 'applied && iosPromoNotice' && tags(node).includes('InlineNotice'));
+    if (!couponNotice || !iosNotice) throw new Error('Coupon feedback branches were not found');
+    for (const language of ['pt-BR', 'en', 'es']) {
+      const t = translator(language);
+      for (const phase of ['idle', 'validating', 'applied', 'error']) for (const validated of [null, { code: 'AJFIT' }]) {
+        for (const purchaseRoute of [null, { kind: 'blocked' }, { kind: 'subscription_option' }, { kind: 'package' }]) {
+          const applied = evaluate(initializer('applied', promoCard), { promoState: { phase, applied: validated } });
+          const hasMatchedOption = evaluate(initializer('hasMatchedOption', promoCard), { purchaseRoute });
+          const shown = phase === 'applied' && validated !== null;
+          const matched = purchaseRoute?.kind === 'subscription_option' || purchaseRoute?.kind === 'package';
+          expect(renderedNotices(couponNotice, { t, applied, hasMatchedOption, iosPromoNotice: null }))
+            .toEqual(shown ? [{ tone: 'neutral', text: t(matched ? 'paywall.promo.appliedWithOffer' : 'paywall.promo.appliedGeneric') }] : []);
+          const iosPromoNotice = { tone: 'neutral', message: 'Mensagem da oferta validada' };
+          expect(renderedNotices(iosNotice, { t, applied, iosPromoNotice }))
+            .toEqual(shown ? [{ tone: 'neutral', text: iosPromoNotice.message }] : []);
+          expect(renderedNotices(couponNotice, { t, applied, hasMatchedOption, iosPromoNotice })).toEqual([]);
+        }
+      }
+    }
+
+    const cta = nodes(productionFunction('PaywallScreen'), ts.isJsxSelfClosingElement)
+      .find((node) => node.tagName.getText(PAYWALL_AST) === 'AqPrimaryButton');
+    const disabled = cta?.attributes.properties.find((node) => ts.isJsxAttribute(node) && node.name.getText(PAYWALL_AST) === 'disabled');
+    if (!disabled || !ts.isJsxAttribute(disabled) || !disabled.initializer
+      || !ts.isJsxExpression(disabled.initializer) || !disabled.initializer.expression) throw new Error('Purchase button guard was not found');
+    for (const [effectiveRoute, ready, expected] of [
+      [null, false, true], [{ kind: 'blocked' }, true, true], [{ kind: 'package' }, false, false],
+      [{ kind: 'ios_promo_package' }, false, true], [{ kind: 'ios_promo_package' }, true, false],
+    ] as const) for (const busy of [false, true]) {
+      expect(evaluate(disabled.initializer.expression, { busy, effectiveRoute, selectedIntroReadiness: { status: ready ? 'ready' : 'blocked' } })).toBe(busy || expected);
+    }
   });
 
   it('colors and uppercases only the localized free word with the AJ Fit blue emphasis', () => {
@@ -612,17 +850,28 @@ describe('Paywall redesign — i18n coverage for new copy, no new hardcoded stri
   });
 });
 
-describe('Paywall redesign — AJ replaces the photo hero', () => {
+describe('Paywall redesign — approved composition without ready-screen narration', () => {
   it('the screen no longer renders a hero photograph', () => {
     expect(PAYWALL_CODE).not.toContain('function PaywallHeroVisual(');
     expect(PAYWALL_CODE).not.toContain('resizeMode="cover"');
     expect(PAYWALL_CODE).not.toMatch(/https?:\/\/.*\.(png|jpe?g|webp)/i);
   });
 
-  it('AJ occupies that area as a single inline mascot, never inside a Modal', () => {
-    expect(PAYWALL_CODE).toContain('<AjSheetScreenAssistant');
-    expect(PAYWALL_CODE.match(/<AjSheetScreenAssistant\b/g)?.length).toBe(1);
-    expect(PAYWALL_CODE).toContain('<AqSheet');
+  it('the ready Paywall uses the approved scroll without an assistant, narration or bottom sheet', () => {
+    const screen = productionFunction('PaywallScreen');
+    const stateSwitch = nodes(screen, ts.isConditionalExpression)
+      .find((node) => node.condition.getText(PAYWALL_AST) === 'centerState');
+    if (!stateSwitch) throw new Error('Paywall ready/centered state switch was not found');
+    const readyTags = tags(stateSwitch.whenFalse);
+    expect(readyTags.filter((tag) => tag === 'ScrollView')).toHaveLength(1);
+    for (const tag of ['PaywallPrice', 'AssuranceCard', 'AqPrimaryButton', 'LegalLinks']) expect(readyTags).toContain(tag);
+    for (const tag of ['AjSheetScreenAssistant', 'AjBot', 'AqSheet', 'AjSpeechSequence', 'Modal']) {
+      expect(readyTags).not.toContain(tag);
+    }
+    expect(tags(screen)).not.toContain('AjSheetScreenAssistant');
+    expect(tags(stateSwitch.whenTrue)).toContain('CenteredState');
+    // The remaining state illustration must not be mistaken for a ready hero.
+    expect(tags(productionFunction('CenteredState')).filter((tag) => tag === 'AjBot')).toHaveLength(1);
   });
 
   it('the sex-resolved hero asset mapping is preserved, so reinstating the photo is a render change only', () => {
@@ -638,10 +887,9 @@ describe('Paywall redesign — AJ replaces the photo hero', () => {
     expect(HERO_IMAGE_CODE).not.toMatch(/https?:\/\//);
   });
 
-  it('the mascot layer never intercepts touches meant for the sheet', () => {
-    // The screen itself no longer draws any decorative layer — the only thing
-    // floating over the content is AJ, who sits in front of the sheet and
-    // must be transparent to every touch aimed at it.
+  it('the shared assistant remains touch-transparent for its other consumers', () => {
+    // Retain the shared component's safety check, without implying that the
+    // approved ready Paywall still mounts it.
     const assistant = stripComments(
       readFileSync('src/components/aj/AjSheetScreenAssistant.tsx', 'utf8'),
     );

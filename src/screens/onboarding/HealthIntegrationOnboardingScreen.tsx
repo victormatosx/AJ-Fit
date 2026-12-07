@@ -1,4 +1,5 @@
-import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
@@ -12,7 +13,6 @@ import { getHealthPlatform } from '../../services/healthIntegration';
 import type { OnboardingHealthIntegrationChoice } from '../../onboarding/draftStorage';
 import type { OnboardingProgress } from '../../onboarding/useOnboardingFunnel';
 
-const APPLE_MARK_BLACK = require('../../../assets/integrations/apple_health_1x1.png');
 
 /**
  * Fase 5 — a native step of the initial questionnaire, not a Settings
@@ -38,7 +38,13 @@ export function HealthIntegrationOnboardingScreen({
 }) {
   const { t } = useTranslation(['onboarding', 'common']);
   const { theme } = useTheme();
-  const platform = getHealthPlatform();
+
+  // Dev-only: lets us preview the Android/Health Connect layout from an iOS
+  // simulator (or vice versa) without a second device. `null` means "use
+  // the real device platform" — never affects the actual persisted choice.
+  const [devPlatformOverride, setDevPlatformOverride] = useState<'ios' | 'android' | null>(null);
+  const realPlatform = getHealthPlatform();
+  const platform = __DEV__ && devPlatformOverride ? devPlatformOverride : realPlatform;
   const provider = platform === 'android' ? 'Health Connect' : 'Apple Health';
   const isAndroid = platform === 'android';
 
@@ -116,7 +122,7 @@ export function HealthIntegrationOnboardingScreen({
                 {t('onboarding:healthIntegration.title')}
               </Text>
             </View>
-            <ProviderBadgeStack theme={theme} isAndroid={isAndroid} />
+            <ProviderBadge theme={theme} isAndroid={isAndroid} />
           </View>
 
           <Text
@@ -128,7 +134,7 @@ export function HealthIntegrationOnboardingScreen({
             {t('onboarding:healthIntegration.description')}
           </Text>
 
-          <View style={{ gap: spacing[3], marginTop: spacing[6] }}>
+          <View style={{ gap: spacing[2], marginTop: spacing[4] }}>
             <BenefitCard
               theme={theme}
               icon="chart"
@@ -150,7 +156,7 @@ export function HealthIntegrationOnboardingScreen({
           </View>
         </ScrollView>
 
-        <View style={{ paddingHorizontal: sizes.screenGutter, paddingTop: spacing[1], gap: spacing[2] }}>
+        <View style={{ paddingHorizontal: sizes.screenGutter, paddingTop: spacing[1], paddingBottom: spacing[6], gap: spacing[2] }}>
           <HealthProviderActionButton
             platform={isAndroid ? 'android' : 'ios'}
             label={t('onboarding:healthIntegration.connectAction', { provider })}
@@ -170,86 +176,55 @@ export function HealthIntegrationOnboardingScreen({
           </Pressable>
         </View>
       </SafeAreaView>
+
+      {__DEV__ ? (
+        <Pressable
+          onPress={() => setDevPlatformOverride(isAndroid ? 'ios' : 'android')}
+          accessibilityRole="button"
+          accessibilityLabel="Alternar preview iOS/Android (somente dev)"
+          hitSlop={8}
+          style={{
+            position: 'absolute',
+            right: 16,
+            bottom: 16,
+            paddingHorizontal: 12,
+            height: 36,
+            borderRadius: 18,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            backgroundColor: 'rgba(0,0,0,0.6)',
+            borderWidth: 1,
+            borderColor: 'rgba(255,255,255,0.25)',
+          }}
+        >
+          <Text style={{ fontSize: 14 }}>{isAndroid ? '🤖' : '🍎'}</Text>
+          <Text style={{ fontFamily: theme.fonts.mono, fontSize: 11, color: '#fff' }}>
+            {isAndroid ? 'ANDROID' : 'IOS'} · DEV
+          </Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
 
-/**
- * Decorative stacked-card composition in the top-right corner, matching the
- * reference design. Both marks are always shown — this is purely visual
- * branding, not a functional affordance (the single platform-specific action
- * below is the only tappable connect control) — but whichever mark matches
- * the device's actual platform is drawn last (on top, in the prominent
- * front/top-right slot) so it reads as the primary one.
- */
-function ProviderBadgeStack({ theme, isAndroid }: { theme: AppTheme; isAndroid: boolean }) {
-  const appleCard = (position: 'front' | 'back') => (
-    <View
-      key="apple"
-      style={{
-        position: 'absolute',
-        ...(position === 'front' ? { right: 0, top: 0 } : { left: 0, bottom: 0 }),
-        width: position === 'front' ? 76 : 72,
-        height: position === 'front' ? 76 : 72,
-        borderRadius: position === 'front' ? 21 : 20,
-        backgroundColor: '#ffffff',
-        alignItems: 'center',
-        justifyContent: 'center',
-        transform: [{ rotate: position === 'front' ? '9deg' : '-10deg' }],
-        shadowColor: '#000000',
-        shadowOffset: { width: 0, height: position === 'front' ? 8 : 6 },
-        shadowOpacity: position === 'front' ? 0.4 : 0.35,
-        shadowRadius: position === 'front' ? 12 : 10,
-        elevation: position === 'front' ? 8 : 6,
-      }}
-    >
-      <Image
-        source={APPLE_MARK_BLACK}
-        resizeMode="contain"
-        style={{ width: position === 'front' ? 42 : 38, height: position === 'front' ? 42 : 38 }}
-      />
-    </View>
-  );
-
-  const healthConnectCard = (position: 'front' | 'back') => (
-    <View
-      key="healthConnect"
-      style={{
-        position: 'absolute',
-        ...(position === 'front' ? { right: 0, top: 0 } : { left: 0, bottom: 0 }),
-        width: position === 'front' ? 76 : 72,
-        height: position === 'front' ? 76 : 72,
-        borderRadius: position === 'front' ? 21 : 20,
-        backgroundColor: '#17171d',
+/** Show only the provider available on this device. */
+function ProviderBadge({ theme, isAndroid }: { theme: AppTheme; isAndroid: boolean }) {
+  return (
+    <View style={{ width: 108, alignItems: 'center', alignSelf: 'center' }}>
+      <View style={{
+        width: 92,
+        height: 92,
+        borderRadius: 25,
+        backgroundColor: isAndroid ? theme.colors.backgroundSecondary : theme.colors.primaryForeground,
         borderWidth: 1,
         borderColor: theme.colors.cardBorder,
         alignItems: 'center',
         justifyContent: 'center',
-        transform: [{ rotate: position === 'front' ? '9deg' : '-10deg' }],
-        shadowColor: '#000000',
-        shadowOffset: { width: 0, height: position === 'front' ? 8 : 6 },
-        shadowOpacity: position === 'front' ? 0.4 : 0.35,
-        shadowRadius: position === 'front' ? 12 : 10,
-        elevation: position === 'front' ? 8 : 6,
-      }}
-    >
-      <HealthProviderLogo platform="android" size={position === 'front' ? 42 : 38} />
-    </View>
-  );
-
-  return (
-    <View style={{ width: 104, height: 126 }}>
-      {isAndroid ? (
-        <>
-          {appleCard('back')}
-          {healthConnectCard('front')}
-        </>
-      ) : (
-        <>
-          {healthConnectCard('back')}
-          {appleCard('front')}
-        </>
-      )}
+        transform: [{ rotate: '9deg' }],
+      }}>
+        <HealthProviderLogo platform={isAndroid ? 'android' : 'ios'} size={54} />
+      </View>
     </View>
   );
 }
@@ -270,9 +245,9 @@ function BenefitCard({
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        gap: spacing[3.5],
-        padding: spacing[4],
-        borderRadius: theme.radii.xxl,
+        gap: spacing[3],
+        padding: spacing[3],
+        borderRadius: theme.radii.lg,
         borderWidth: 1,
         borderColor: theme.colors.cardBorder,
         backgroundColor: theme.colors.surfaceElevated,
@@ -280,18 +255,18 @@ function BenefitCard({
     >
       <View
         style={{
-          width: 44,
-          height: 44,
-          borderRadius: 22,
+          width: 36,
+          height: 36,
+          borderRadius: 18,
           backgroundColor: theme.colors.surfaceMuted,
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
-        <Icon name={icon} size={19} color={theme.colors.textPrimary} />
+        <Icon name={icon} size={17} color={theme.colors.textPrimary} />
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={{ fontFamily: theme.fonts.uiBold, fontSize: 15.5, color: theme.colors.textPrimary }}>
+        <Text style={{ fontFamily: theme.fonts.uiBold, fontSize: 14.5, color: theme.colors.textPrimary }}>
           {title}
         </Text>
         <Text style={[theme.typography.bodySmall, { color: theme.colors.textSecondary, marginTop: 3, lineHeight: 18 }]}>

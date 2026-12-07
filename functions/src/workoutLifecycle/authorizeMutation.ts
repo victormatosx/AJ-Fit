@@ -1,7 +1,7 @@
 import { currentPrescriptionMetadata } from './prescriptionEngine/workoutPrescription/prescriptionMetadata';
 import { createHash } from 'node:crypto';
 
-import { FieldValue, Timestamp, type DocumentData, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type DocumentData, type DocumentSnapshot, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 
 import { db as defaultDb } from '../lib/firebaseAdmin';
@@ -21,6 +21,7 @@ import { countEarnedIntermediateCycles } from './prescriptionEngine/progressionE
 import { PROGRESSION_V2_CONFIG, resolveProgressionV2Config } from './prescriptionEngine/progressionEngineV2/config';
 import { computeCycleProgression } from './prescriptionEngine/progressionEngineV2/cycleProgression';
 import { loadCycleProgressionWindow } from './cycleProgressionWindow';
+import { computeMotivationalRenewalWindow } from './prescriptionEngine/workoutLifecycle/motivationalRenewalWindow';
 import type { TrainingCycle, CurrentTrainingLevel } from './prescriptionEngine/workoutLifecycle/types';
 import type { PrescriptionGenerationVersion } from './prescriptionEngine/workoutPrescription/generationVersion';
 import {
@@ -448,7 +449,21 @@ async function authoritativeEarnedFactWithCycleHistory(
     if (earnedIntermediate + 1 >= config.intermediateCyclesForPromotion) { type = 'LEVEL_PROMOTION'; toLevel = 'ADVANCED'; }
     else type = 'CYCLE_EVOLUTION';
   } else if (earned && state.currentTrainingLevel === 'ADVANCED') type = 'CYCLE_EVOLUTION';
-  else if (!earned && activeDays >= minDays + config.motivationalRenewalExtensionDays && ratioBp < config.adherenceEarnedThresholdBp) type = 'MOTIVATIONAL_RENEWAL';
+  else if (!earned && activeDays >= minDays + config.motivationalRenewalExtensionDays && ratioBp < config.adherenceEarnedThresholdBp) {
+    const renewal = await computeMotivationalRenewalWindow({
+      cycleId: state.currentCycleId,
+      activeProgramInstanceId: state.activeProgramInstanceId,
+      instances: cycleWindow.instances,
+      progression: {
+        windows: cycleWindow.windows, todayLocalDate: today,
+        executions: executions as unknown as Parameters<typeof computeCycleProgression>[0]['executions'],
+        scheduleEvents: cycleWindow.scheduleEvents as unknown as Parameters<typeof computeCycleProgression>[0]['scheduleEvents'],
+      },
+      readEvent: async eventId => (await root.collection('workoutLifecycleEvents').doc(eventId).get()).data(),
+    }, config);
+    if (!renewal || (renewal.activeTime.activeDays >= minDays + config.motivationalRenewalExtensionDays
+      && renewal.adherenceAtEarnBp < config.adherenceEarnedThresholdBp)) type = 'MOTIVATIONAL_RENEWAL';
+  }
   if (!type) throw new HttpsError('failed-precondition', 'progression_not_eligible');
   return {
     type,
@@ -702,7 +717,12 @@ function levelFromAnswers(answers: Record<string, unknown>): string {
   throw new HttpsError('invalid-argument', 'questionnaire_level_invalid');
 }
 
-async function sealTargetProgram(uid: string, request: AuthorityRequest, firestore: Firestore): Promise<void> {
+async function sealTargetProgram(
+  uid: string,
+  request: AuthorityRequest,
+  firestore: Firestore,
+  atomic?: { transaction: Transaction; existing: DocumentSnapshot },
+): Promise<void> {
   if (!boundedId(request.targetContentIdentity) || !plainObject(request.targetPlan)
     || !boundedId(request.targetPrescriptionIdentity) || !boundedId(request.questionnaireId)
     || !Number.isInteger(request.questionnaireVersion)
@@ -713,8 +733,8 @@ async function sealTargetProgram(uid: string, request: AuthorityRequest, firesto
     throw new HttpsError('invalid-argument', 'target_program_seal_metadata_missing');
   }
   const reference = firestore.collection('users').doc(uid).collection('workoutPrograms').doc(request.targetContentIdentity);
-  await firestore.runTransaction(async (transaction) => {
-    const existing = await transaction.get(reference);
+  const seal = async (transaction: Transaction, snapshot?: DocumentSnapshot) => {
+    const existing = snapshot ?? await transaction.get(reference);
     if (existing.exists) {
       const data = existing.data()!;
       const samePlan = Object.keys(request.targetPlan!).every((key) =>
@@ -742,7 +762,158 @@ async function sealTargetProgram(uid: string, request: AuthorityRequest, firesto
       activatedAt: now,
       updatedAt: now,
     });
+  };
+  if (atomic) await seal(atomic.transaction, atomic.existing);
+  else await firestore.runTransaction(seal);
+}
+
+// Ignore client-computed plans/target ids: they are intent-only and may differ
+// across builds. Bind a replay to the original questionnaire/snapshot/baseline.
+function migrationRequestIdentity(request: AuthorityRequest): string {
+  return stableHash({
+    questionnaireId: request.questionnaireId,
+    questionnaireVersion: request.questionnaireVersion,
+    baselineContentIdentity: request.targetContentIdentity ?? null,
+    snapshot: request.targetPrescriptionInputSnapshot,
   });
+}
+
+function matchesCompletedMigration(
+  uid: string,
+  request: AuthorityRequest,
+  state: DocumentData | undefined,
+  active: DocumentData | undefined,
+  receipt: DocumentData | undefined,
+): boolean {
+  return state?.initializationOrigin === 'V1_MIGRATION_BASELINE'
+    && receipt?.operation === 'MIGRATE' && receipt.uid === uid
+    && boundedId(receipt.targetContentIdentity) && boundedId(receipt.targetPrescriptionIdentity)
+    && boundedId(receipt.targetProgramInstanceId) && boundedId(receipt.targetCycleId)
+    && receipt.migrationRequestIdentity === migrationRequestIdentity(request)
+    && state.activeContentIdentity === receipt.targetContentIdentity
+    && state.activePrescriptionIdentity === receipt.targetPrescriptionIdentity
+    && state.activeProgramInstanceId === receipt.targetProgramInstanceId
+    && state.currentCycleId === receipt.targetCycleId
+    && active?.programId === receipt.targetContentIdentity
+    && active?.programInstanceId === receipt.targetProgramInstanceId;
+}
+
+/**
+ * Same grant + canonical protocol as legacy clients, but all administrative
+ * MIGRATE writes commit together. Also used by the emulator client fixture so
+ * it exercises this writer rather than a second implementation of migration.
+ * `validated` is server-derived by validateRequest, never a callable payload.
+ */
+export async function persistLegacyMigration(
+  uid: string,
+  request: AuthorityRequest,
+  validated: Record<string, unknown>,
+  firestore: Firestore,
+): Promise<{ grantId: typeof WORKOUT_LIFECYCLE_AUTHORITY_GRANT_ID; expiresAtMs: number; canonical: AuthorityCanonicalContent }> {
+  const merged = { ...request, ...validated } as AuthorityRequest;
+  const root = firestore.collection('users').doc(uid);
+  const lifecycleRef = root.collection('workoutLifecycleState').doc('current');
+  const activeRef = root.collection('workoutProgramState').doc('active');
+  const grantRef = root.collection('workoutLifecycleAuthorityGrants').doc(WORKOUT_LIFECYCLE_AUTHORITY_GRANT_ID);
+  const committed = await firestore.runTransaction<DocumentData>(async (transaction) => {
+    const [state, active, priorGrant, deletionLock] = await Promise.all([
+      transaction.get(lifecycleRef), transaction.get(activeRef), transaction.get(grantRef),
+      transaction.get(firestore.collection('accountDeletionLocks').doc(uid)),
+    ]);
+    const now = Timestamp.now();
+    const grant: DocumentData = {
+      ...merged, uid, requestHash: stableHash(request),
+      migrationRequestIdentity: migrationRequestIdentity(request),
+      issuedAt: now, expiresAt: Timestamp.fromMillis(now.toMillis() + 60_000),
+      schemaVersion: 1, createdAt: FieldValue.serverTimestamp(),
+    };
+    if (deletionLock.exists) throw new HttpsError('permission-denied', 'account_deletion_in_progress');
+    if (state.exists) {
+      if (!matchesCompletedMigration(uid, request, state.data(), active.data(), priorGrant.data())) {
+        throw new HttpsError('aborted', 'lifecycle_already_initialized');
+      }
+      const receipt = priorGrant.data()!;
+      if (receipt.expiresAt instanceof Timestamp && receipt.expiresAt.toMillis() > now.toMillis()) return receipt;
+      // Expiration limits grant consumption, not replay of a committed migration.
+      const refreshed: DocumentData = { ...receipt, issuedAt: now, expiresAt: grant.expiresAt };
+      transaction.set(grantRef, refreshed);
+      return refreshed;
+    }
+    const baselineId = validated.baselineContentIdentity;
+    if (!boundedId(baselineId) || active.data()?.programId !== baselineId) {
+      throw new HttpsError('aborted', 'legacy_baseline_changed');
+    }
+    const sourceRef = root.collection('workoutPrograms').doc(baselineId);
+    const targetRef = root.collection('workoutPrograms').doc(merged.targetContentIdentity!);
+    const [source, target, questionnaire] = await Promise.all([
+      transaction.get(sourceRef),
+      baselineId === merged.targetContentIdentity ? Promise.resolve(null) : transaction.get(targetRef),
+      transaction.get(root.collection('questionnaires').doc(merged.questionnaireId!)),
+    ]);
+    if (!source.exists || source.data()?.prescriptionId !== validated.baselinePrescriptionIdentity) {
+      throw new HttpsError('aborted', 'legacy_baseline_changed');
+    }
+    if (!questionnaire.exists || stableHash(questionnaire.data()) !== validated.migrationQuestionnaireHash) {
+      throw new HttpsError('aborted', 'migration_questionnaire_changed');
+    }
+    // All reads precede the first write. A later failure rolls the seal back too.
+    await sealTargetProgram(uid, merged, firestore, { transaction, existing: target ?? source });
+    const committedAt = FieldValue.serverTimestamp();
+    const changed = baselineId !== merged.targetContentIdentity;
+    const activatedAt = !changed && source.data()?.activatedAt instanceof Timestamp
+      ? source.data()!.activatedAt : committedAt;
+    if (changed) transaction.update(sourceRef, { status: 'superseded', updatedAt: committedAt });
+    if (target?.exists && target.data()?.status !== 'active') {
+      transaction.update(targetRef, { status: 'active', activatedAt, updatedAt: committedAt });
+    }
+    transaction.create(root.collection('programInstances').doc(merged.targetProgramInstanceId!), {
+      programInstanceId: merged.targetProgramInstanceId, cycleId: merged.targetCycleId,
+      contentIdentity: merged.targetContentIdentity, prescriptionIdentity: merged.targetPrescriptionIdentity,
+      questionnaireId: merged.questionnaireId, prescriptionInputSnapshot: merged.targetPrescriptionInputSnapshot,
+      activatedAt, supersededAt: null, previousProgramInstanceId: null,
+      activationReason: 'V1_MIGRATION_BASELINE', schemaVersion: WORKOUT_LIFECYCLE_SCHEMA_VERSION,
+      createdAt: committedAt, updatedAt: committedAt,
+    });
+    transaction.create(root.collection('trainingCycles').doc(merged.targetCycleId!), {
+      cycleId: merged.targetCycleId, level: merged.targetTrainingLevel, cycleNumber: 1, status: 'ACTIVE',
+      origin: 'V1_MIGRATION_BASELINE', programInstanceId: merged.targetProgramInstanceId,
+      previousProgramInstanceId: null, startedAt: activatedAt, eligibleAt: null, completedAt: null,
+      completionReason: null, progressionReason: 'V1_MIGRATION_BASELINE_NO_PRIOR_HISTORY_INFERRED',
+      schemaVersion: WORKOUT_LIFECYCLE_SCHEMA_VERSION, createdAt: committedAt, updatedAt: committedAt,
+    });
+    transaction.set(lifecycleRef, {
+      startingLevel: merged.targetTrainingLevel, currentTrainingLevel: merged.targetTrainingLevel,
+      currentCycleId: merged.targetCycleId, currentCycleNumber: 1,
+      activeProgramInstanceId: merged.targetProgramInstanceId, activeContentIdentity: merged.targetContentIdentity,
+      activePrescriptionIdentity: merged.targetPrescriptionIdentity, initializationOrigin: 'V1_MIGRATION_BASELINE',
+      historyCompleteFrom: committedAt, schemaVersion: WORKOUT_LIFECYCLE_SCHEMA_VERSION, createdAt: committedAt, updatedAt: committedAt,
+    });
+    transaction.create(root.collection('workoutLifecycleEvents').doc(merged.eventId!), {
+      eventId: merged.eventId, type: 'PROGRAM_STARTED', occurredAt: committedAt,
+      cycleId: merged.targetCycleId, programInstanceId: merged.targetProgramInstanceId,
+      idempotencyKey: merged.idempotencyKey,
+      payload: { source: 'V1_MIGRATION_BASELINE', baselineContentIdentity: baselineId,
+        baselinePrescriptionIdentity: validated.baselinePrescriptionIdentity },
+      schemaVersion: WORKOUT_LIFECYCLE_SCHEMA_VERSION,
+    });
+    transaction.set(activeRef, {
+      programId: merged.targetContentIdentity, programInstanceId: merged.targetProgramInstanceId, updatedAt: committedAt,
+    });
+    transaction.set(grantRef, grant);
+    return grant;
+  });
+  return {
+    grantId: WORKOUT_LIFECYCLE_AUTHORITY_GRANT_ID,
+    expiresAtMs: (committed.expiresAt as Timestamp).toMillis(),
+    canonical: {
+      targetPlan: committed.targetPlan as FinalWorkoutPlan,
+      targetContentIdentity: committed.targetContentIdentity as string,
+      targetPrescriptionIdentity: committed.targetPrescriptionIdentity as string,
+      targetTemplateVersion: committed.targetTemplateVersion as number,
+      targetTemplateSourceVersion: committed.targetTemplateSourceVersion as string,
+      targetTemplateContentHash: committed.targetTemplateContentHash as string,
+    },
+  };
 }
 
 async function validateFinishExecution(
@@ -841,7 +1012,17 @@ export async function validateRequest(uid: string, request: AuthorityRequest, fi
       throw new HttpsError('invalid-argument', 'missing_authority_targets');
     }
     const state = await firestore.collection('users').doc(uid).collection('workoutLifecycleState').doc('current').get();
-    if (state.exists) throw new HttpsError('aborted', 'lifecycle_already_initialized');
+    if (state.exists) {
+      if (request.operation === 'MIGRATE') {
+        const root = firestore.collection('users').doc(uid);
+        const [receipt, active] = await Promise.all([
+          root.collection('workoutLifecycleAuthorityGrants').doc(WORKOUT_LIFECYCLE_AUTHORITY_GRANT_ID).get(),
+          root.collection('workoutProgramState').doc('active').get(),
+        ]);
+        if (matchesCompletedMigration(uid, request, state.data(), active.data(), receipt.data())) return receipt.data()!;
+      }
+      throw new HttpsError('aborted', 'lifecycle_already_initialized');
+    }
     const target = request.targetPrescriptionInputSnapshot;
     if (!plainObject(target.inputs) || target.source !== 'QUESTIONNAIRE_BASELINE'
       || target.snapshotId !== snapshotIdFor('QUESTIONNAIRE_BASELINE', target.inputs)) {
@@ -914,6 +1095,11 @@ export async function validateRequest(uid: string, request: AuthorityRequest, fi
       targetTemplateContentHash: templateMetadata.contentHash,
       ...(request.operation === 'MIGRATE' && typeof baselineContentIdentity === 'string'
         ? {
+          migrationQuestionnaireHash: stableHash(questionnaire.data()),
+          targetPrescriptionInputSnapshot: buildPrescriptionInputSnapshot({
+            answers: answers as unknown as QuestionnaireAnswers,
+            currentTrainingLevel, source: 'QUESTIONNAIRE_BASELINE',
+          }),
           baselineProgramInstanceId: `wpi_${lifecycleStableHash(`v1-baseline:${baselineContentIdentity}`)}`,
           baselineContentIdentity,
           baselinePrescriptionIdentity: baselineProgram!.data()!.prescriptionId,
@@ -1556,14 +1742,21 @@ async function persistLifecycleActivationV127(
   const frequencyChanged = merged.operation === 'ADAPT' && Number.isInteger(merged.updatedFields?.days);
 
   await firestore.runTransaction(async (transaction) => {
-    const [lifecycleSnapshot, instanceSnapshot, targetProgramSnapshot, configSnapshot] = await Promise.all([
+    const [lifecycleSnapshot, instanceSnapshot, targetProgramSnapshot, configSnapshot, activationPendingSnapshot] = await Promise.all([
       transaction.get(lifecycleRef), transaction.get(instanceRef), transaction.get(targetProgramRef),
       frequencyChanged ? transaction.get(scheduleConfigRef) : Promise.resolve(null),
+      merged.operation === 'ACTIVATE' && pendingData?.type === 'MOTIVATIONAL_RENEWAL'
+        ? transaction.get(pendingRef) : Promise.resolve(null),
     ]);
     if (instanceSnapshot.exists) {
       // Idempotent retry (double tap / redelivered call) — this exact
       // transition was already persisted; no second write.
       return;
+    }
+    if (merged.operation === 'ACTIVATE' && pendingData?.type === 'MOTIVATIONAL_RENEWAL'
+      && (!activationPendingSnapshot?.exists
+        || activationPendingSnapshot.data()?.pendingEvolutionId !== pendingData?.pendingEvolutionId)) {
+      throw new HttpsError('aborted', 'stale_pending_evolution');
     }
     const lifecycleData = lifecycleSnapshot.data();
     if (!lifecycleData || lifecycleData.activeProgramInstanceId !== sourceProgramInstanceId) {
@@ -1662,7 +1855,12 @@ async function persistLifecycleActivationV127(
       updatedAt: now,
     });
     if (isNewCycle) {
-      transaction.update(currentCycleRef, { status: 'COMPLETED', completedAt: now, updatedAt: now });
+      transaction.update(currentCycleRef, {
+        status: 'COMPLETED', completedAt: now,
+        ...(pendingData?.type === 'LEVEL_PROMOTION' || pendingData?.type === 'CYCLE_EVOLUTION'
+          ? { completionReason: 'EARNED_EVOLUTION' } : {}),
+        updatedAt: now,
+      });
       transaction.set(cycleRef, {
         cycleId: targetCycleId,
         level: merged.targetTrainingLevel,
@@ -1896,6 +2094,9 @@ export async function authorizeWorkoutLifecycleMutationHandler(
     throw new HttpsError('unavailable', 'workout_lifecycle_circuit_breaker_open');
   }
   const validated = await validateRequest(uid, data, firestore);
+  if (data.operation === 'MIGRATE') {
+    return persistLegacyMigration(uid, data, validated, firestore);
+  }
   // `validated` carries the backend-computed canonical plan/identity for
   // INITIALIZE/MIGRATE/ADAPT/PREPARE (docs/workout-lifecycle/v2/decisions/
   // ADR-016_BACKEND_AUTHORITATIVE_PRESCRIPTION.md) — it must win over

@@ -31,8 +31,8 @@ export const FUNNEL_QUESTIONS: Partial<Record<OnboardingStepId, Question>> = {
   },
   sex: { id: 'sex', kind: 'choice', options: [{ v: 'm' }, { v: 'f' }] },
   birthDate: { id: 'birthDate', kind: 'date', minAge: 18, maxAge: 75 },
-  height: { id: 'height', kind: 'wheel', min: 140, max: 220, default: 178, digits: { min: 3, max: 3 } },
-  weight: { id: 'weight', kind: 'wheel', min: 40, max: 180, default: 78, digits: { min: 2, max: 3 } },
+  height: { id: 'height', kind: 'wheel', min: 100, max: 240, default: 178, digits: { min: 3, max: 3 } },
+  weight: { id: 'weight', kind: 'wheel', min: 40, max: 260, default: 78, digits: { min: 2, max: 3 } },
   days: {
     id: 'days',
     kind: 'choice',
@@ -53,20 +53,6 @@ export const FUNNEL_QUESTIONS: Partial<Record<OnboardingStepId, Question>> = {
     options: [
       { v: 'gym', icon: 'dumbbell' },
       { v: 'home', icon: 'heart' },
-    ],
-  },
-  equipment: {
-    id: 'equipment',
-    kind: 'multi',
-    exclusiveOption: 'none',
-    options: [
-      { v: 'bodyweight' },
-      { v: 'dumbbells' },
-      { v: 'bands' },
-      { v: 'bench_or_box' },
-      { v: 'barbell' },
-      { v: 'other' },
-      { v: 'none' },
     ],
   },
   specialConditions: {

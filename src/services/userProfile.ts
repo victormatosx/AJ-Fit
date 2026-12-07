@@ -36,7 +36,11 @@ import {
   type UnitsPreference,
 } from '../types/units';
 import type { NotificationPreferences } from '../types/notificationPreferences';
-import { assertNewAccountEligibility } from '../lib/registrationEligibility';
+import {
+  assertMinimumAgeEligibility,
+  assertNewAccountEligibility,
+  hasMeaningfulAnswers,
+} from '../lib/registrationEligibility';
 import { updateProfilePresentationCache } from '../lib/profilePresentationCache';
 import { countFirestoreRead } from '../lib/perf';
 
@@ -245,22 +249,6 @@ function migratedUserDocument(data: Record<string, unknown>): Record<string, unk
     subscription,
     metadata,
   };
-}
-
-/**
- * Whether the onboarding answers are real (the user actually completed the
- * questionnaire) vs. untouched defaults. Prevents creating an empty
- * questionnaire on a social first-login that skipped onboarding.
- */
-export function hasMeaningfulAnswers(answers?: QuestionnaireAnswers | null): boolean {
-  return !!(
-    answers &&
-    (answers.sex !== null ||
-      answers.goal !== null ||
-      answers.level !== null ||
-      answers.frequency !== null ||
-      answers.place !== null)
-  );
 }
 
 /**
@@ -493,12 +481,20 @@ export async function getQuestionnaireById(uid: string, questionnaireId: string)
  * Adds a new questionnaire (e.g. a reassessment). Creates a separate immutable
  * document — never overwrites previous ones. `version` should increment across
  * the user's questionnaires.
+ *
+ * This is also where the forced post-auth funnel (an account created before
+ * ever answering the quiz — see `registrationEligibility.ts`'s doc comment)
+ * supplies a birth date for the very first time, so it is held to the exact
+ * same non-bypassable age boundary `provisionNewUser` already enforces for
+ * the quiz-first path — never only the questionnaire step's own "disable
+ * Continue" UI.
  */
 export async function addQuestionnaire(
   uid: string,
   answers: QuestionnaireAnswers,
   version: number,
 ): Promise<string> {
+  assertMinimumAgeEligibility(answers.birthDate);
   const qDoc = doc(questionnairesRef(uid));
   await setDoc(qDoc, { answers: toPersistedAnswers(answers), version, createdAt: serverTimestamp() });
   await updateUserProfile(uid, {});

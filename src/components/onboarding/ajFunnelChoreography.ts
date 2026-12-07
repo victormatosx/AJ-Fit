@@ -139,7 +139,6 @@ export const AJ_FUNNEL_SECTION_KEY: Partial<Record<OnboardingStepId, string>> = 
   days: 'routine',
   duration: 'routine',
   place: 'routine',
-  equipment: 'routine',
   muscleFocus: 'focus',
   healthIntegration: 'integration',
   specialConditions: 'health',

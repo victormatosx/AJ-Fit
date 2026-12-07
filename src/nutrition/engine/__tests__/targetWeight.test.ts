@@ -31,6 +31,21 @@ function legacyTargets(value: NutritionEngineInput) {
 }
 
 describe('target weight priority', () => {
+  for (const goal of ['lose_fat', 'health', 'gain_muscle'] as const) {
+    it.each([180, 181, 200, 260])(`keeps the existing ${goal} calculation for target %s kg`, target => {
+      const value = input(goal, target);
+      value.inherited.currentWeightKg = target + (goal === 'lose_fat' ? 10 : goal === 'gain_muscle' ? -10 : 0);
+      const before = structuredClone(value);
+      const result = calculateNutritionTargets(value);
+      const direction = goal === 'lose_fat' ? 'deficit' : goal === 'gain_muscle' ? 'surplus' : 'maintenance';
+      expect(result.calculationTrace.requestedEnergyDirection).toBe(direction);
+      expect(result.energy.targetKcal).toBe(result.energy.tdeeKcal * (goal === 'lose_fat' ? .85 : goal === 'gain_muscle' ? 1.1 : 1));
+      expect(result.macros).toEqual({ ...calculateMacros(result.energy.targetKcal, value.inherited.currentWeightKg,
+        resolveGoalCategory(goal, value.nutritionProfile)), fiberG: calculateFiberG(result.energy.targetKcal) });
+      expect(result.mealTargets.reduce((sum, meal) => sum + meal.kcal.target, 0)).toBeCloseTo(result.energy.targetKcal, 1);
+      expect(value).toEqual(before);
+    });
+  }
   it.each(['gradual', 'moderate', 'accelerated'] as const)('hypertrophy + lower target uses %s deficit, original protein', pace => {
     const value = input('gain_muscle', 75, pace);
     const result = calculateNutritionTargets(value);

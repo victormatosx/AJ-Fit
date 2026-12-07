@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 
 import { describe, expect, it } from 'vitest';
 
@@ -89,11 +90,20 @@ describe('HealthIntegrationScreen — platform isolation (no iOS copy on Android
 
 describe('HealthIntegrationScreen — disconnect requires explicit confirmation', () => {
   it('never calls disconnect() directly from the disconnect row — it only opens a confirmation sheet', () => {
-    const rowIndex = SCREEN_CODE.indexOf("accessibilityLabel={t('health:connected.disconnectAction', { provider })}");
-    expect(rowIndex).toBeGreaterThan(-1);
-    const nearbyOnPress = SCREEN_CODE.slice(rowIndex, SCREEN_CODE.indexOf('</Pressable>', rowIndex));
-    expect(nearbyOnPress).toContain('setConfirmingDisconnect(true)');
-    expect(nearbyOnPress).not.toContain('health.disconnect()');
+    const source = ts.createSourceFile('screen.tsx', SCREEN_SOURCE, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    let row: ts.JsxSelfClosingElement | undefined;
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === 'ActionRow'
+        && node.attributes.properties.some(prop => ts.isJsxAttribute(prop)
+          && prop.name.getText(source) === 'accessibilityLabel'
+          && prop.initializer?.getText(source).includes('health:connected.disconnectAction'))) row = node;
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    expect(row).toBeDefined();
+    const onPress = row!.attributes.properties.find(prop => ts.isJsxAttribute(prop) && prop.name.getText(source) === 'onPress');
+    expect(onPress?.getText(source)).toContain('setConfirmingDisconnect(true)');
+    expect(onPress?.getText(source)).not.toContain('health.disconnect()');
   });
 
   it('calls disconnect() only from inside the confirmation sheet', () => {

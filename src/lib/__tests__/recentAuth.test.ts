@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CLIENT_RECENT_AUTH_MAX_AGE_MS, hasRecentAuth } from '../recentAuth';
 
@@ -7,6 +7,11 @@ function userWithAuthTime(iso: string) {
 }
 
 describe('hasRecentAuth', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-07T12:00:00.000Z'));
+  });
+  afterEach(() => vi.useRealTimers());
   it('is false for a null user', async () => {
     await expect(hasRecentAuth(null)).resolves.toBe(false);
   });

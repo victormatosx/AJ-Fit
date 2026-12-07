@@ -1,7 +1,9 @@
 import { deleteApp,initializeApp,type App } from 'firebase-admin/app';
 import { Timestamp,getFirestore,type Firestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions/v2';
-import { afterAll,beforeAll,beforeEach,describe,expect,it,vi } from 'vitest';
+import { afterAll,afterEach,beforeAll,beforeEach,describe,expect,it,vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { concurrentTransactions, concurrentValues, drainConcurrentTransactions, CONCURRENT_EMULATOR_TIMEOUT_MS } from '../../__tests__/concurrentTransactions';
 
 import {
   authoritativeEarnedFact,
@@ -14,9 +16,10 @@ import { effectivePrescriptionInputsFromAnswers } from '../prescriptionEngine/wo
 import { weekdayOfLocalDate } from '../scheduleEngine/calendar';
 import { resolveWorkoutSchedule } from '../scheduleEngine/resolver';
 import { seedRealPrescriptionCatalog } from './realCatalogFixture';
+import { generateAuthoritativePlan } from '../authoritativePrescription';
 
 const enabled = process.env.WORKOUT_LIFECYCLE_AUTHORITY_INTEGRATION === '1';
-const UID = 'authority-adversary';
+let UID = `authority-adversary-${randomUUID()}`;
 
 /** Minimal but complete authoritative answers — enough for `selectTemplate`/`generateWorkoutPrescription` to succeed against the real catalog seeded by `seedRealPrescriptionCatalog`. */
 function completeInputs(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -89,9 +92,11 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
   });
 
   afterAll(async () => deleteApp(app));
+  afterEach(drainConcurrentTransactions, CONCURRENT_EMULATOR_TIMEOUT_MS);
 
   beforeEach(async () => {
     await db.recursiveDelete(db.collection('users').doc(UID));
+    UID = `authority-adversary-${randomUUID()}`;
     const root = db.collection('users').doc(UID);
     await Promise.all([
       root.collection('workoutLifecycleState').doc('current').set({
@@ -428,7 +433,7 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
     } as never, db)).rejects.toMatchObject({ code: 'aborted', message: 'lifecycle_already_initialized' });
   });
 
-  it('INITIALIZE seals the three-day conditioning plan with typed interval cycles', async () => {
+  it('INITIALIZE seals current v1.27 conditioning content and legacy v2 retains typed interval cycles', async () => {
     const root = db.collection('users').doc(UID);
     await Promise.all([
       root.collection('workoutLifecycleState').doc('current').delete(),
@@ -457,13 +462,17 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
     } as never, db);
 
     expect(result.canonical?.targetPlan.templateId).toBe('T050');
-    const intervalBike = result.canonical?.targetPlan.sessions
+    expect(result.canonical?.targetPlan.versions.templateLibrary).toBe('1.27.0');
+    const legacy = await generateAuthoritativePlan(inputs as never, 'INTERMEDIATE', 'v2', db);
+    const intervalBike = legacy.plan.sessions
       .flatMap((session) => session.exercises)
       .find((exercise) => exercise.exerciseId === 'stationary-bike' && exercise.cycles != null);
     expect(intervalBike).toMatchObject({ cycles: 8 });
     expect(intervalBike?.sets).toBeUndefined();
     const sealed = await root.collection('workoutPrograms').doc(result.canonical!.targetContentIdentity).get();
     expect(sealed.exists).toBe(true);
+    expect(sealed.get('sessions')).toEqual(result.canonical!.targetPlan.sessions);
+    expect(sealed.get('versions')).toEqual(result.canonical!.targetPlan.versions);
   });
 
   /**
@@ -935,7 +944,12 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
       })).toMatchObject({ status: 'SESSION_READY' });
     });
 
-    it('two concurrent identical ADAPT calls (double tap) converge on one transition, never two', async () => {
+    it.each([
+      { count: 2, abortFirstAttempt: false },
+      { count: 10, abortFirstAttempt: false },
+      { count: 2, abortFirstAttempt: true },
+    ])('concurrent identical ADAPT calls converge on one transition ($count requests, abort=$abortFirstAttempt)', async ({ count, abortFirstAttempt }) => {
+      const caseUid = UID;
       const init = await seedActiveV127Program('q_v127_adapt_retry');
       const requestData = {
         operation: 'ADAPT',
@@ -947,22 +961,41 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
         updatedFields: { duration: '45' },
         targetPrescriptionInputSnapshot: adaptSnapshotFor({ duration: '45' }),
       };
-      // Both calls read the SAME pre-ADAPT source snapshot (the real double-
+      // All calls read the SAME pre-ADAPT source snapshot (the real double-
       // tap/redelivery shape) — a genuinely SEQUENTIAL retry after the first
       // call already succeeded would instead see the now-updated active
       // instance and correctly fail `stale_lifecycle_authority_base`
       // (`assertSource`) — that is the real, intentional staleness guard,
       // not the scenario this idempotency test targets.
-      const [first, second] = await Promise.all([
-        authorizeWorkoutLifecycleMutationHandler({ auth: { uid: UID }, data: requestData } as never, db),
-        authorizeWorkoutLifecycleMutationHandler({ auth: { uid: UID }, data: requestData } as never, db),
-      ]);
-      expect(second.persisted).toEqual(first.persisted);
-      const instances = await db.collection('users').doc(UID).collection('programInstances').get();
+      const { outcomes, metrics } = await concurrentTransactions(db,
+        Array.from({ length: count }, () => () => authorizeWorkoutLifecycleMutationHandler({ auth: { uid: caseUid }, data: requestData } as never, db)),
+        { label: `ADAPT:${count}:abort=${abortFirstAttempt}`, abortFirstAttempt });
+      const results = concurrentValues(outcomes);
+      expect(metrics.entered).toBe(count);
+      expect(metrics.maxActive).toBeGreaterThanOrEqual(count);
+      if (abortFirstAttempt) expect(metrics.attempts[0]).toBeGreaterThanOrEqual(2);
+      const first = results[0];
+      for (const result of results) expect(result.persisted).toEqual(first.persisted);
+      const root = db.collection('users').doc(caseUid);
+      const instances = await root.collection('programInstances').get();
       // Exactly two: the seeded baseline + the one ADAPT transition (not a
       // second one from the retry).
       expect(instances.size).toBe(2);
-    });
+      const [events, state, active] = await Promise.all([
+        root.collection('workoutLifecycleEvents').where('type', '==', 'PROGRAM_ADAPTED').get(),
+        root.collection('workoutLifecycleState').doc('current').get(),
+        root.collection('workoutProgramState').doc('active').get(),
+      ]);
+      expect(events.size).toBe(1);
+      expect(state.get('activeProgramInstanceId')).toBe(first.persisted!.programInstanceId);
+      expect(active.get('programId')).toBe(first.persisted!.programId);
+      expect(instances.docs.filter(instance => instance.get('supersededAt') === null)).toHaveLength(1);
+      // A delivered-after-commit request with the OLD source is a legitimate
+      // stale-base rejection, not a second transition or a flaky loser.
+      await expect(authorizeWorkoutLifecycleMutationHandler({ auth: { uid: caseUid }, data: requestData } as never, db))
+        .rejects.toMatchObject({ code: 'aborted', message: 'stale_lifecycle_authority_base' });
+      expect((await root.collection('programInstances').get()).size).toBe(2);
+    }, CONCURRENT_EMULATOR_TIMEOUT_MS);
 
     it('v2 ADAPT is completely unaffected — still returns a grant, never the persisted shape', async () => {
       const root = db.collection('users').doc(UID);
@@ -978,7 +1011,7 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
           prescriptionInputSnapshot: {
             snapshotId: 'pis_active', schemaVersion: 1, source: 'QUESTIONNAIRE_BASELINE',
             inputs: JSON.parse(JSON.stringify(
-              effectivePrescriptionInputsFromAnswers(completeInputs({ level: 'beginner', days: 4 }) as never, 'BEGINNER'),
+              effectivePrescriptionInputsFromAnswers(completeInputs({ level: 'beginner', days: 3, trainingDays: ['MON', 'WED', 'FRI'] }) as never, 'BEGINNER'),
             )),
           },
         }),
@@ -1006,7 +1039,7 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
           targetProgramSource: 'program_adaptation', updatedFields: { duration: '45' },
           targetPrescriptionInputSnapshot: (() => {
             const sourceInputs = JSON.parse(JSON.stringify(
-              effectivePrescriptionInputsFromAnswers(completeInputs({ level: 'beginner', days: 4 }) as never, 'BEGINNER'),
+              effectivePrescriptionInputsFromAnswers(completeInputs({ level: 'beginner', days: 3, trainingDays: ['MON', 'WED', 'FRI'] }) as never, 'BEGINNER'),
             )) as Record<string, unknown>;
             const inputs = { ...sourceInputs, duration: '45', level: 'beginner' };
             return { snapshotId: snapshotIdFor('PROGRAM_ADAPTATION', inputs), schemaVersion: 1, source: 'PROGRAM_ADAPTATION', inputs };
@@ -1460,11 +1493,14 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
     // describe block and reused everywhere, to avoid a second, unrelated (if
     // unlikely) failure mode: two independent `Date.now()`/`new Date()` reads
     // landing on opposite sides of a UTC midnight boundary.
-    const NOW_ONCE = new Date();
+    const NOW_ONCE = new Date('2026-12-07T12:00:00.000Z');
     const FIXED_TODAY = NOW_ONCE.toISOString().slice(0, 10);
     const FIXED_TODAY_WEEKDAY = weekdayOfLocalDate(FIXED_TODAY);
 
+    afterEach(() => vi.useRealTimers());
     beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(NOW_ONCE);
       await Promise.all([
         db.collection('users').doc(UID).collection('workoutPrograms').doc('wpg_active').set({
           programId: 'wpg_active', prescriptionId: 'rx_active',

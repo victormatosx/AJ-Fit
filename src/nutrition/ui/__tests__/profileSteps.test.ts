@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canContinueProfileStep, isProfileDraftComplete, needsNutritionGoalCategory, parseTargetWeightInput,
-  profileStepOrder, profileDraftFromSaved, toggleDietaryPattern, type ProfileDraft,
+  profileStepOrder, profileDraftFromSaved, type ProfileDraft,
 } from '../profileSteps';
 
 const BASE_DRAFT: ProfileDraft = {
@@ -52,7 +52,7 @@ describe('canContinueProfileStep', () => {
   });
 
   it('treats optional fields as always continuable', () => {
-    for (const step of ['targetWeightKg', 'preferredFoodIds', 'excludedFoodIds', 'excludedAllergens', 'supplements'] as const) {
+    for (const step of ['targetWeightKg', 'dietaryPattern', 'preferredFoodIds', 'excludedFoodIds', 'excludedAllergens', 'supplements'] as const) {
       expect(canContinueProfileStep(step, {}, 'health')).toBe(true);
     }
   });
@@ -77,17 +77,13 @@ describe('isProfileDraftComplete', () => {
 });
 
 describe('refactored questionnaire compatibility', () => {
-  it('uses nine steps and removes obsolete pages from progress and back navigation', () => {
+  it('uses ten steps and removes obsolete pages from progress and back navigation', () => {
     expect(profileStepOrder('health')).toEqual(['progressionPace', 'targetWeightKg', 'nonTrainingActivityLevel',
-      'mealSlots', 'preferredFoodIds', 'excludedFoodIds', 'excludedAllergens', 'supplements', 'varietyPreference']);
-    expect(profileStepOrder('strength')).toHaveLength(10);
+      'mealSlots', 'dietaryPattern', 'preferredFoodIds', 'excludedFoodIds', 'excludedAllergens', 'supplements', 'varietyPreference']);
+    expect(profileStepOrder('strength')).toHaveLength(11);
   });
-  it('allows no pattern and mutually exclusive, deselectable patterns', () => {
+  it('is optional — an unanswered pattern never blocks completion', () => {
     expect(isProfileDraftComplete('health', { ...BASE_DRAFT, dietaryPattern: undefined })).toBe(true);
-    expect(toggleDietaryPattern(undefined, 'vegetarian')).toBe('vegetarian');
-    expect(toggleDietaryPattern('vegetarian', 'vegan')).toBe('vegan');
-    expect(toggleDietaryPattern('vegan', 'pescatarian')).toBe('pescatarian');
-    expect(toggleDietaryPattern('pescatarian', 'pescatarian')).toBe('omnivore');
   });
   it('preserves historical foods and positive safety flags without sending updatedAt on edit', () => {
     const saved = { ...BASE_DRAFT, usualFoodIds: ['rice'], pregnant: true, updatedAt: 'timestamp' };

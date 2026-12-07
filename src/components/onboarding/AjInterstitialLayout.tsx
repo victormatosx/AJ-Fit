@@ -54,9 +54,10 @@ export function AjInterstitialLayout({
   const [spoken, setSpoken] = useState(false);
 
   const lineStyle = {
-    fontFamily: theme.fonts.ui,
-    fontSize: 16,
-    lineHeight: 23,
+    fontFamily: theme.fonts.uiMed,
+    fontSize: 17,
+    lineHeight: 25,
+    letterSpacing: -0.1,
     color: theme.colors.textSpeechSoft,
     textAlign: 'center' as const,
     marginTop: 12,
@@ -73,7 +74,7 @@ export function AjInterstitialLayout({
   const speech = (
     <AjSpeechSequence
       lines={lines}
-      msPerChar={AJ_TYPING_MS_PER_CHAR.headline}
+      msPerChar={AJ_TYPING_MS_PER_CHAR.explanation}
       reduceMotion={aj.reduceMotion}
       lineStyle={lineStyle}
       leadLineStyle={leadLineStyle}

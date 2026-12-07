@@ -16,7 +16,13 @@
     "workoutsTitle": "Entrenamientos completados",
     "workoutsSubtitle": "Escritura automática",
     "activeLabel": "Activo",
-    "iosPermissionNotice": "iOS no informa a AJ Fit qué permisos de lectura fueron concedidos. Esto es una limitación del propio sistema, no un error de la app.",
+    "iosStatusTitle": "Integración habilitada",
+    "iosLastCheckSectionTitle": "Última comprobación",
+    "iosStatusDescription": "La sincronización depende de los permisos que elijas en Apple Health.",
+    "iosEnabledLabel": "Habilitado",
+    "iosWeightSubtitle": "Lectura según los permisos",
+    "iosWorkoutsSubtitle": "Envío según los permisos",
+    "iosPermissionNotice": "iOS no informa a AJ Fit si el acceso de lectura está concedido o revocado. Un resultado vacío no permite distinguir entre falta de registros y falta de permiso.",
     "androidImportantNotice": "Health Connect controla qué permisos recibe AJ Fit. Puedes revisar o revocar el acceso en cualquier momento directamente en la app Health Connect.",
     "androidPermissionGranted": "Permiso concedido",
     "androidPermissionNotGranted": "Permiso no concedido",
@@ -35,6 +41,7 @@
     "cancel": "Cancelar"
   },
   "sync": {
+    "iosPermissionReview": "Revisa los permisos en Apple Health",
     "title": "Sincronización de peso",
     "lastSuccessful": "Última sincronización: {{date}}",
     "never": "aún no realizada",
@@ -79,6 +86,7 @@
     "deleteAction": "Eliminar pesos importados"
   },
   "deleteImportedConfirm": {
+    "iosBody": "Esta acción elimina solo los pesos importados en AJ Fit. Las evaluaciones físicas y los registros manuales permanecen intactos. La sincronización seguirá habilitada, según los permisos de Apple Health.",
     "title": "¿Eliminar los pesos importados?",
     "body": "Esta acción elimina solo los pesos importados en AJ Fit. Las evaluaciones físicas y los datos manuales permanecen intactos. La conexión con la app de salud seguirá activa.",
     "confirm": "Eliminar pesos",

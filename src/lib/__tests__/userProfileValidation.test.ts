@@ -3,6 +3,7 @@ import {
   normalizeDisplayName,
   validateDisplayName,
   validateProfileBirthDate,
+  validateProfileHeight,
 } from '../userProfileValidation';
 
 function yearsAgo(years: number): Date {
@@ -12,6 +13,16 @@ function yearsAgo(years: number): Date {
 }
 
 describe('user profile validation', () => {
+  it.each([100, 120, 178, 230, 240])('accepts height %i cm', (height) => {
+    expect(validateProfileHeight(height)).toBeNull();
+  });
+
+  it.each([99, 241])('rejects height %i cm outside the supported range', (height) => {
+    expect(validateProfileHeight(height)).toEqual({
+      code: 'heightRange', params: { min: 100, max: 240 },
+    });
+  });
+
   it('normalizes surrounding and repeated whitespace in names', () => {
     expect(normalizeDisplayName('  Ana   Maria  ')).toBe('Ana Maria');
   });

@@ -501,7 +501,10 @@ export function FoodSearchScreen({
           </Pressable> : null}
         </View>
         )}
-        {inlineBelowField}
+        {/* Search feedback (typing hint, loading, error, empty state, results)
+            renders ABOVE the selected-foods card below, not after it — typing
+            should surface matches right under the field, not push them below
+            whatever is already picked. */}
         {text.length > 0 && text.trim().length < 2 ? (
           <Text style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.textFaint }}>{t('foodSearch.typeMore')}</Text>
         ) : loading ? (
@@ -514,9 +517,26 @@ export function FoodSearchScreen({
         ) : showEmpty ? (
           <View style={{ gap: 10 }}>
             <Text style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.textFaint }}>{t('foodSearch.empty')}</Text>
-            {onRequestCreateFood ? <CtaButton onPress={() => { Keyboard.dismiss(); onRequestCreateFood(); }}>{t('foodSearch.emptyCta')}</CtaButton> : null}
+            {onRequestCreateFood ? (
+              <Pressable
+                onPress={() => { Keyboard.dismiss(); onRequestCreateFood(); }}
+                accessibilityRole="button"
+                accessibilityLabel={t('foodSearch.emptyCta')}
+                style={({ pressed }) => ({
+                  alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 12,
+                  marginBottom: 8, opacity: pressed ? 0.6 : 1,
+                })}
+              >
+                <Text style={{ fontFamily: theme.fonts.uiSemi, fontSize: 14,
+                  lineHeight: 20, color: theme.colors.primaryEmphasis,
+                  textDecorationLine: 'underline', textAlign: 'center' }}>
+                  {t('foodSearch.emptyCta')}
+                </Text>
+              </Pressable>
+            ) : null}
           </View>
         ) : text.trim().length >= 2 ? resultsList(false) : null}
+        {inlineBelowField}
       </View>
     );
   }

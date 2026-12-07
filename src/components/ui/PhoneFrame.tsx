@@ -22,6 +22,7 @@ export function PhoneFrame({
   placeholderLabel,
   accessibilityLabel,
   cropRatio = 1,
+  screenAspectRatio = SCREEN_ASPECT_RATIO,
 }: {
   width: number;
   image?: ImageSourcePropType;
@@ -35,9 +36,11 @@ export function PhoneFrame({
    * reproduce a full screenshot edge-to-edge.
    */
   cropRatio?: number;
+  /** Width/height ratio of the full screen inside the frame. */
+  screenAspectRatio?: number;
 }) {
   const { theme } = useTheme();
-  const fullHeight = width / SCREEN_ASPECT_RATIO;
+  const fullHeight = width / screenAspectRatio;
   const height = fullHeight * cropRatio;
   // A crop should read as a genuine cut, not a rounded card — round only
   // the corners that are still the device's real top corners, and leave the

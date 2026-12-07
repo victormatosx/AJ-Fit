@@ -7,6 +7,7 @@
     "cancel": "Cancel",
     "save": "Save",
     "close": "Close",
+    "openMessage": "Open message",
     "back": "Back",
     "retry": "Try again",
     "confirm": "Confirm",
@@ -41,7 +42,10 @@
   "paywall": {
     "sheet": {
       "subtitle": "Full training, diet and AJ with you from today.",
-      "afterTrialLabel": "AFTER THE TRIAL",
+      "afterTrialLabel": "After the {{duration}} free trial",
+      "firstWeekLabel": "First week",
+      "freeWeekHighlight": "Completely free",
+      "fixedZeroPrice": "R$ 0.00",
       "startTrial": "Start my {{duration}} free",
       "startTrialToday": "{{price}} today",
       "trialHeadline": "{{duration}} free",

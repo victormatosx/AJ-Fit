@@ -82,8 +82,11 @@ describe('FASE 6 — SubscriptionCenterScreen already correctly separates access
   });
 
   it('billing_issue/grace_period route to the real subscription management flow (manageSubscription), not an invented destination', () => {
-    expect(code).toContain('managePayment');
-    expect(code).toContain('manageSubscription({');
+    const manage = code.slice(code.indexOf('const handleManage ='), code.indexOf('const handleRestore ='));
+    expect(manage).toContain('await manageSubscription({');
+    expect(manage).toContain('store: model.store');
+    expect(manage).toContain('managementURL: model.managementURL');
+    expect(code).toContain('onPress={() => void handleManage()}');
   });
 
   it('dates are formatted through Intl.DateTimeFormat with the active locale — never hardcoded month names', () => {

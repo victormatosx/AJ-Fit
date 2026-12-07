@@ -1,4 +1,5 @@
-import { Image, View, type StyleProp, type ViewStyle } from 'react-native';
+import { View, type StyleProp, type ViewStyle } from 'react-native';
+import { Image } from 'expo-image';
 import { SvgXml } from 'react-native-svg';
 
 import type { UseHealthIntegrationResult } from '../../hooks/useHealthIntegration';
@@ -22,7 +23,9 @@ const HEALTH_CONNECT_MARK_XML = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:x
 </g>
 </svg>`;
 
-const APPLE_HEALTH_SQUARE = require('../../../assets/integrations/apple_health_1x1.png');
+// 192x192 — plenty for the largest usage (54pt @3x) without the decode
+// cost of the original 1920x1920 master this was downsampled from.
+const APPLE_HEALTH_SQUARE = require('../../../assets/integrations/apple_health_1x1_192.png');
 
 type Platform = UseHealthIntegrationResult['platform'];
 
@@ -60,7 +63,8 @@ export function HealthProviderLogo({
       ) : (
         <Image
           source={APPLE_HEALTH_SQUARE}
-          resizeMode="contain"
+          contentFit="contain"
+          cachePolicy="memory"
           style={{ width: size, height: size }}
         />
       )}

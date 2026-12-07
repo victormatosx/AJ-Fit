@@ -3,7 +3,7 @@ import { OnboardingNutritionRuntime } from './src/components/OnboardingNutrition
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import * as NativeSplashScreen from 'expo-splash-screen';
-import { View, ActivityIndicator, Pressable, Text } from 'react-native';
+import { Alert, View, ActivityIndicator, Pressable, Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useFonts, Anton_400Regular } from '@expo-google-fonts/anton';
@@ -32,10 +32,14 @@ import {
 } from './src/lib/premiumGate';
 import { PhotoVaultProvider } from './src/state/PhotoVaultContext';
 import { addQuestionnaire } from './src/services/userProfile';
+import { RegistrationEligibilityError } from './src/lib/registrationEligibility';
+import type { LooseT } from './src/components/onboarding/QuestionRenderer';
 import { logAuthError } from './src/services/auth';
 import { configureRevenueCat } from './src/services/revenueCatService';
 import { WordmarkSplash } from './src/components/ui/WordmarkSplash';
 import { FullScreenLoading } from './src/components/ui/FullScreenLoading';
+import { AqRise } from './src/components/ui/AcquisitionControls';
+import { useReducedMotionPreference } from './src/lib/reducedMotion';
 import { hasCompletedInitialBoot, markInitialBootCompleted } from './src/lib/initialBootReadiness';
 import { OnboardingFunnelScreen } from './src/screens/OnboardingFunnelScreen';
 
@@ -197,6 +201,7 @@ function AppStateProviderConnected({ children }: { children: React.ReactNode }) 
 function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void }) {
   const { theme } = useTheme();
   const { t } = useTranslation('common');
+  const reduceMotion = useReducedMotionPreference();
   const { openNutritionPlan } = useDeepLinkIntent();
   const {
     user,
@@ -535,6 +540,23 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
               await refreshProfile();
             } catch (err) {
               logAuthError('quiz:save-questionnaire', err);
+              // The birth-date step's own "Continuar" already refuses to
+              // advance under 18 (QuestionStepScreen/QuestionRenderer) —
+              // `addQuestionnaire`'s `assertMinimumAgeEligibility` is the
+              // non-bypassable backstop behind that UI, not the primary
+              // gate, so reaching this branch should be rare. It still must
+              // not silently loop forever on 'onboardingFunnel' (the retry
+              // this screen offers for an ordinary Firestore error would
+              // just reproduce the exact same rejection) — surface why.
+              if (err instanceof RegistrationEligibilityError) {
+                const tLoose = t as unknown as LooseT;
+                const message = err.code === 'registrationUnderage'
+                  ? tLoose('quiz:birthDate.minimumAge')
+                  : err.code === 'registrationBirthDateInvalid'
+                    ? tLoose('profile:edit.validation.birthDateAgeRange', { min: 18, max: 75 })
+                    : tLoose('profile:edit.validation.birthDateRequired');
+                Alert.alert(t('app.name'), message);
+              }
               // Stays on 'onboardingFunnel' — the gate keeps it there until a
               // questionnaire actually exists, so the user can just retry.
             } finally {
@@ -543,7 +565,17 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
           }}
         />
       )}
-      {resolvedScreen === 'auth' && <AuthScreen entryContext={onboardingAuthContext} />}
+      {resolvedScreen === 'auth' && (
+        // Reuses `AqRise` — the same fade/rise-up entrance the Plan screen's
+        // own sections play — so the handoff from "Quero Começar" into
+        // account creation reads as one continuous motion, not a hard cut.
+        // Unlike `AnimatedStepContainer` (the funnel's *internal* step
+        // transition), this screen genuinely mounts fresh here — it needs an
+        // entrance on its very first render, not just on an identity change.
+        <AqRise reduceMotion={reduceMotion} style={{ flex: 1 }}>
+          <AuthScreen entryContext={onboardingAuthContext} />
+        </AqRise>
+      )}
       {resolvedScreen === 'emailVerification' && <EmailVerificationScreen />}
       {resolvedScreen === 'paywall' && (
         <PaywallScreen

@@ -19,8 +19,8 @@ import {
 const DIAGRAM_ASPECT_RATIO = 1536 / 1024;
 
 const MAP_GAP = 16;
-const MIN_MAP_SIZE = 120;
-const MAX_MAP_SIZE = 260;
+const MIN_MAP_SIZE = 140;
+const MAX_MAP_SIZE = 300;
 
 export function MuscleFocusBodyMapPicker({
   sex,

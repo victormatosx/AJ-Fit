@@ -1,6 +1,5 @@
 import { describe,expect,it } from 'vitest';
 import {
-  PRESENTATION_SLIDE_COUNT,
   FORCED_QUESTIONNAIRE_STEP_IDS,
   MAX_MUSCLE_FOCUS,
   ONBOARDING_STEPS,
@@ -15,10 +14,12 @@ import {
 } from '../steps';
 
 describe('ONBOARDING_STEPS', () => {
-  it('has 48 unique step ids', () => {
+  it('has 48 unique step ids and no retired equipment screen', () => {
     const ids = ONBOARDING_STEPS.map((s) => s.id);
     expect(ids).toHaveLength(48);
     expect(new Set(ids).size).toBe(48);
+    expect(ids).not.toContain('equipment');
+    expect(FORCED_QUESTIONNAIRE_STEP_IDS).not.toContain('equipment');
   });
 
   it('never lets auth/paywall be dev-jumpable', () => {
@@ -123,8 +124,8 @@ describe('computeOnboardingProgress', () => {
     expect(total).toBeGreaterThan(0);
   });
 
-  it('continues the presentation slide numbering instead of restarting at 1', () => {
-    expect(computeOnboardingProgress('name', 'anonymous').current).toBe(PRESENTATION_SLIDE_COUNT + 1);
+  it('restarts the question numbering at 1 on name, independent of the presentation slides', () => {
+    expect(computeOnboardingProgress('name', 'anonymous').current).toBe(1);
   });
 
   it('takes no slide offset in forcedQuestionnaire, which skips the presentation', () => {
@@ -174,7 +175,7 @@ describe('conditional questionnaire branches', () => {
     const male = getStepSequence('anonymous', { ...standard, sex: 'm' });
     const female = getStepSequence('anonymous', { ...standard, sex: 'f' });
     expect(female).toEqual(male);
-    expect(female.filter((id) => getStepDef(id).kind === 'question')).toHaveLength(23);
+    expect(female.filter((id) => getStepDef(id).kind === 'question')).toHaveLength(24);
   });
 
   it('never shows the equipment step, for any place — v1.27 does not collect a home equipment inventory', () => {
@@ -281,13 +282,13 @@ describe('MAX_MUSCLE_FOCUS', () => {
 });
 
 describe('nutrition insertion', () => {
-  it('uses nine/ten questions only in anonymous mode, followed directly by social proof', () => {
+  it('uses ten/eleven questions only in anonymous mode, followed directly by social proof', () => {
     const a = getStepSequence('anonymous', { goal: 'health', specialConditions: ['none'] });
     const start = a.indexOf('interstitial_ajFitProgress');
     const end = a.indexOf('socialProof');
-    expect(a.slice(start + 1, end)).toHaveLength(9);
+    expect(a.slice(start + 1, end)).toHaveLength(10);
     expect(getNextStepId('nutrition_varietyPreference', 'anonymous', { goal: 'health' })).toBe('socialProof');
-    expect(getStepSequence('anonymous', { goal: 'strength' }).filter((id) => id.startsWith('nutrition_'))).toHaveLength(10);
+    expect(getStepSequence('anonymous', { goal: 'strength' }).filter((id) => id.startsWith('nutrition_'))).toHaveLength(11);
     expect(getStepSequence('forcedQuestionnaire', { goal: 'strength' }).some((id) => id.startsWith('nutrition_'))).toBe(false);
   });
 });

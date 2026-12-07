@@ -137,7 +137,7 @@ export function EvoRingCelebration({
             durationMs={1300}
             style={{ fontFamily: 'Anton_400Regular', fontSize: 40, color: '#fff' }}
           />
-          <Text style={{ fontSize: 18, color: 'rgba(255,255,255,0.45)' }}>%</Text>
+          <Text style={{ fontSize: 18, color: 'rgba(255,255,255,0.45)' }}>{' %'}</Text>
         </Text>
       </Animated.View>
 

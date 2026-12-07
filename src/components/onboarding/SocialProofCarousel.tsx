@@ -1,55 +1,63 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { View, FlatList, useWindowDimensions, type ViewToken } from 'react-native';
+import React, { useState } from 'react';
+import { View, ScrollView, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { BeforeAfterCard } from './BeforeAfterCard';
 import { TestimonialCard } from './TestimonialCard';
-import { CarouselIndicators } from './CarouselIndicators';
-import { sizes } from '../../theme/tokens';
-import { socialProofTestimonials } from '../../data/socialProofTestimonials';
 import type { SocialProofTestimonial } from '../../types/socialProof';
+import { CarouselIndicators } from './CarouselIndicators';
+import { useLoopingCarousel } from './useLoopingCarousel';
+import { sizes } from '../../theme/tokens';
+import { useReducedMotionPreference } from '../../lib/reducedMotion';
+import { socialProofTestimonials } from '../../data/socialProofTestimonials';
 
 const GAP = 14;
+const AUTO_ADVANCE_INTERVAL_MS = 6000;
+const COUNT = socialProofTestimonials.length;
+// Identical neighbours surround the middle copy, including at the seam.
+const LOOP_SLIDES = [...socialProofTestimonials, ...socialProofTestimonials, ...socialProofTestimonials];
 
 export function SocialProofCarousel() {
   const { t } = useTranslation('onboarding');
-  const { width } = useWindowDimensions();
-  const itemWidth = Math.min(width - sizes.screenGutter * 2, sizes.contentMaxWidth);
+  const { width: windowWidth } = useWindowDimensions();
+  const reduceMotion = useReducedMotionPreference();
+  const rowWidth = Math.min(windowWidth - sizes.screenGutter * 2, sizes.contentMaxWidth);
+  const snapInterval = rowWidth + GAP;
   const [activeIndex, setActiveIndex] = useState(0);
-
-  const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
-      const first = viewableItems[0];
-      if (first?.index != null) setActiveIndex(first.index);
-    },
-  ).current;
-  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 60 }).current;
-
-  const renderItem = useCallback(
-    ({ item }: { item: SocialProofTestimonial }) => (
-      <CarouselItem item={item} width={itemWidth} />
-    ),
-    [itemWidth],
-  );
+  const { listRef, onScrollBeginDrag, onScrollEndDrag, onScroll, onMomentumScrollEnd } = useLoopingCarousel({
+    count: COUNT,
+    snapInterval,
+    reduceMotion,
+    autoAdvanceIntervalMs: AUTO_ADVANCE_INTERVAL_MS,
+    onIndexChange: setActiveIndex,
+  });
 
   return (
-    <View style={{ flex: 1 }}>
-      <FlatList
+    <View style={{ flex: 1, width: rowWidth, alignSelf: 'center' }}>
+      <ScrollView
+        ref={listRef}
         style={{ flex: 1 }}
-        data={socialProofTestimonials}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
         horizontal
         showsHorizontalScrollIndicator={false}
-        snapToInterval={itemWidth + GAP}
-        snapToAlignment="start"
-        decelerationRate="fast"
-        ItemSeparatorComponent={() => <View style={{ width: GAP }} />}
-        onViewableItemsChanged={onViewableItemsChanged}
-        viewabilityConfig={viewabilityConfig}
-        removeClippedSubviews
+        contentContainerStyle={{ gap: GAP }}
+        contentOffset={{ x: COUNT * snapInterval, y: 0 }}
+        snapToInterval={snapInterval}
+        decelerationRate="normal"
+        disableIntervalMomentum
+        bounces={false}
+        scrollEventThrottle={16}
+        onScrollBeginDrag={onScrollBeginDrag}
+        onScrollEndDrag={onScrollEndDrag}
+        onScroll={onScroll}
+        onMomentumScrollEnd={onMomentumScrollEnd}
         accessibilityLabel={t('socialProof.carouselLabel')}
-      />
-      <CarouselIndicators count={socialProofTestimonials.length} activeIndex={activeIndex} />
+      >
+        {LOOP_SLIDES.map((item, index) => (
+          <View key={`${item.id}-${index}`} style={{ width: rowWidth }}>
+            <CarouselItem item={item} width={rowWidth} />
+          </View>
+        ))}
+      </ScrollView>
+      <CarouselIndicators count={COUNT} activeIndex={activeIndex} />
     </View>
   );
 }

@@ -41,7 +41,7 @@ function analyzingScreenBody(source: string): string {
 
 describe('AnalyzingScreen — Rules of Hooks regression guard', () => {
   const body = analyzingScreenBody(analyzingScreen);
-  const earlyReturnIndex = body.indexOf("if (computeStatus === 'error')");
+  const earlyReturnIndex = body.lastIndexOf("if (computeStatus === 'error')");
 
   it('has the error-state early return this guard is anchored to', () => {
     expect(earlyReturnIndex).toBeGreaterThan(-1);
@@ -65,8 +65,8 @@ describe('AnalyzingScreen — Rules of Hooks regression guard', () => {
     expect(hookCallsAfter).toEqual([]);
   });
 
-  it('delegates the ring and the mascot to one component instead of local animation hooks', () => {
-    expect(body).toContain('<AnalysisAjRing');
+  it('delegates the progress ring instead of adding local animation hooks', () => {
+    expect(body).toContain('<CircularProgressRing');
     expect(body).not.toContain('useRef(new Animated.Value(0.75))');
   });
 

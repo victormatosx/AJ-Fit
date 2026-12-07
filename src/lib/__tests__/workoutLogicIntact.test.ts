@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -229,7 +230,8 @@ describe('WorkoutScreen source — 7B + 7C strings fully migrated (positive guar
   ];
   for (const s of MUST_BE_MIGRATED) {
     it(`raw literal "${s}" has been removed`, () => {
-      expect(WORKOUT_SRC).not.toContain(s);
+      const executable = ts.transpileModule(WORKOUT_SRC, { compilerOptions: { removeComments: true, jsx: ts.JsxEmit.Preserve } }).outputText;
+      expect(executable).not.toContain(s);
     });
   }
 });

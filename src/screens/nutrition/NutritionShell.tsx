@@ -1,3 +1,4 @@
+import { NU_GENERATION_READY_HOLD_MS } from '../../components/nutrition/nuGenerationMotion';
 import { planSnapshotClientEnabled, registerPlanSnapshotOption, type PlanSnapshotOrigin } from '../../services/nutritionDiaryProtocol';
 import { randomUUID } from 'expo-crypto';
 import { isCatalogLinkedOption } from '../../nutrition/catalog/binding';
@@ -338,7 +339,16 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   }, [uid, generationId, reloadKey]);
 
   useEffect(() => {
-    if (job?.generationId === generationId && generationPlanIsReady(job, plan)) { setGenerationId(null); setRoute((current) => current.name === 'generating' ? { name: 'home' } : current); }
+    if (job?.generationId !== generationId || !generationPlanIsReady(job, plan)) return;
+    // Holds the generating screen for one short beat so its completion
+    // mascot celebration (`NuGenerationRing`'s `settled` state) has time to play
+    // before the route swaps to the ready plan. Keep the hold in sync
+    // with the presentation rather than cutting the second jump short.
+    const id = setTimeout(() => {
+      setGenerationId(null);
+      setRoute((current) => current.name === 'generating' ? { name: 'home' } : current);
+    }, NU_GENERATION_READY_HOLD_MS);
+    return () => clearTimeout(id);
   }, [job, plan, generationId]);
 
   // Today's diary — drives NutritionHome's real consumption summary.

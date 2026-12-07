@@ -19,6 +19,7 @@ import { useHealthIntegration, type UseHealthIntegrationResult } from '../hooks/
 import type { UseHealthWeightSyncResult } from '../hooks/useHealthWeightSync';
 import type { UseHealthWorkoutExportResult } from '../hooks/useHealthWorkoutExport';
 import type { HealthUnavailableReason } from '../types/healthIntegration';
+import { iosHealthIntegrationSyncNotes } from './healthIntegrationPresentation';
 
 /**
  * Proper nouns — never translated, same across pt-BR/en/es, exactly like
@@ -308,12 +309,14 @@ function DisconnectConfirmSheet({
 function DeleteImportedConfirmSheet({
   visible,
   busy,
+  body,
   onConfirm,
   onDismiss,
   t,
 }: {
   visible: boolean;
   busy: boolean;
+  body: string;
   onConfirm: () => void;
   onDismiss: () => void;
   t: Translate;
@@ -342,7 +345,7 @@ function DeleteImportedConfirmSheet({
             {t('health:deleteImportedConfirm.title')}
           </Text>
           <Text style={[theme.typography.bodySmall, { color: theme.colors.textSecondary, lineHeight: 19 }]}>
-            {t('health:deleteImportedConfirm.body')}
+            {body}
           </Text>
           <CtaButton onPress={onConfirm} disabled={busy} accessibilityLabel={t('health:deleteImportedConfirm.confirm')}>
             {busy ? t('health:sync.deleting') : t('health:deleteImportedConfirm.confirm')}
@@ -494,28 +497,37 @@ export function HealthIntegrationScreen({
       const grantedAndroid = health.authorization?.platform === 'android' ? health.authorization.granted : null;
       const isWeightGranted = !!grantedAndroid?.some((p) => p.accessType === 'read' && p.recordType === 'Weight');
       const isWorkoutGranted = !!grantedAndroid?.some((p) => p.accessType === 'write' && p.recordType === 'ExerciseSession');
-      const activeLabel = t('health:connected.activeLabel');
+      const activeLabel = t(health.platform === 'ios' ? 'health:connected.iosEnabledLabel' : 'health:connected.activeLabel');
+      const iosSyncNotes = iosHealthIntegrationSyncNotes({
+        platform: health.platform, intent: health.intent,
+        weightStatus: weightSync.status, importedCount: weightSync.lastImportedCount,
+        workoutStatus: workoutExport.status, exportedCount: workoutExport.lastExportedCount,
+      });
 
       const weightAndroidNote =
         health.platform === 'android'
           ? t(isWeightGranted ? 'health:connected.androidPermissionGranted' : 'health:connected.androidPermissionNotGranted')
           : null;
       const weightStatusNote =
-        weightSync.status === 'error'
+        iosSyncNotes
+          ? t(iosSyncNotes.weightKey, { count: weightSync.lastImportedCount })
+          : weightSync.status === 'error'
           ? t('health:sync.status.error')
           : weightSync.lastImportedCount > 0
             ? t('health:sync.importedCount', { count: weightSync.lastImportedCount })
             : null;
       const weightSubtitle = weightAndroidNote
         ? `${t('health:connected.weightSubtitle')} · ${weightAndroidNote}`
-        : t('health:connected.weightSubtitle');
+        : t(health.platform === 'ios' ? 'health:connected.iosWeightSubtitle' : 'health:connected.weightSubtitle');
 
       const workoutAndroidNote =
         health.platform === 'android'
           ? t(isWorkoutGranted ? 'health:connected.androidPermissionGranted' : 'health:connected.androidPermissionNotGranted')
           : null;
       const workoutStatusNote =
-        workoutExport.status === 'error'
+        iosSyncNotes
+          ? t(iosSyncNotes.workoutKey, { count: workoutExport.lastExportedCount })
+          : workoutExport.status === 'error'
           ? t('health:export.status.error')
           : workoutExport.pendingCount > 0
             ? t('health:export.pendingCount', { count: workoutExport.pendingCount })
@@ -526,7 +538,7 @@ export function HealthIntegrationScreen({
                 : null;
       const workoutSubtitle = workoutAndroidNote
         ? `${t('health:connected.workoutsSubtitle')} · ${workoutAndroidNote}`
-        : t('health:connected.workoutsSubtitle');
+        : t(health.platform === 'ios' ? 'health:connected.iosWorkoutsSubtitle' : 'health:connected.workoutsSubtitle');
 
       const showRetryExport = workoutExport.pendingCount > 0 || workoutExport.status === 'error';
 
@@ -542,19 +554,21 @@ export function HealthIntegrationScreen({
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.statusSuccessText }} />
                   <Text style={[theme.typography.bodySmall, { color: theme.colors.statusSuccessText }]}>
-                    {t('health:connected.statusTitle')}
+                    {t(health.platform === 'ios' ? 'health:connected.iosStatusTitle' : 'health:connected.statusTitle')}
                   </Text>
                 </View>
               </View>
             </View>
             <Text style={[theme.typography.bodySmall, { color: theme.colors.textSecondary, lineHeight: 19 }]}>
-              {t('health:connected.statusDescription')}
+              {health.platform === 'ios'
+                ? `${t('health:connected.iosStatusDescription')} ${t('health:connected.iosPermissionNotice')}`
+                : t('health:connected.statusDescription')}
             </Text>
           </View>
 
           <View style={{ gap: 10 }}>
             <SectionHeader theme={theme} inset={false}>
-              {t('health:connected.lastSyncSectionTitle')}
+              {t(health.platform === 'ios' ? 'health:connected.iosLastCheckSectionTitle' : 'health:connected.lastSyncSectionTitle')}
             </SectionHeader>
             <Card>
               <FeatureRow
@@ -791,6 +805,7 @@ export function HealthIntegrationScreen({
       <DeleteImportedConfirmSheet
         visible={confirmingDelete}
         busy={weightSync.deleting}
+        body={t(health.platform === 'ios' ? 'health:deleteImportedConfirm.iosBody' : 'health:deleteImportedConfirm.body')}
         t={t}
         onConfirm={() => {
           void weightSync.deleteImported().then(() => setConfirmingDelete(false));

@@ -1,3 +1,7 @@
+import { evaluateProgressionV2ForUser, evaluateProgressionV2ForUserFull } from '../workoutProgressionV2';
+import { concurrentTransactions, concurrentValues } from '../../../functions/src/__tests__/concurrentTransactions';
+import { createRequire } from 'node:module';
+import { countEarnedIntermediateCycles } from '../../progressionEngineV2/earnedCycles';
 import { EXERCISES_SEED } from '../../data/exercisesSeedData';
 /**
  * Phase 10D-V2 — Long-Run Journey Closure (docs/workout-lifecycle/v2/
@@ -16,7 +20,7 @@ import { EXERCISES_SEED } from '../../data/exercisesSeedData';
  * user who trained for months.
  */
 import { initializeTestEnvironment,type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { Timestamp,doc,getDoc,setDoc } from 'firebase/firestore';
+import { Timestamp,collection,deleteDoc,doc,getDoc,getDocs,query,setDoc,where } from 'firebase/firestore';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterAll,beforeAll,beforeEach,describe,expect,it,vi } from 'vitest';
@@ -46,6 +50,11 @@ const QUESTIONNAIRE_ID = 'q1';
 const enabled = process.env.LONG_RUN_JOURNEY_INTEGRATION === '1';
 
 let testEnv: RulesTestEnvironment;
+const requireFunctions = createRequire(resolve(__dirname, '../../../functions/package.json'));
+const { initializeApp, deleteApp } = requireFunctions('firebase-admin/app') as typeof import('firebase-admin/app');
+const { getFirestore } = requireFunctions('firebase-admin/firestore') as typeof import('firebase-admin/firestore');
+let adminApp: ReturnType<typeof initializeApp>;
+let adminDb: ReturnType<typeof getFirestore>;
 const mocks = vi.hoisted(() => ({ db: undefined as unknown }));
 vi.mock('../../lib/firebase', () => ({ get db() { return mocks.db; } }));
 
@@ -60,7 +69,7 @@ import {
   prepareEvolution
 } from '../workoutLifecycleApplication';
 import { generateAndPersistWorkoutProgram } from '../workoutPrograms';
-import { installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
+import { seedWorkoutLifecycleCatalogForTests, installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
 import { enableWorkoutLifecycleRollout } from './workoutLifecycleRolloutFixture';
 
 const T003_SEED = buildSeedDocuments().find((t) => t.id === 'T003');
@@ -136,6 +145,13 @@ async function seedHistory(input: {
   };
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const rawDb = ctx.firestore();
+    // Replacing this synthetic window must not union older samples whose
+    // indices moved when its start date changed. Preserve all other instances.
+    const [executions, events] = await Promise.all([
+      getDocs(query(collection(rawDb, 'users', input.uid, 'workoutExecutions'), where('programInstanceId', '==', input.programInstanceId))),
+      getDocs(query(collection(rawDb, 'users', input.uid, 'workoutPrograms', input.programId, 'scheduleEvents'), where('programInstanceId', '==', input.programInstanceId))),
+    ]);
+    await Promise.all([...executions.docs, ...events.docs].map(snapshot => deleteDoc(snapshot.ref)));
     let cursor = new Date(input.activatedAt);
     let trainingDayIndex = 0;
     while (cursor.getTime() <= input.toDate.getTime()) {
@@ -226,17 +242,162 @@ describe.skipIf(!enabled)('Phase 10D-V2 — long-run lifecycle journeys (real Fi
     });
     mocks.db = testEnv.authenticatedContext(UID, { email: 'lara@example.com', email_verified: true }).firestore();
     installWorkoutLifecycleAuthorityFixture(testEnv, UID);
+    adminApp = initializeApp({ projectId: PROJECT_ID }, 'renewal-window-integration-admin');
+    adminDb = getFirestore(adminApp);
   });
   afterAll(async () => {
     resetWorkoutLifecycleAuthorityFixture();
+    await deleteApp(adminApp);
     await testEnv.cleanup();
   });
   beforeEach(async () => {
     await testEnv.clearFirestore();
     await enableWorkoutLifecycleRollout(testEnv);
+    await seedWorkoutLifecycleCatalogForTests(testEnv);
     await seedBaseUser();
     await seedCanonicalExerciseCatalog();
   });
+
+  it.each(['beginner', 'intermediate', 'advanced'] as const)('renewal windows for %s repeat the original criteria without resetting cycle progress, including across devices', async level => {
+    const answers = completeAnswers({ ...BEGINNER_ANSWERS, level });
+    await testEnv.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), 'users', UID, 'questionnaires', QUESTIONNAIRE_ID),
+      { answers: toPersistedAnswers(answers) }, { merge: true }));
+    const generated = await generateAndPersistWorkoutProgram({
+      uid: UID, questionnaireId: QUESTIONNAIRE_ID, questionnaireVersion: 1, answers, source: 'onboarding',
+    });
+    expect(generated.status).toBe('SUCCESS');
+    const source = await currentInstanceAndProgram(UID);
+    const threshold = (level === 'beginner' ? beginnerMinimumActiveDays : intermediateAdvancedMinimumActiveDays)
+      + motivationalRenewalExtensionDays;
+    await backdateAndFillLowAdherenceHistory(UID, threshold + 2, source.programInstanceId, source.programId);
+    const original = await evaluateProgressionV2ForUserFull(UID);
+    expect(original!.decision.type).toBe('MOTIVATIONAL_RENEWAL_AVAILABLE');
+    const authority = await import('../../../functions/src/workoutLifecycle/authorizeMutation');
+    await expect(authority.authoritativeEarnedFact(UID, adminDb, new Date())).resolves.toMatchObject({ type: 'MOTIVATIONAL_RENEWAL' });
+    const before = await getDocs(collection(mocks.db as never, 'users', UID, 'workoutExecutions'));
+    const originalHistory = before.docs.map(item => [item.id, item.data()]);
+    const cycleId = (await loadWorkoutLifecycle(UID))!.cycle.cycleId;
+
+    const prepared = await prepareEvolution({ uid: UID });
+    expect(prepared.status).toBe('PREPARED');
+    expect((await prepareEvolution({ uid: UID })).status).toBe('ALREADY_PENDING');
+    expect((await evaluateProgressionV2ForUser(UID))!.type).toBe('MOTIVATIONAL_RENEWAL_AVAILABLE');
+    // Simulate discarding a preparation: no activation event means no consumption.
+    await testEnv.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(), 'users', UID, 'pendingEvolutions', 'current')));
+    expect((await listWorkoutLifecycleEvents(UID)).filter(event => event.type === 'MOTIVATIONAL_RENEWAL_ACTIVATED')).toHaveLength(0);
+    await prepareAndActivate(UID, 'MOTIVATIONAL_RENEWAL');
+
+    for (let completed = 1; completed <= 3; completed += 1) {
+      expect((await loadWorkoutLifecycle(UID))!.cycle.cycleId).toBe(cycleId);
+      const after = await evaluateProgressionV2ForUserFull(UID);
+      expect(after!.snapshot.activeTime.activeDays).toBeGreaterThanOrEqual(original!.snapshot.activeTime.activeDays);
+      expect(after!.snapshot.validSessionCount).toBeGreaterThanOrEqual(original!.snapshot.validSessionCount);
+      expect(after!.snapshot.earnedIntermediateCycleCount).toBe(0);
+      expect(after!.decision.type).toBe('PROGRESS_CONTINUES');
+      await expect(prepareEvolution({ uid: UID })).resolves.toMatchObject({ status: 'NO_ACTION' });
+      await expect(authority.authoritativeEarnedFact(UID, adminDb, new Date())).rejects.toMatchObject({ message: 'progression_not_eligible' });
+      expect((await listWorkoutLifecycleEvents(UID)).filter(event => event.type === 'MOTIVATIONAL_RENEWAL_ACTIVATED')).toHaveLength(completed);
+      expect((await listTrainingCycles(UID)).filter(cycle => cycle.status === 'COMPLETED')).toHaveLength(0);
+      expect((await listWorkoutLifecycleEvents(UID)).filter(event => event.type === 'EVOLUTION_EARNED')).toHaveLength(0);
+      if (completed === 3) break;
+      const active = await currentInstanceAndProgram(UID);
+      await backdateAndFillLowAdherenceHistory(UID, threshold - 2, active.programInstanceId, active.programId);
+      await expect(prepareEvolution({ uid: UID })).resolves.toMatchObject({ status: 'NO_ACTION' });
+      await expect(authority.authoritativeEarnedFact(UID, adminDb, new Date())).rejects.toMatchObject({ message: 'progression_not_eligible' });
+      // Inclusive active-day accounting: threshold - 1 days ago is exactly
+      // the original threshold, with genuine, below-target ledger history.
+      await backdateAndFillLowAdherenceHistory(UID, threshold - 1, active.programInstanceId, active.programId);
+      expect((await evaluateProgressionV2ForUser(UID))!.type).toBe('MOTIVATIONAL_RENEWAL_AVAILABLE');
+      await expect(authority.authoritativeEarnedFact(UID, adminDb, new Date())).resolves.toMatchObject({ type: 'MOTIVATIONAL_RENEWAL' });
+      await prepareAndActivate(UID, 'MOTIVATIONAL_RENEWAL');
+      mocks.db = testEnv.authenticatedContext(UID, { email: 'lara@example.com', email_verified: true }).firestore();
+      installWorkoutLifecycleAuthorityFixture(testEnv, UID);
+    }
+    const final = await getDocs(query(collection(mocks.db as never, 'users', UID, 'workoutExecutions'), where('programInstanceId', '==', source.programInstanceId)));
+    expect(final.docs.map(item => [item.id, item.data()])).toEqual(originalHistory);
+    // Earned eligibility still uses the entire cycle and retains priority.
+    const active = await currentInstanceAndProgram(UID);
+    await backdateAndFillHistory(UID, threshold + 2, active.programInstanceId, active.programId);
+    await prepareAndActivate(UID, level === 'beginner' ? 'LEVEL_PROMOTION' : 'CYCLE_EVOLUTION');
+    expect((await loadWorkoutLifecycle(UID))!.lifecycle.currentTrainingLevel).toBe(level === 'advanced' ? 'ADVANCED' : 'INTERMEDIATE');
+    expect((await listTrainingCycles(UID)).filter(cycle => cycle.completionReason === 'EARNED_EVOLUTION')).toHaveLength(1);
+  }, 60_000);
+
+  it.each(['two', 'ten', 'aborted', 'rollback', 'lost-ack', 'cancelled'] as const)(
+    'renewal activation is atomic and idempotent with %s requests/failure', async mode => {
+      await generateAndPersistWorkoutProgram({ uid: UID, questionnaireId: QUESTIONNAIRE_ID,
+        questionnaireVersion: 1, answers: BEGINNER_ANSWERS, source: 'onboarding' });
+      const source = await currentInstanceAndProgram(UID);
+      await backdateAndFillLowAdherenceHistory(UID, beginnerMinimumActiveDays + motivationalRenewalExtensionDays + 2,
+        source.programInstanceId, source.programId);
+      const prepared = await prepareEvolution({ uid: UID });
+      expect(prepared.status).toBe('PREPARED');
+      if (prepared.status !== 'PREPARED') throw new Error('renewal preparation failed');
+      expect(prepared.pending.type).toBe('MOTIVATIONAL_RENEWAL');
+      const history = await getDocs(collection(mocks.db as never, 'users', UID, 'workoutExecutions'));
+      const authority = await import('../../../functions/src/workoutLifecycle/authorizeMutation');
+      const actual = authority.authorizeWorkoutLifecycleMutationHandler;
+      const runTransaction = adminDb.runTransaction.bind(adminDb);
+      let transactionSpy: ReturnType<typeof vi.spyOn> | undefined;
+      if (mode === 'rollback' || mode === 'cancelled') {
+        transactionSpy = vi.spyOn(adminDb, 'runTransaction').mockImplementation(async (update, options) => {
+          if (mode === 'cancelled') await adminDb.doc(`users/${UID}/pendingEvolutions/current`).delete();
+          return runTransaction(async transaction => {
+            const result = await update(transaction);
+            if (mode === 'rollback') throw Object.assign(new Error('CONTROLLED_BEFORE_COMMIT_FAILURE'), { code: 9 });
+            return result;
+          }, options);
+        });
+      }
+      let loseAcknowledgement = mode === 'lost-ack';
+      const spy = vi.spyOn(authority, 'authorizeWorkoutLifecycleMutationHandler').mockImplementation(async (request, database) => {
+        if (request.data?.operation !== 'ACTIVATE') return actual(request, database);
+        const result = await actual(request, adminDb);
+        if (loseAcknowledgement) { loseAcknowledgement = false; throw Object.assign(new Error('Lost commit acknowledgement'), { code: 'unavailable' }); }
+        return result;
+      });
+      try {
+        const count = mode === 'ten' ? 10 : mode === 'two' || mode === 'aborted' ? 2 : 1;
+        if (count > 1) {
+          const { outcomes, metrics } = await concurrentTransactions(adminDb,
+            Array.from({ length: count }, () => () => activatePendingEvolution({ uid: UID, trigger: 'MANUAL' })),
+            { label: `motivational-renewal:${mode}`, abortFirstAttempt: mode === 'aborted' });
+          const results = concurrentValues(outcomes);
+          expect(metrics.entered).toBe(count);
+          expect(metrics.maxActive).toBeGreaterThanOrEqual(count);
+          expect(results.some(result => result.status === 'ACTIVATED')).toBe(true);
+          for (const result of results) expect(['ACTIVATED', 'NO_PENDING_EVOLUTION']).toContain(result.status);
+          if (mode === 'aborted') expect(metrics.attempts[0]).toBeGreaterThanOrEqual(2);
+        } else if (mode === 'rollback') {
+          await expect(activatePendingEvolution({ uid: UID, trigger: 'MANUAL' })).rejects.toMatchObject({
+            message: 'CONTROLLED_BEFORE_COMMIT_FAILURE', code: 9,
+          });
+        } else {
+          const result = await activatePendingEvolution({ uid: UID, trigger: 'MANUAL' });
+          expect(result.status).not.toBe('ACTIVATED');
+        }
+      } finally { spy.mockRestore(); transactionSpy?.mockRestore(); }
+      const events = (await listWorkoutLifecycleEvents(UID)).filter(event => event.type === 'MOTIVATIONAL_RENEWAL_ACTIVATED');
+      const bundle = (await loadWorkoutLifecycle(UID))!;
+      if (mode === 'rollback' || mode === 'cancelled') {
+        expect(events).toHaveLength(0);
+        expect(bundle.programInstance.programInstanceId).toBe(source.programInstanceId);
+        expect((await evaluateProgressionV2ForUser(UID))!.type).toBe('MOTIVATIONAL_RENEWAL_AVAILABLE');
+        if (mode === 'cancelled') await prepareEvolution({ uid: UID });
+        expect((await activatePendingEvolution({ uid: UID, trigger: 'MANUAL' })).status).toBe('ACTIVATED');
+      } else {
+        expect(events).toHaveLength(1);
+        expect(bundle.programInstance.programInstanceId).toBe(prepared.pending.targetProgramInstanceId);
+        expect((await activatePendingEvolution({ uid: UID, trigger: 'MANUAL' })).status).toBe('NO_PENDING_EVOLUTION');
+      }
+      expect((await listWorkoutLifecycleEvents(UID)).filter(event => event.type === 'MOTIVATIONAL_RENEWAL_ACTIVATED')).toHaveLength(1);
+      expect((await listProgramInstances(UID)).filter(instance => !instance.supersededAt)).toHaveLength(1);
+      expect((await listTrainingCycles(UID))).toHaveLength(1);
+      await expect(prepareEvolution({ uid: UID })).resolves.toMatchObject({ status: 'NO_ACTION' });
+      const after = await getDocs(collection(mocks.db as never, 'users', UID, 'workoutExecutions'));
+      expect(after.docs.map(item => [item.id, item.data()])).toEqual(history.docs.map(item => [item.id, item.data()]));
+    }, 60_000,
+  );
 
   it('VG-H: full Beginner -> Intermediate -> Advanced long-run journey never dead-ends or corrupts identity', async () => {
     const generated = await generateAndPersistWorkoutProgram({
@@ -312,9 +473,8 @@ describe.skipIf(!enabled)('Phase 10D-V2 — long-run lifecycle journeys (real Fi
       await backdateAndFillHistory(UID, intermediateAdvancedMinimumActiveDays + 2, programInstanceId, programId);
       await prepareAndActivate(UID, 'CYCLE_EVOLUTION');
     }
-    const earnedIntermediateCycles = (await listTrainingCycles(UID))
-      .filter((c) => c.level === 'INTERMEDIATE' && c.status === 'COMPLETED' && c.completionReason === 'EARNED_EVOLUTION');
-    expect(earnedIntermediateCycles).toHaveLength(3);
+    const earnedIntermediateCycles = await listTrainingCycles(UID);
+    expect(countEarnedIntermediateCycles(earnedIntermediateCycles)).toBe(3);
 
     // 4th Intermediate cycle: real, low (<70%) adherence via genuinely fewer
     // completed sessions relative to scheduled opportunities — never faked —
@@ -329,6 +489,8 @@ describe.skipIf(!enabled)('Phase 10D-V2 — long-run lifecycle journeys (real Fi
 
       await backdateAndFillLowAdherenceHistory(UID, intermediateAdvancedMinimumActiveDays + 2, programInstanceId, programId);
       // MR-01 (again, at the normal threshold with low adherence): still not earned.
+      const lowAdherenceDecision = await evaluateProgressionV2ForUser(UID);
+      expect(lowAdherenceDecision?.type, JSON.stringify(lowAdherenceDecision)).toBe('PROGRESS_CONTINUES');
       await expect(prepareEvolution({ uid: UID })).resolves.toMatchObject({ status: 'NO_ACTION' });
 
       // MR-02: only after the extended renewal window does it become eligible, as a RENEWAL, not an earned evolution.
@@ -355,12 +517,18 @@ describe.skipIf(!enabled)('Phase 10D-V2 — long-run lifecycle journeys (real Fi
     // `countEarnedIntermediateCycles` (which only ever looks at cycles whose
     // `status === 'COMPLETED'`): there is nothing to (mis)count yet.
     {
-      const cyclesAfterRenewal = (await listTrainingCycles(UID))
-        .filter((c) => c.level === 'INTERMEDIATE' && c.status === 'COMPLETED' && c.completionReason === 'EARNED_EVOLUTION');
-      expect(cyclesAfterRenewal).toHaveLength(3); // renewal must not have added a 4th earned entry
-      // Immediately after the renewal — no new history yet — the SAME
-      // still-open cycle must not spuriously already be eligible.
-      await expect(prepareEvolution({ uid: UID })).resolves.toMatchObject({ status: 'NO_ACTION' });
+      const cyclesAfterRenewal = await listTrainingCycles(UID);
+      expect(countEarnedIntermediateCycles(cyclesAfterRenewal)).toBe(3); // renewal must not have added a 4th earned entry
+      // Immediately after renewal, without any new execution, a second
+      // renewal must not be prepared. Keep this regression visible if the
+      // real backend reuses the unchanged cycle's eligibility immediately.
+      const decisionAfterRenewal = await evaluateProgressionV2ForUser(UID);
+      const repeated = await prepareEvolution({ uid: UID });
+      expect(repeated, JSON.stringify({
+        decision: decisionAfterRenewal?.type, status: repeated.status,
+        repeatedType: repeated.status === 'PREPARED' ? repeated.pending.type : null,
+        earnedCycles: countEarnedIntermediateCycles(cyclesAfterRenewal),
+      })).toMatchObject({ status: 'NO_ACTION' });
     }
 
     // MR-06/MR-08: the SAME renewed cycle can still be genuinely earned —

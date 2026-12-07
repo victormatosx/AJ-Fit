@@ -1,7 +1,7 @@
 import { sendDiaryCommand, usesTransactionalDiary } from './nutritionDiaryProtocol';
 import { emitNutritionActivityRegistered } from '../nutrition/streakActivitySignal';
 import {
-  collection, doc, documentId, endAt, getDoc, getDocs, onSnapshot, orderBy, query, runTransaction, serverTimestamp, startAt, Timestamp,
+  collection, doc, documentId, endAt, getDoc, getDocFromServer, getDocs, onSnapshot, orderBy, query, runTransaction, serverTimestamp, startAt, Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
@@ -56,8 +56,8 @@ async function loadMealItems(uid: string, localDate: string, slot: NutritionMeal
  * revision read after the fact would already match the new items, so the
  * transaction would wrongly treat a stale `oldItems` snapshot as current.
  */
-async function loadMealRevision(uid: string, localDate: string, slot: NutritionMealSlot): Promise<number> {
-  const snap = await getDoc(mealRef(uid, localDate, slot));
+async function loadMealRevision(uid: string, localDate: string, slot: NutritionMealSlot, fromServer = false): Promise<number> {
+  const snap = await (fromServer ? getDocFromServer : getDoc)(mealRef(uid, localDate, slot));
   return snap.exists() ? ((snap.data() as { itemsRevision?: number }).itemsRevision ?? 0) : 0;
 }
 async function loadMealSnapshot(uid: string, localDate: string, slot: NutritionMealSlot): Promise<{ revision: number; items: LoggedItemDoc[] }> {
@@ -314,7 +314,22 @@ async function replaceMealItemsOnMeal(
       });
       return;
     } catch (error) {
-      if (error instanceof DiaryConcurrentModificationError && attempt < MAX_DIARY_CONCURRENCY_RETRIES - 1) continue;
+      if (attempt < MAX_DIARY_CONCURRENCY_RETRIES - 1) {
+        if (error instanceof DiaryConcurrentModificationError) continue;
+        // A commit-time revision rejection can surface as permission-denied
+        // before the SDK retries its callback. Never infer a conflict from
+        // that code alone, or from a cached meal document.
+        if (typeof error === 'object' && error !== null && 'code' in error
+          && (error.code === 'permission-denied' || error.code === 'firestore/permission-denied')) {
+          let currentRevision: number;
+          try {
+            currentRevision = await loadMealRevision(uid, localDate, slot, true);
+          } catch {
+            throw error;
+          }
+          if (Number.isSafeInteger(currentRevision) && currentRevision > expectedRevision) continue;
+        }
+      }
       throw error;
     }
   }
@@ -339,22 +354,50 @@ export async function addDiaryFood(
   emitNutritionActivityRegistered();
 }
 
+// Keep this client's edits to one entry in invocation order, including the
+// asynchronous food lookup. Different entries and devices remain independent.
+const diaryEntryEdits = new Map<string, Promise<void>>();
+
+function entryEditIdentity(item: LoggedItemDoc): string {
+  return JSON.stringify([
+    item.source, item.foodId, item.grams, item.loggedAt.toMillis(), item.revision, item.activityLocalDate,
+    Object.entries(item.snapshot).sort(([a], [b]) => a.localeCompare(b)),
+  ]);
+}
+
 export async function updateDiaryEntryGrams(
   uid: string, localDate: string, slot: NutritionMealSlot, itemId: string, source: NutritionLoggedFoodSource,
   foodId: string, grams: number,
 ): Promise<void> {
-  if (await usesTransactionalDiary(uid)) {
-    const snap = await getDoc(itemRef(uid, localDate, slot, itemId));
-    if (!snap.exists()) throw new Error('DIARY_ITEM_NOT_FOUND');
-    return sendDiaryCommand(uid, { action: 'edit', localDate, timezone: deviceTimeZone(), slot, itemId, quantity: grams, expectedRevision: snap.data().revision ?? 0 });
-  }
-  if (source === 'plan_snapshot') throw new Error('DIARY_PROTOCOL_REQUIRED');
-  const item = await buildLoggedItem(uid, source, foodId, grams, itemId);
-  await replaceMealItemsOnMeal(uid, localDate, slot, (oldItems) => {
-    const existingIndex = oldItems.findIndex((existing) => existing.id === itemId);
-    return existingIndex === -1 ? [...oldItems, item]
-      : oldItems.map((existing, index) => (index === existingIndex ? item : existing));
+  const key = JSON.stringify([uid, localDate, slot, itemId]);
+  const previous = diaryEntryEdits.get(key) ?? Promise.resolve();
+  const edit = previous.catch(() => undefined).then(async () => {
+    if (await usesTransactionalDiary(uid)) {
+      const snap = await getDoc(itemRef(uid, localDate, slot, itemId));
+      if (!snap.exists()) throw new Error('DIARY_ITEM_NOT_FOUND');
+      return sendDiaryCommand(uid, { action: 'edit', localDate, timezone: deviceTimeZone(), slot, itemId, quantity: grams, expectedRevision: snap.data().revision ?? 0 });
+    }
+    if (source === 'plan_snapshot') throw new Error('DIARY_PROTOCOL_REQUIRED');
+    const item = await buildLoggedItem(uid, source, foodId, grams, itemId);
+    let originalIdentity: string | undefined;
+    await replaceMealItemsOnMeal(uid, localDate, slot, (oldItems) => {
+      const existing = oldItems.find((entry) => entry.id === itemId);
+      if (!existing) throw new Error('DIARY_ITEM_NOT_FOUND');
+      const identity = entryEditIdentity(existing);
+      if (existing.source !== source || existing.foodId !== foodId
+        || (originalIdentity !== undefined && originalIdentity !== identity)) {
+        throw new Error('DIARY_ITEM_CHANGED');
+      }
+      originalIdentity = identity;
+      return oldItems.map((entry) => entry.id === itemId ? item : entry);
+    });
   });
+  diaryEntryEdits.set(key, edit);
+  try {
+    await edit;
+  } finally {
+    if (diaryEntryEdits.get(key) === edit) diaryEntryEdits.delete(key);
+  }
 }
 
 export async function removeDiaryEntry(uid: string, localDate: string, slot: NutritionMealSlot, itemId: string): Promise<void> {

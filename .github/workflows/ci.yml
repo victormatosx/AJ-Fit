@@ -26,6 +26,12 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm ci --prefix functions
+      - name: Generate shared Functions modules before typecheck
+        run: |
+          npm --prefix functions run sync:scheduleEngine
+          npm --prefix functions run sync:prescriptionEngine
+          npm --prefix functions run sync:nutrition
       - run: npm run quality:static
 
   unit:
@@ -39,6 +45,12 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm ci --prefix functions
+      - name: Generate shared Functions modules before tests
+        run: |
+          npm --prefix functions run sync:scheduleEngine
+          npm --prefix functions run sync:prescriptionEngine
+          npm --prefix functions run sync:nutrition
       - run: npm run test
 
   firebase-integration:
@@ -56,6 +68,12 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: npm ci
+      - run: npm ci --prefix functions
+      - name: Generate shared Functions modules before integration tests
+        run: |
+          npm --prefix functions run sync:scheduleEngine
+          npm --prefix functions run sync:prescriptionEngine
+          npm --prefix functions run sync:nutrition
       - run: npx --no-install firebase --version | grep -Fx '15.26.0'
       - run: npm run test:integration:preflight
       - run: npm run test:rules
@@ -84,6 +102,8 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: functions/package-lock.json
+      # Some Functions tests import the client SDK/pure modules from the root.
+      - run: npm ci --prefix ..
       - run: npm ci
       - run: npm run typecheck
       - run: npm run test
@@ -105,6 +125,11 @@ jobs:
           java-version: '21'
       - run: npm ci
       - run: cd functions && npm ci
+      - name: Generate shared Functions modules before integration tests
+        run: |
+          npm --prefix functions run sync:scheduleEngine
+          npm --prefix functions run sync:prescriptionEngine
+          npm --prefix functions run sync:nutrition
       - run: npx --no-install firebase --version | grep -Fx '15.26.0'
       - run: npm run test:integration:lifecycleAuthority
       - run: npm run test:integration:finalizeWorkoutSession

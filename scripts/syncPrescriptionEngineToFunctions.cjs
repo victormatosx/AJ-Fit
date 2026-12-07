@@ -58,7 +58,7 @@ const TS_FILES = [
   // without it — the backend resolves the exact same ceilings the client
   // does, never a hand-copied constant.
   ['onboarding', ['steps', 'weeklyDayAllowance']],
-  ['workoutLifecycle', ['types', 'prescriptionInputs']],
+  ['workoutLifecycle', ['types', 'prescriptionInputs', 'domain', 'motivationalRenewalWindow']],
   ['prescriptionEvolution', ['config', 'cycleEvolution', 'equivalence', 'levelPromotion']],
   // Phase 10D (docs/workout-lifecycle/v2/architecture/
   // 23_PHASE_10D_FINAL_AUTHORITY_BYPASS_REMEDIATION.md): the backend's

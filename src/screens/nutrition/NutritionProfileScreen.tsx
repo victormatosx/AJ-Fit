@@ -1,8 +1,9 @@
 import type { ResolvedUnits } from '../../types/units';
 import { searchOnboardingCatalog, onboardingCatalogFoods, type OnboardingCustomFood } from '../../nutrition/catalog/onboardingCatalog';
+import { canAddFoodPreference, unavailableFoodIds } from '../../nutrition/ui/foodPreferenceSelection';
 import type { CustomFoodInput } from '../../services/nutritionFoods';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, TouchableWithoutFeedback, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Timestamp } from 'firebase/firestore';
@@ -23,7 +24,7 @@ import {
   type NutritionGoal, type NutritionProfile,
 } from '../../types/nutrition';
 import {
-  emptyProfileDraft, canContinueProfileStep, isProfileDraftComplete, parseTargetWeightInput, profileDraftFromSaved, profileStepOrder, toggleDietaryPattern, type ProfileDraft, type ProfileStepId,
+  emptyProfileDraft, canContinueProfileStep, isProfileDraftComplete, parseTargetWeightInput, profileDraftFromSaved, profileStepOrder, type ProfileDraft, type ProfileStepId,
 } from '../../nutrition/ui/profileSteps';
 import { loadCatalogFood, loadCustomFood } from '../../services/nutritionFoods';
 import { CreateCustomFoodScreen } from './CreateCustomFoodScreen';
@@ -80,39 +81,43 @@ export function NutritionProfileScreen({
     <ScreenBg>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 6 }}>
-          <Pressable onPress={goBack} accessibilityRole="button" accessibilityLabel={t('profile.actions.back')} hitSlop={10}>
-            <Icon name="arrow-left" size={20} color={theme.colors.textPrimary} />
-          </Pressable>
-          <MonoLabel color={theme.colors.textFaint}>
-            {reviewing ? t('profile.review.title') : t('profile.stepOf', { current: stepIndex + 1, total: steps.length })}
-          </MonoLabel>
-          <View style={{ width: 20 }} />
-        </View>
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 6 }}>
+              <Pressable onPress={goBack} accessibilityRole="button" accessibilityLabel={t('profile.actions.back')} hitSlop={10}>
+                <Icon name="arrow-left" size={20} color={theme.colors.textPrimary} />
+              </Pressable>
+              <MonoLabel color={theme.colors.textFaint}>
+                {reviewing ? t('profile.review.title') : t('profile.stepOf', { current: stepIndex + 1, total: steps.length })}
+              </MonoLabel>
+              <View style={{ width: 20 }} />
+            </View>
 
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 22, paddingBottom: 40 }}>
-          {reviewing ? (
-            <>
-              <ReviewSection draft={draft} currentWeightKg={currentWeightKg} saveError={saveError} />
-              {!canContinue ? <Pressable accessibilityRole="button" onPress={() => {
-                setStepIndex(steps.findIndex((id) => !canContinueProfileStep(id, draft, inheritedGoal)));
-                setReviewing(false);
-              }}><Text style={{ color: theme.colors.formErrorText, marginTop: 14 }}>{t('profile.errors.invalid')}</Text></Pressable> : null}
-            </>
-          ) : step ? <NutritionProfileQuestion step={step} draft={draft} onChange={setDraft}
-            currentWeightKg={currentWeightKg} targetWeightText={targetWeightText} onTargetWeightText={setTargetWeightText}
-            favoriteFoodIds={favoriteFoodIds} onToggleFavoriteFood={onToggleFavoriteFood} /> : null}
-        </ScrollView>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 22, paddingBottom: 40 }}>
+              {reviewing ? (
+                <>
+                  <ReviewSection draft={draft} currentWeightKg={currentWeightKg} saveError={saveError} />
+                  {!canContinue ? <Pressable accessibilityRole="button" onPress={() => {
+                    setStepIndex(steps.findIndex((id) => !canContinueProfileStep(id, draft, inheritedGoal)));
+                    setReviewing(false);
+                  }}><Text style={{ color: theme.colors.formErrorText, marginTop: 14 }}>{t('profile.errors.invalid')}</Text></Pressable> : null}
+                </>
+              ) : step ? <NutritionProfileQuestion step={step} draft={draft} onChange={setDraft}
+                currentWeightKg={currentWeightKg} targetWeightText={targetWeightText} onTargetWeightText={setTargetWeightText}
+                favoriteFoodIds={favoriteFoodIds} onToggleFavoriteFood={onToggleFavoriteFood} /> : null}
+            </ScrollView>
 
-        <View style={{ padding: 22 }}>
-          {reviewing ? (
-            <CtaButton onPress={handleSubmit} disabled={saving || !canContinue}>
-              {t('profile.review.cta')}
-            </CtaButton>
-          ) : (
-            <CtaButton onPress={goNext} disabled={!canContinue}>{t('profile.actions.next')}</CtaButton>
-          )}
-        </View>
+            <View style={{ padding: 22 }}>
+              {reviewing ? (
+                <CtaButton onPress={handleSubmit} disabled={saving || !canContinue}>
+                  {t('profile.review.cta')}
+                </CtaButton>
+              ) : (
+                <CtaButton onPress={goNext} disabled={!canContinue}>{t('profile.actions.next')}</CtaButton>
+              )}
+            </View>
+          </View>
+        </TouchableWithoutFeedback>
       </SafeAreaView>
       </KeyboardAvoidingView>
 
@@ -127,43 +132,6 @@ export function NutritionProfileScreen({
  * that removes itself when tapped. Local to this file because the shared
  * `SelectableChip` is used across the nutrition area and must not change.
  */
-function SelectedFoodChip({
-  label, onPress, accessibilityLabel,
-}: {
-  label: string;
-  onPress: () => void;
-  accessibilityLabel: string;
-}) {
-  const { theme } = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 7,
-        paddingVertical: 9,
-        paddingHorizontal: 13,
-        borderRadius: theme.radii.pill,
-        backgroundColor: theme.colors.primary,
-        borderWidth: 1,
-        borderColor: theme.colors.primary,
-        shadowColor: theme.colors.primaryGlowSoft,
-        shadowOpacity: 1,
-        shadowRadius: 14,
-        shadowOffset: { width: 0, height: 0 },
-      }}
-    >
-      <Text style={{ fontFamily: theme.fonts.uiMed, fontSize: 14, color: theme.colors.primaryForeground }}>
-        {label}
-      </Text>
-      <Icon name="x" size={12} color={theme.colors.primaryForeground} stroke={2.4} />
-    </Pressable>
-  );
-}
-
 export function NutritionProfileQuestion({ step, draft, onChange, currentWeightKg, targetWeightText,
   onTargetWeightText: setTargetWeightText, favoriteFoodIds, onToggleFavoriteFood, localFoods, onCreateLocalFood, hideTitle = false, inputUnits,
   variant = 'profile',
@@ -235,7 +203,7 @@ export function NutritionProfileQuestion({ step, draft, onChange, currentWeightK
   const addFoodId = (target: Exclude<FoodPickerTarget, null>, pick: NutritionFoodPick) => {
     const current = (draft[target] as string[] | undefined) ?? [];
     setFoodNames((prev) => ({ ...prev, [pick.foodId]: pick.name }));
-    if (current.includes(pick.foodId) || current.length >= 10) return;
+    if (!canAddFoodPreference(draft, target, pick.foodId)) return;
     patch({ [target]: [...current, pick.foodId] } as Partial<ProfileDraft>);
   };
   const removeFoodId = (target: Exclude<FoodPickerTarget, null>, foodId: string) => {
@@ -249,24 +217,49 @@ export function NutritionProfileQuestion({ step, draft, onChange, currentWeightK
     const ids = (draft[target] as string[] | undefined) ?? [];
     const atLimit = ids.length >= 10;
 
-    // The chosen foods. The acquisition design puts them directly under the
-    // field as removable chips; the profile wizard keeps its original rows.
-    // Both call the same `removeFoodId`.
+    // Inline names remain removable; the profile wizard keeps its rows.
     const chosen = onboarding ? (
       ids.length > 0 ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {ids.map((id) => (
-            <SelectedFoodChip
-              key={id}
-              label={foodNames[id] ?? id}
-              accessibilityLabel={t('foodSearch.removeAccessibility', { food: foodNames[id] ?? id })}
-              onPress={() => {
-                aj.setLook([0, 2.2]);
-                aj.play('nod');
-                removeFoodId(target, id);
-              }}
-            />
-          ))}
+        <View style={{
+          gap: 10, padding: 14, borderRadius: theme.radii.lg,
+          backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.divider,
+        }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={{ fontFamily: theme.fonts.uiSemi, fontSize: 12, letterSpacing: 0.4, textTransform: 'uppercase', color: theme.colors.textFaint }}>
+              {t('foodSearch.selectedCount', { count: ids.length })}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => patch({ [target]: [] } as Partial<ProfileDraft>)}
+            >
+              <Text style={{ fontFamily: theme.fonts.uiSemi, fontSize: 12.5, color: theme.colors.primaryEmphasis }}>
+                {t('foodSearch.clearAll')}
+              </Text>
+            </Pressable>
+          </View>
+          <View>
+            {ids.map((id, index) => (
+              <Pressable
+                key={id}
+                accessibilityRole="button"
+                accessibilityLabel={t('foodSearch.removeAccessibility', { food: foodNames[id] ?? id })}
+                onPress={() => {
+                  aj.setLook([0, 2.2]);
+                  aj.play('nod');
+                  removeFoodId(target, id);
+                }}
+                style={{
+                  flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+                  paddingVertical: 10, borderTopWidth: index > 0 ? 1 : 0, borderTopColor: theme.colors.divider,
+                }}
+              >
+                <Text style={{ fontFamily: theme.fonts.uiMed, fontSize: 14.5, color: theme.colors.primaryEmphasis, flex: 1, marginRight: 10 }} numberOfLines={1}>
+                  {foodNames[id] ?? id}
+                </Text>
+                <Icon name="x" size={16} color={theme.colors.textFaint} />
+              </Pressable>
+            ))}
+          </View>
         </View>
       ) : null
     ) : null;
@@ -283,7 +276,7 @@ export function NutritionProfileQuestion({ step, draft, onChange, currentWeightK
             <FoodSearchScreen
               key={target} catalogSearch={localFoods ? searchOnboardingCatalog : undefined} localFoods={localFoods}
               visible presentation="inline" variant="onboarding" catalog="generation" onClose={Keyboard.dismiss}
-              excludeIds={ids} favoriteFoodIds={favoriteFoodIds} onToggleFavoriteFood={onToggleFavoriteFood}
+              excludeIds={unavailableFoodIds(draft)} favoriteFoodIds={favoriteFoodIds} onToggleFavoriteFood={onToggleFavoriteFood}
               inlineBelowField={chosen}
               onSelect={(pick) => {
                 aj.setLook([0, 2.2]);
@@ -304,7 +297,7 @@ export function NutritionProfileQuestion({ step, draft, onChange, currentWeightK
         </Text> : null}
         {ids.length < 10 ? <FoodSearchScreen
           key={target} catalogSearch={localFoods ? searchOnboardingCatalog : undefined} localFoods={localFoods} visible presentation="inline" catalog="generation" onClose={Keyboard.dismiss}
-          excludeIds={ids} favoriteFoodIds={favoriteFoodIds} onToggleFavoriteFood={onToggleFavoriteFood}
+          excludeIds={unavailableFoodIds(draft)} favoriteFoodIds={favoriteFoodIds} onToggleFavoriteFood={onToggleFavoriteFood}
           onSelect={(pick) => addFoodId(target, pick)} onRequestCreateFood={() => setCreatingFoodTarget(target)}
         /> : <Text style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.textMuted }}>
           {t('foodSearch.selectionLimit', { count: 10 })}
@@ -417,25 +410,21 @@ export function NutritionProfileQuestion({ step, draft, onChange, currentWeightK
             </View>
           </>
         );
+      case 'dietaryPattern':
+        return (
+          <>
+            <StepTitle title={t('profile.questions.dietaryPattern.title')} subtitle={t('profile.questions.dietaryPattern.editorSubtitle')} />
+            <DietaryPatternSelector value={draft.dietaryPattern}
+              onChange={(dietaryPattern) => patch({ dietaryPattern })} />
+          </>
+        );
       case 'preferredFoodIds':
         return renderFoodIdListEditor({ target: 'preferredFoodIds', titleKey: 'profile.questions.preferredFoodIds.title',
           emptyKey: 'profile.questions.preferredFoodIds.empty' });
       case 'excludedFoodIds':
         return (
           <View style={{ gap: 24 }}>
-            <View>
-              <StepTitle title={t('profile.questions.excludedFoodIds.title')} subtitle={t('profile.questions.dietaryPattern.subtitle')} />
-              <Text style={{ fontFamily: theme.fonts.uiSemi, fontSize: 14, color: theme.colors.textMuted, marginBottom: 10 }}>
-                {t('profile.questions.dietaryPattern.title')}
-              </Text>
-              <View style={{ gap: 10 }}>
-                {(['vegetarian', 'vegan', 'pescatarian'] as const).map((option) => (
-                  <SelectableRow key={option} label={t(`profile.questions.dietaryPattern.options.${option}`)}
-                    selected={draft.dietaryPattern === option}
-                    onPress={() => patch({ dietaryPattern: toggleDietaryPattern(draft.dietaryPattern, option) })} />
-                ))}
-              </View>
-            </View>
+            <StepTitle title={t('profile.questions.excludedFoodIds.title')} subtitle={t('profile.questions.excludedFoodIds.subtitle')} />
             {renderFoodIdListEditor({ target: 'excludedFoodIds', showTitle: false, titleKey: 'profile.questions.excludedFoodIds.title',
               emptyKey: 'profile.questions.excludedFoodIds.empty' })}
           </View>
@@ -551,6 +540,27 @@ function ReviewSection({ draft, currentWeightKg, saveError }: { draft: ProfileDr
       {saveError ? (
         <Text style={{ color: theme.colors.formErrorText, fontSize: 13, marginTop: 14 }}>{t('profile.errors.saveFailed')}</Text>
       ) : null}
+    </View>
+  );
+}
+
+/**
+ * The profile wizard's own `dietaryPattern` step. No "omnivore" row — that's
+ * the unmarked default. Tapping the selected pattern again restores that
+ * unrestricted value without changing independently declared exclusions.
+ */
+export function DietaryPatternSelector({ value, onChange }: {
+  value: ProfileDraft['dietaryPattern'];
+  onChange: (value: ProfileDraft['dietaryPattern']) => void;
+}) {
+  const { t } = useTranslation('nutrition');
+  return (
+    <View style={{ gap: 10 }}>
+      {(['vegetarian', 'vegan', 'pescatarian'] as const).map((option) => (
+        <SelectableRow key={option} label={t(`profile.questions.dietaryPattern.options.${option}`)}
+          selected={value === option}
+          onPress={() => onChange(value === option ? 'omnivore' : option)} />
+      ))}
     </View>
   );
 }

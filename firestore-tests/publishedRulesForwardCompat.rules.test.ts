@@ -1,35 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { doc, getDoc, setDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 
 vi.mock('../src/lib/firebase', () => ({ db: {} }));
 
-/**
- * FORWARD COMPATIBILITY OF THE NEW APP BUILD AGAINST THE *PUBLISHED* RULES.
- *
- * The pilot needs a new app build on a real device. If that build reaches
- * production before (or without) the Rules deploy, it must degrade to legacy
- * — never break. The claim: every new read the client performs is DENIED by
- * the published Rules, and the client treats denial as "not enrolled"
- * (`loadWorkoutPilotEnrollment` catches and returns false;
- * `hasWorkoutDailyCompletion` fails open).
- *
- * The rules under test are the ones on `origin/main`, read straight from git
- * so the comparison can never drift from what is actually deployed. The file
- * skips itself when that ref is unavailable (shallow clone, no remote) rather
- * than silently testing the local rules against themselves.
+/** Historical pre-pilot compatibility, NOT a claim about currently deployed
+ * Rules. Frozen from 18c27fc98439c7722b979592494a0eb57cb92bf7:firestore.rules
+ * (parent of the commit that introduced this pilot contract). Vendored so
+ * shallow CI checkouts need neither remote refs nor production access.
+ * Current authorization is tested by the dedicated current-contract suites.
  */
-function publishedRules(): string | null {
-  try {
-    return execFileSync('git', ['show', 'origin/main:firestore.rules'], {
-      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-    });
-  } catch {
-    return null;
-  }
-}
-const PUBLISHED = publishedRules();
+const HISTORICAL_RULES_SHA256 = '0d35a74e3403d28d466881e4380359457ea83ae34fb00cc93398a57c5d05a173';
+const PUBLISHED = readFileSync(new URL('./fixtures/pre-lifecycle-pilot.firestore.rules', import.meta.url), 'utf8');
 let env: RulesTestEnvironment;
 const PILOT = 'eGchpV2PBdTc8sK8GScKCzLDCcr2';
 const PROGRAM = 'prog1';
@@ -37,11 +21,15 @@ const INSTANCE = 'inst1';
 const db = (uid: string) => env.authenticatedContext(uid).firestore();
 const statePath = `users/${PILOT}/workoutPrograms/${PROGRAM}/scheduleState/${INSTANCE}`;
 
-describe.skipIf(!PUBLISHED)('the new client degrades to legacy under the published Rules', () => {
+describe('the new client degrades to legacy under the historical pre-pilot Rules', () => {
+  it('pins the historical Rules snapshot independently of moving Git refs', () => {
+    expect(createHash('sha256').update(PUBLISHED).digest('hex')).toBe(HISTORICAL_RULES_SHA256);
+  });
+
   beforeAll(async () => {
     env = await initializeTestEnvironment({
       projectId: 'ajfit-rules-test',
-      firestore: { rules: PUBLISHED! },
+      firestore: { rules: PUBLISHED },
     });
   });
   afterAll(async () => env.cleanup());

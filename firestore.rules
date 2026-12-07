@@ -156,6 +156,26 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/workoutExecutionProtocolConfig/active).data.get('requireMutexOnCreate', false) == true;
     }
 
+    // Calendar age, using the server's UTC date (never a client-supplied age
+    // or clock). A February 29 birthday reaches 18 on March 1 in a non-leap
+    // year, matching computeAge's month/day comparison. Time of birth is
+    // irrelevant: the entire eighteenth birthday is eligible.
+    function minimumAgeBirthDateValid(birthDate, at) {
+      return birthDate is timestamp
+        && birthDate <= at
+        && (at.year() - birthDate.year() > 18
+          || (at.year() - birthDate.year() == 18
+            && (at.month() > birthDate.month()
+              || (at.month() == birthDate.month() && at.day() >= birthDate.day()))));
+    }
+
+    // Account creation may precede the questionnaire. Once a birth date is
+    // supplied, it must be eligible; every new questionnaire requires one.
+    function profileBirthDateEligible(data) {
+      return !('birthDate' in data)
+        || minimumAgeBirthDateValid(data.birthDate, request.time);
+    }
+
     function profileValid(data) {
       return data is map
         && data.keys().hasAll(['name', 'email'])
@@ -164,15 +184,19 @@ service cloud.firestore {
         && data.name.size() >= 2
         && data.name.size() <= 50
         && data.email is string
+        // Structural validation remains applicable to existing profiles.
+        // Age is enforced on create/date changes below, so an unchanged
+        // historical birth date cannot block an unrelated profile update.
         && (!('birthDate' in data)
-             || (data.birthDate is timestamp && data.birthDate <= request.time))
+             || (data.birthDate is timestamp
+                 && data.birthDate <= request.time))
         && (!('photoURL' in data)
              || (data.photoURL is string && data.photoURL.size() <= 2048))
         && (!('photoVersion' in data) || data.photoVersion is timestamp)
         // Matches PROFILE_MIN_HEIGHT_CM/PROFILE_MAX_HEIGHT_CM in
         // src/lib/userProfileValidation.ts.
         && (!('height' in data)
-             || (data.height is number && data.height >= 140 && data.height <= 220));
+             || (data.height is number && data.height >= 100 && data.height <= 240));
     }
 
     function preferencesValid(data) {
@@ -1301,6 +1325,7 @@ service cloud.firestore {
       allow create: if isOwner(userId)
         && accountActive(userId)
         && nestedUserValid(request.resource.data)
+        && profileBirthDateEligible(request.resource.data.profile)
         && !('attribution' in request.resource.data)
         // Never client-set at creation, mirroring `attribution` above —
         // `onUserProvisioned` (Admin SDK) is the only writer of the initial
@@ -1338,6 +1363,8 @@ service cloud.firestore {
                .hasOnly(['profile', 'preferences', 'metadata'])
           && request.resource.data.profile.diff(resource.data.profile).affectedKeys()
                .hasOnly(['name', 'birthDate', 'photoURL', 'photoVersion', 'height'])
+          && (!request.resource.data.profile.diff(resource.data.profile).affectedKeys().hasAny(['birthDate'])
+              || profileBirthDateEligible(request.resource.data.profile))
           && profilePhotoUpdateValid(resource.data.profile, request.resource.data.profile)
           && (
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['preferences'])
@@ -1653,6 +1680,7 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(
                ['answers', 'version', 'createdAt'])
           && request.resource.data.answers is map
+          && minimumAgeBirthDateValid(request.resource.data.answers.get('birthDate', null), request.time)
             // Informação clínica APOSENTADA: o sistema musculoesquelético foi
             // removido, nenhum resolvedor o consome e o cliente atual não emite
             // estes campos. Recusar aqui é o que impede que uma gravação nova

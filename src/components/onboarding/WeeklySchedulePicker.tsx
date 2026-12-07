@@ -31,30 +31,55 @@ export function ScheduleModeLink({
   const { theme } = useTheme();
   const { t } = useTranslation('quiz');
   const tLoose = t as unknown as LooseT;
-  const selected = value.scheduleMode === 'flexible';
+  const modes = ['fixed', 'flexible'] as const;
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityState={{ selected }}
-      // Clearing whatever the other mode had recorded is `selectFixedSchedule`
-      // / `selectFlexibleSchedule`'s job, unchanged — this only flips which
-      // one runs.
-      onPress={() => onChange(selected ? selectFixedSchedule() : selectFlexibleSchedule(value, maxDays))}
-      style={{ alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 8 }}
+    <View
+      accessibilityRole="radiogroup"
+      accessibilityLabel={tLoose('days.modeLabel')}
+      style={{
+        flexDirection: 'row',
+        padding: 4,
+        gap: 4,
+        borderRadius: theme.radii.md,
+        borderWidth: 1,
+        borderColor: theme.colors.choiceBorder,
+        backgroundColor: theme.colors.background,
+      }}
     >
-      <Text
-        style={{
-          color: theme.colors.textSubtle,
-          fontFamily: theme.fonts.uiSemi,
-          fontSize: 14,
-          textDecorationLine: 'underline',
-          textDecorationColor: theme.colors.textSubtle,
-        }}
-      >
-        {tLoose(selected ? 'days.fixedModeLink' : 'days.flexible.label')}
-      </Text>
-    </Pressable>
+      {modes.map((mode) => {
+        const selected = (value.scheduleMode ?? 'fixed') === mode;
+        return (
+          <Pressable
+            key={mode}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: selected }}
+            onPress={() => {
+              if (!selected) onChange(mode === 'fixed' ? selectFixedSchedule() : selectFlexibleSchedule(value, maxDays));
+            }}
+            style={{
+              flex: 1,
+              minHeight: 46,
+              paddingHorizontal: 10,
+              paddingVertical: 12,
+              borderRadius: Math.max(0, theme.radii.md - 4),
+              alignItems: 'center',
+              justifyContent: 'center',
+              backgroundColor: selected ? theme.colors.inverseSurface : theme.colors.choiceBackground,
+            }}
+          >
+            <Text style={{
+              color: selected ? theme.colors.inverseForeground : theme.colors.textPrimary,
+              fontFamily: theme.fonts.uiSemi,
+              fontSize: 14,
+              textAlign: 'center',
+            }}>
+              {tLoose(`days.mode.${mode}`)}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -103,9 +128,11 @@ function DayCircle({
           borderRadius: DAY_CIRCLE / 2,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: selected ? theme.colors.scheduleDayActive : theme.colors.surfaceMuted,
+          backgroundColor: selected
+            ? (theme.mode === 'light' ? theme.colors.primaryEmphasis : theme.colors.scheduleDayActive)
+            : theme.colors.surfaceMuted,
           borderWidth: selected ? 0 : 1,
-          borderColor: theme.colors.fieldBorderStrong,
+          borderColor: theme.mode === 'light' ? theme.colors.iconMuted : theme.colors.fieldBorderStrong,
           shadowColor: selected ? theme.colors.primaryGlowBright : 'transparent',
           shadowOpacity: selected ? 1 : 0,
           shadowRadius: selected ? 16 : 0,

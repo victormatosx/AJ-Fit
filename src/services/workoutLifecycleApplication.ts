@@ -1,6 +1,6 @@
-import { doc, runTransaction, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { doc, getDocFromServer, runTransaction, serverTimestamp, Timestamp } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { logWarn } from '../lib/logger';
+import { errorCode, logWarn } from '../lib/logger';
 import { recordPerfMark, recordPerfTrace, startPerfTimer } from '../lib/perf';
 import {
   lifecycleEventId,
@@ -49,6 +49,7 @@ import {
   logWorkoutLifecycleEvent,
   workoutLifecycleErrorCategory,
 } from '../workoutLifecycle/telemetry';
+import { PrepareStateConflict, originalPrepareError, prepareErrorCategory, prepareErrorIsRetryable } from '../workoutLifecycle/prepareErrors';
 import {
   authorizeWorkoutLifecycleMutation,
   requireWorkoutLifecycleCanonical,
@@ -523,7 +524,7 @@ async function prepareEvolutionAttempt(input: { uid: string; now?: Date }): Prom
         state.activeProgramInstanceId !== lifecycle.programInstance.programInstanceId
         || state.currentCycleId !== lifecycle.cycle.cycleId
       ) throw new Error('WORKOUT_LIFECYCLE_STALE_PREPARE_BASE');
-      if (!sourceInstanceSnapshot.exists()) throw new Error('WORKOUT_LIFECYCLE_STALE_PREPARE_BASE');
+      if (!sourceInstanceSnapshot.exists()) throw new Error('WORKOUT_LIFECYCLE_SOURCE_INSTANCE_MISSING');
       const persistedSourceSnapshotId = sourceInstanceSnapshot.data().prescriptionInputSnapshot?.snapshotId
         ?? `legacy:${lifecycle.programInstance.programInstanceId}`;
       if (persistedSourceSnapshotId !== sourceSnapshotId) {
@@ -566,24 +567,31 @@ async function prepareEvolutionAttempt(input: { uid: string; now?: Date }): Prom
       transaction.delete(authorityGrantRef(input.uid));
     }));
   } catch (error) {
+    const code = errorCode(error)?.replace(/^(functions|firestore)\//, '');
+    if (!prepareErrorIsRetryable(error) && code !== 'permission-denied') throw error;
     const converged = await loadPendingEvolution(input.uid).catch(() => null);
     if (converged?.idempotencyKey === idempotencyKey) {
       return { status: 'ALREADY_PENDING', pending: converged };
     }
-    const current = await loadWorkoutLifecycle(input.uid).catch(() => null);
-    if (current && (
-      current.programInstance.programInstanceId !== lifecycle.programInstance.programInstanceId
-      || current.cycle.cycleId !== lifecycle.cycle.cycleId
-    )) {
-      logWorkoutLifecycleEvent({
-        name: 'progression_failed', stage: 'PREPARATION', errorCategory: 'STALE_PREPARE', retryable: true,
-      });
-      return { status: 'PREPARATION_FAILED', reasonCodes: ['STALE_PREPARE_REJECTED_RETRYABLE'] };
+    if (code === 'permission-denied') {
+      const current = await getDocFromServer(stateRef).catch(() => null);
+      if (current?.exists() && (
+        current.data().activeProgramInstanceId !== lifecycle.programInstance.programInstanceId
+        || current.data().currentCycleId !== lifecycle.cycle.cycleId
+      )) throw new PrepareStateConflict(error);
+      // A grant may be replaced/consumed by another lifecycle command. A
+      // denial alone proves nothing: confirm that race with a server read.
+      const grant = await getDocFromServer(authorityGrantRef(input.uid)).catch(() => null);
+      if (grant && (!grant.exists() || grant.data().operation !== 'PREPARE'
+        || grant.data().sourceProgramInstanceId !== lifecycle.programInstance.programInstanceId
+        || grant.data().sourceCycleId !== lifecycle.cycle.cycleId
+        || grant.data().sourcePrescriptionInputSnapshotId !== sourceSnapshotId
+        || grant.data().targetContentIdentity !== targetContentIdentity
+        || grant.data().pendingEvolutionId !== pendingEvolutionId
+        || (grant.data().expiresAt instanceof Timestamp && grant.data().expiresAt.toMillis() <= Date.now()))) {
+        throw new PrepareStateConflict(error);
+      }
     }
-    logWorkoutLifecycleEvent({
-      name: 'progression_failed', stage: 'PREPARATION',
-      errorCategory: workoutLifecycleErrorCategory(error), retryable: true,
-    });
     throw error;
   }
 
@@ -612,28 +620,29 @@ async function prepareEvolutionAttempt(input: { uid: string; now?: Date }): Prom
  * not always enough — under sustained load a concurrent ADAPT can still be
  * committing across both attempts, so `prepareEvolutionAttempt`'s own
  * staleness convergence check can fail twice in a row for an otherwise
- * benign race. Exactly `MAX_ATTEMPTS` attempts total — never retried beyond
- * this — then an explicit, retryable outcome is returned instead of an
- * unhandled rejection reaching the caller.
+ * benign race. At most `MAX_ATTEMPTS` attempts total, exclusively for known
+ * transient failures or confirmed state conflicts. Permanent failures and
+ * exhausted recovery propagate their original cause to the existing UI
+ * error boundary, rather than misreporting every failure as stale state.
  */
 const PREPARE_EVOLUTION_MAX_ATTEMPTS = 3;
 
 export async function prepareEvolution(input: { uid: string; now?: Date }): Promise<PrepareEvolutionResult> {
-  let lastError: unknown;
   for (let attempt = 1; attempt <= PREPARE_EVOLUTION_MAX_ATTEMPTS; attempt += 1) {
     try {
       return await prepareEvolutionAttempt(input);
     } catch (error) {
-      lastError = error;
+      const retryable = prepareErrorIsRetryable(error);
+      if (!retryable || attempt === PREPARE_EVOLUTION_MAX_ATTEMPTS) {
+        logWorkoutLifecycleEvent({
+          name: 'progression_failed', stage: 'PREPARATION',
+          errorCategory: prepareErrorCategory(error), retryable,
+        });
+        throw originalPrepareError(error);
+      }
     }
   }
-  const converged = await loadPendingEvolution(input.uid).catch(() => null);
-  if (converged) return { status: 'ALREADY_PENDING', pending: converged };
-  logWorkoutLifecycleEvent({
-    name: 'progression_failed', stage: 'PREPARATION',
-    errorCategory: workoutLifecycleErrorCategory(lastError), retryable: true,
-  });
-  return { status: 'PREPARATION_FAILED', reasonCodes: ['STALE_PREPARE_REJECTED_RETRYABLE'] };
+  throw new Error('WORKOUT_LIFECYCLE_PREPARE_ATTEMPTS_EXHAUSTED');
 }
 
 // ─── QA_TRANSITION ──────────────────────────────────────────────────────
@@ -1211,11 +1220,11 @@ export async function reconcileWorkoutLifecycle(input: {
   } catch (error) {
     logWorkoutLifecycleEvent({
       name: 'lifecycle_reconcile_failed', trigger,
-      errorCategory: workoutLifecycleErrorCategory(error), retryable: true,
+      errorCategory: prepareErrorCategory(error), retryable: prepareErrorIsRetryable(error),
     });
     logWorkoutLifecycleEvent({
       name: 'progression_failed', stage: 'RECONCILIATION',
-      errorCategory: workoutLifecycleErrorCategory(error), retryable: true,
+      errorCategory: prepareErrorCategory(error), retryable: prepareErrorIsRetryable(error),
     });
     throw error;
   }

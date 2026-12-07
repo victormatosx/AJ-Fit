@@ -29,6 +29,12 @@ const enabled = process.env.LIFECYCLE_APPLICATION_INTEGRATION === '1';
 let testEnv: RulesTestEnvironment;
 const mocks = vi.hoisted(() => ({ db: undefined as unknown }));
 vi.mock('../../lib/firebase', () => ({ get db() { return mocks.db; } }));
+// Native hashing adapter only; compute the real SHA-256 used on device.
+vi.mock('expo-crypto', async () => {
+  const { createHash } = await import('node:crypto');
+  return { CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+    digestStringAsync: async (_algorithm: string, value: string) => createHash('sha256').update(value).digest('hex') };
+});
 
 import { listProgramInstances,listTrainingCycles,listWorkoutLifecycleEvents,loadPendingEvolution,loadWorkoutLifecycle } from '../workoutLifecycle';
 import {
@@ -38,7 +44,7 @@ import {
   reconcileWorkoutLifecycle
 } from '../workoutLifecycleApplication';
 import { generateAndPersistWorkoutProgram } from '../workoutPrograms';
-import { installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
+import { seedWorkoutLifecycleCatalogForTests, installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
 import { enableWorkoutLifecycleRollout } from './workoutLifecycleRolloutFixture';
 
 const T003_SEED = buildSeedDocuments().find((t) => t.id === 'T003');
@@ -152,6 +158,7 @@ describe.skipIf(!enabled)('Fase 6 — Lifecycle concurrency races (real Firestor
   beforeEach(async () => {
     await testEnv.clearFirestore();
     await enableWorkoutLifecycleRollout(testEnv);
+    await seedWorkoutLifecycleCatalogForTests(testEnv);
   });
 
   it('8B Prepare vs Prepare / simultaneous progression converges on one earned fact and one target', async () => {

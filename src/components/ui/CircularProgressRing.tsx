@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Animated, Easing, Text, View } from 'react-native';
 import Svg, {
   Circle,
@@ -8,10 +8,14 @@ import Svg, {
   Rect,
   Stop,
 } from 'react-native-svg';
+import Reanimated, { useAnimatedProps, type SharedValue } from 'react-native-reanimated';
 
 import { useTheme } from '../../theme';
 import { displayLineHeight } from '../../theme/tokens';
 import { MonoLabel } from './Display';
+import { circularProgressGeometry, circularProgressTip } from './circularProgressGeometry';
+
+const AnimatedCircle = Reanimated.createAnimatedComponent(Circle);
 
 export function CircularProgressRing({
   progress,
@@ -19,12 +23,20 @@ export function CircularProgressRing({
   accessibilityLabel,
   size = 224,
   pulseGlow = false,
+  percentScale = 1,
+  tip,
+  tipSize = 40,
+  animatedProgress,
 }: {
   progress: number;
   label: string;
   accessibilityLabel: string;
   size?: number;
   pulseGlow?: boolean;
+  percentScale?: number;
+  tip?: ReactNode;
+  tipSize?: number;
+  animatedProgress?: SharedValue<number>;
 }) {
   const { theme } = useTheme();
   const glowOpacity = useRef(new Animated.Value(pulseGlow ? 0.75 : 0.84)).current;
@@ -54,15 +66,19 @@ export function CircularProgressRing({
   }, [glowOpacity, pulseGlow]);
 
   const clampedProgress = Math.max(0, Math.min(100, Math.round(progress)));
-  const stroke = size * (11 / 224);
-  const radius = (size - stroke * 2.9) / 2;
-  const center = size / 2;
+  const { stroke, radius, center } = circularProgressGeometry(size);
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - clampedProgress / 100);
+  const arcProps = useAnimatedProps(() => ({
+    strokeDashoffset: animatedProgress
+      ? circumference * (1 - animatedProgress.value / 100)
+      : offset,
+  }));
   const glowInset = size * (14 / 224);
   const glowSize = size - glowInset * 2;
   const numberSize = size * (56 / 224);
-  const percentSize = size * (24 / 224);
+  const percentSize = size * (24 / 224) * percentScale;
+  const tipPose = circularProgressTip(size, clampedProgress, tipSize);
 
   return (
     <View style={{ width: size, height: size, alignSelf: 'center' }}>
@@ -103,7 +119,7 @@ export function CircularProgressRing({
           </SvgLinearGradient>
         </Defs>
         <Circle cx={center} cy={center} r={radius} fill="none" stroke={theme.colors.border} strokeWidth={stroke} />
-        <Circle
+        <AnimatedCircle
           cx={center}
           cy={center}
           r={radius}
@@ -112,10 +128,10 @@ export function CircularProgressRing({
           strokeWidth={stroke + size * (8 / 224)}
           strokeLinecap="round"
           strokeDasharray={`${circumference}`}
-          strokeDashoffset={offset}
+          animatedProps={arcProps}
           opacity={0.35}
         />
-        <Circle
+        <AnimatedCircle
           cx={center}
           cy={center}
           r={radius}
@@ -124,7 +140,7 @@ export function CircularProgressRing({
           strokeWidth={stroke}
           strokeLinecap="round"
           strokeDasharray={`${circumference}`}
-          strokeDashoffset={offset}
+          animatedProps={arcProps}
         />
       </Svg>
 
@@ -175,6 +191,14 @@ export function CircularProgressRing({
         </View>
         <MonoLabel style={{ marginTop: 2, textAlign: 'center' }}>{label.toUpperCase()}</MonoLabel>
       </View>
+      {tip ? (
+        <View pointerEvents="none" accessible={false} accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ position: 'absolute', width: tipSize, height: tipSize,
+            left: tipPose.x, top: tipPose.y }}>
+          {tip}
+        </View>
+      ) : null}
     </View>
   );
 }

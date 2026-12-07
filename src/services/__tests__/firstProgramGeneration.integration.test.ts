@@ -1,3 +1,4 @@
+import { setInitializeWorkoutProgramV127CallerForTests } from '../../workoutLifecycle/initializeV127Provider';
 /**
  * OPT-IN integration proof against the REAL Firestore Emulator — same
  * pattern as `workoutProgramReconciliation.integration.test.ts`.
@@ -54,7 +55,6 @@ import { buildSeedDocuments } from '../../../scripts/seedWorkoutTemplates';
 import { toPersistedAnswers } from '../../lib/questionnaireAnswers';
 import { resolveWorkoutSchedule } from '../../scheduleEngine/resolver';
 import { WEEKDAY_ORDER,type Weekday } from '../../state/AppState';
-import { setInstallActiveWorkoutProgramInvokerForTests } from '../../workoutLifecycle/authorityProvider';
 import {
   resetWorkoutLifecycleTelemetryLogger,
   setWorkoutLifecycleTelemetryLogger,
@@ -80,7 +80,7 @@ import { getLatestQuestionnaire } from '../userProfile';
 import { contentIdentityFor,generateAndPersistWorkoutProgram,loadActiveWorkoutProgram } from '../workoutPrograms';
 import { ensureScheduleConfigFromQuestionnaire } from '../workoutSchedule';
 import {
-  installWorkoutLifecycleAuthorityFixture,
+  seedWorkoutLifecycleCatalogForTests, installWorkoutLifecycleAuthorityFixture,
   resetWorkoutLifecycleAuthorityFixture,
   setWorkoutLifecycleCanonicalResponseOverrideForTests,
 } from './workoutLifecycleAuthorityFixture';
@@ -174,6 +174,7 @@ describe.skipIf(!enabled)('First program generation — real device regression, 
     setWorkoutLifecycleCanonicalResponseOverrideForTests(null);
     await testEnv.clearFirestore();
     await enableWorkoutLifecycleRollout(testEnv);
+    await seedWorkoutLifecycleCatalogForTests(testEnv);
   });
 
   it('onboarding answers → persist → load → automatic reconciliation → SUCCESS, even before email verification', async () => {
@@ -183,7 +184,7 @@ describe.skipIf(!enabled)('First program generation — real device regression, 
     // `AuthContext`/`useWorkoutPrescription` call.
     const loaded = await getLatestQuestionnaire(UID);
     expect(loaded).not.toBeNull();
-    expect(loaded?.answers.days).toBe(7);
+    expect(loaded?.answers.days).toBe(3);
     expect(loaded?.answers.level).toBe('beginner');
 
     const result = await generateAndPersistWorkoutProgram({
@@ -198,18 +199,19 @@ describe.skipIf(!enabled)('First program generation — real device regression, 
     if (result.status !== 'SUCCESS') return;
     const { program } = result;
 
-    expect(program.availability).toEqual({ days: 7, weekdays: expect.arrayContaining(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']) });
-    expect(program.prescribedTrainingFrequency).toBe(4);
-    expect(program.templateId).toBe('T003');
+    expect(program.availability).toEqual({ days: 3, weekdays: ['MON', 'TUE', 'WED'] });
+    expect((await getDoc(doc(mocks.db as never, 'users', UID, 'questionnaires', QUESTIONNAIRE_ID))).get('answers.days')).toBe(3);
+    expect(program.prescribedTrainingFrequency).toBe(3);
+    expect(program.templateId).toBe('T092');
 
     const weeklySchedule = program.weeklySchedule ?? [];
     const counts = weeklySchedule.reduce<Record<WorkoutDayState, number>>((acc, entry) => {
       acc[entry.state] = (acc[entry.state] ?? 0) + 1;
       return acc;
     }, { TRAINING: 0, ACTIVE_RECOVERY: 0, REST: 0 });
-    expect(counts.TRAINING).toBe(4);
+    expect(counts.TRAINING).toBe(3);
     expect(counts.ACTIVE_RECOVERY).toBe(0);
-    expect(counts.REST).toBe(3);
+    expect(counts.REST).toBe(4);
 
     const lifecycleEvents = await getDocs(collection(
       mocks.db as never,
@@ -232,7 +234,7 @@ describe.skipIf(!enabled)('First program generation — real device regression, 
     const reloaded = await loadActiveWorkoutProgram(UID);
     expect(reloaded).not.toBeNull();
     expect(reloaded?.programId).toBe(program.programId);
-    expect(reloaded?.templateId).toBe('T003');
+    expect(reloaded?.templateId).toBe('T092');
 
     // Schedule Engine must be able to resolve this program — never
     // `PROGRAM_NOT_AVAILABLE` (the Home-screen-visible failure mode).
@@ -309,7 +311,7 @@ describe.skipIf(!enabled)('First program generation — real device regression, 
     // rejecting instead of an authorizer returning a grant with no
     // `canonical`. The invariant under test is unchanged: fail closed,
     // nothing persisted.
-    setInstallActiveWorkoutProgramInvokerForTests(async () => {
+    setInitializeWorkoutProgramV127CallerForTests(async () => {
       throw new Error('WORKOUT_LIFECYCLE_CANONICAL_RESPONSE_MISSING:INITIALIZE');
     });
     try {
@@ -458,7 +460,7 @@ describe.skipIf(!enabled)('First program generation — real device regression, 
 
     expect(result.status).toBe('SUCCESS');
     if (result.status !== 'SUCCESS') return;
-    expect(result.program.templateId).toBe('T003');
-    expect(result.program.prescribedTrainingFrequency).toBe(4);
+    expect(result.program.templateId).toBe('T092');
+    expect(result.program.prescribedTrainingFrequency).toBe(3);
   });
 });

@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -28,12 +30,33 @@ describe('Paywall dev subscription override wiring', () => {
   });
 
   it('the row and the sheet are both gated by `devOverrideAllowed`', () => {
-    // `HIDE_DEV_OVERRIDE_ROW` is a UI-only kill switch layered on top of the
-    // same `devOverrideAllowed` gate (see its doc comment in
-    // PaywallScreen.tsx) — both conditions must still include
-    // `devOverrideAllowed` itself.
-    expect(SOURCE).toMatch(/\{devOverrideAllowed && !HIDE_DEV_OVERRIDE_ROW \? \(\s*<DevSubscriptionOverrideRow/);
-    expect(SOURCE).toMatch(/\{devOverrideAllowed && !HIDE_DEV_OVERRIDE_ROW \? \(\s*<DevSubscriptionOverridePickerSheet/);
+    const source = ts.createSourceFile('PaywallScreen.tsx', SOURCE, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    for (const tag of ['DevSubscriptionOverrideRow', 'DevSubscriptionOverridePickerSheet']) {
+      const elements: (ts.JsxSelfClosingElement | ts.JsxOpeningElement)[] = [];
+      const visit = (node: ts.Node) => {
+        if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node))
+          && node.tagName.getText(source) === tag) elements.push(node);
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      // Check every instance, so an additional unguarded copy cannot pass.
+      expect(elements).toHaveLength(1);
+      for (const element of elements) {
+        let ancestor: ts.Node | undefined = element.parent;
+        while (ancestor && !ts.isConditionalExpression(ancestor)) ancestor = ancestor.parent;
+        if (!ancestor || !ts.isConditionalExpression(ancestor)) throw new Error(`${tag} has no conditional gate`);
+        // Accept SafeAreaView/other wrappers, but only inside the guarded arm.
+        expect(element.pos).toBeGreaterThanOrEqual(ancestor.whenTrue.pos);
+        expect(element.end).toBeLessThanOrEqual(ancestor.whenTrue.end);
+        expect(ancestor.whenFalse.kind).toBe(ts.SyntaxKind.NullKeyword);
+        for (const allowed of [false, true]) for (const hidden of [false, true]) {
+          const rendered = runInNewContext(ancestor.condition.getText(source), {
+            devOverrideAllowed: allowed, HIDE_DEV_OVERRIDE_ROW: hidden,
+          });
+          expect(rendered, `${tag}: allowed=${allowed}, hidden=${hidden}`).toBe(allowed && !hidden);
+        }
+      }
+    }
   });
 
   it('selecting an option forwards straight to the context setter — no local override state', () => {

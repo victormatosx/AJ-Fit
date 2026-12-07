@@ -47,6 +47,7 @@ export const CYCLE_HISTORY_LIMIT = 2048;
 export type CycleProgressionWindowOutcome =
   | {
     status: 'OK';
+    instances: { programInstanceId: string; previousProgramInstanceId: string | null }[];
     windows: CycleInstanceProgressionWindow[];
     executions: DocumentData[];
     scheduleEvents: DocumentData[];
@@ -201,6 +202,11 @@ export async function loadCycleProgressionWindow(input: {
 
   return {
     status: 'OK',
+    instances: instances.map(instance => ({
+      programInstanceId: instance.id,
+      previousProgramInstanceId: typeof instance.data.previousProgramInstanceId === 'string'
+        ? instance.data.previousProgramInstanceId : null,
+    })),
     windows: usable.map((item) => item.window),
     executions: [...executions.values()],
     scheduleEvents: [...scheduleEvents.values()],

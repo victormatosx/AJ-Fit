@@ -26,12 +26,12 @@ export function needsNutritionGoalCategory(goal: NutritionGoal): boolean {
  */
 export type ProfileStepId =
   | 'nutritionGoalCategory' | 'progressionPace' | 'targetWeightKg' | 'nonTrainingActivityLevel'
-  | 'mealSlots' | 'preferredFoodIds' | 'excludedFoodIds'
+  | 'mealSlots' | 'dietaryPattern' | 'preferredFoodIds' | 'excludedFoodIds'
   | 'excludedAllergens' | 'supplements' | 'varietyPreference';
 
 export const PROFILE_STEP_IDS: readonly ProfileStepId[] = [
   'nutritionGoalCategory', 'progressionPace', 'targetWeightKg', 'nonTrainingActivityLevel',
-  'mealSlots', 'preferredFoodIds', 'excludedFoodIds', 'excludedAllergens', 'supplements', 'varietyPreference',
+  'mealSlots', 'dietaryPattern', 'preferredFoodIds', 'excludedFoodIds', 'excludedAllergens', 'supplements', 'varietyPreference',
 ];
 export function profileStepOrder(goal: NutritionGoal): ProfileStepId[] {
   return PROFILE_STEP_IDS.filter((id) => id !== 'nutritionGoalCategory' || needsNutritionGoalCategory(goal));
@@ -52,6 +52,7 @@ export function canContinueProfileStep(step: ProfileStepId, draft: ProfileDraft,
       || (Number.isFinite(draft.targetWeightKg) && draft.targetWeightKg > 0 && draft.targetWeightKg <= 500);
     case 'nonTrainingActivityLevel': return draft.nonTrainingActivityLevel != null;
     case 'mealSlots': return Array.isArray(draft.mealSlots) && draft.mealSlots.length >= 2 && draft.mealSlots.length <= 6;
+    case 'dietaryPattern': return true; // optional
     case 'preferredFoodIds': return true; // optional
     case 'excludedFoodIds': return true; // optional
     case 'excludedAllergens': return true; // optional
@@ -64,12 +65,6 @@ export function canContinueProfileStep(step: ProfileStepId, draft: ProfileDraft,
 /** Whether every required field across the whole flow is present — the review step's final gate. */
 export function isProfileDraftComplete(goal: NutritionGoal, draft: ProfileDraft): boolean {
   return profileStepOrder(goal).every((step) => canContinueProfileStep(step, draft, goal));
-}
-
-/** No selection reuses the existing unrestricted value; a second tap clears it. */
-export function toggleDietaryPattern(current: NutritionProfile['dietaryPattern'] | undefined,
-  selected: Exclude<NutritionProfile['dietaryPattern'], 'omnivore'>): NutritionProfile['dietaryPattern'] {
-  return current === selected ? 'omnivore' : selected;
 }
 
 /** Keep historical answers (including safety flags/usual foods), without document metadata. */

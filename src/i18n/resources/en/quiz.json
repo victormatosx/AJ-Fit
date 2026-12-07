@@ -226,6 +226,11 @@
     "flexible": {
       "label": "I want to train freely"
     },
+    "modeLabel": "How do you want to train?",
+    "mode": {
+      "fixed": "Fixed days",
+      "flexible": "Flexible training"
+    },
     "fixedModeLink": "I want to choose the weekdays",
     "flexibleFrequency": "How many times per week?",
     "frequencyAccessibilityLabel": "{{count}} workouts per week",
@@ -854,7 +859,7 @@
   },
   "muscleFocus": {
     "title": "Muscles to prioritize",
-    "sub": "Tap to select the muscles you want to prioritize, or tap Continue to skip prioritizing.",
+    "sub": "Select the muscles to prioritize, or tap Next without prioritizing.",
     "selection": "Selected muscles",
     "front": "Front",
     "back": "Back",

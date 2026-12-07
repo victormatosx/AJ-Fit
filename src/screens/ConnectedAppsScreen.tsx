@@ -18,6 +18,7 @@ import {
   readHealthIntegrationIntent,
 } from '../services/healthIntegrationPreferences';
 import type { HealthConnectionIntent } from '../types/healthIntegration';
+import { healthIntegrationEnabledLabelKey } from './healthIntegrationPresentation';
 
 /**
  * Settings → "Apps conectados" — a navigational list between the Settings
@@ -71,7 +72,7 @@ export function ConnectedAppsScreen({
   const statusLabel = intent === 'loading'
     ? t('settings:values.healthIntegrationLoading')
     : intent === 'enabled'
-      ? t('settings:values.healthIntegrationEnabled')
+      ? t(healthIntegrationEnabledLabelKey(platform))
       : intent === 'disabled'
         ? t('settings:values.healthIntegrationDisabled')
         : t('settings:values.healthIntegrationNotConfigured');

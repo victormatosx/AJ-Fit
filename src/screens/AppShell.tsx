@@ -163,6 +163,7 @@ import { EvolutionUnlockScreen } from './EvolutionUnlockScreen';
 import { EvolutionCelebration } from '../components/evolution/EvolutionCelebration';
 import { EvolutionDebugPanel } from '../components/dev/EvolutionDebugPanel';
 import { AjDebugPanel } from '../components/dev/AjDebugPanel';
+import { NutritionGenerationDevTools } from '../components/dev/NutritionGenerationDevTools';
 import type { EvolutionDebugPreset } from '../home/evolutionDebugPresets';
 import { NewPlanRevealScreen } from './NewPlanRevealScreen';
 import type { PendingEvolutionType } from '../workoutLifecycle/types';
@@ -2508,6 +2509,7 @@ function AppShellContent({
             onOpenProgress={() => setTab('progress')}
           />
         </PersistentScreen>
+        <NutritionGenerationDevTools visible={tab === 'nutrition'} />
         <EvolutionDebugPanel
           visible={tab === 'home'}
           activePresetId={evolutionDebugPreset?.id ?? null}

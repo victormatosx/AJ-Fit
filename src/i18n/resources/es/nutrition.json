@@ -224,9 +224,11 @@
           "omnivore": "Omnívoro",
           "vegetarian": "Vegetariano",
           "vegan": "Vegano",
-          "pescatarian": "Pescetariano"
+          "pescatarian": "Pescetariano",
+          "none": "Ninguna de estas opciones"
         },
-        "subtitle": "Opcional. Elige un patrón o tócalo de nuevo para desmarcar. También se respetarán las exclusiones individuales."
+        "subtitle": "Si sigues alguna de estas dietas, selecciónala abajo. Si no, elige \"Ninguna de estas opciones\".",
+        "editorSubtitle": "Opcional. Toca de nuevo la opción seleccionada para desmarcarla. Se mantendrán las alergias, intolerancias y exclusiones."
       },
       "preferredFoodIds": {
         "title": "Alimentos que quieres incluir",
@@ -455,7 +457,10 @@
     "recipeBadge": "Receta",
     "clearSearch": "Borrar búsqueda",
     "retry": "Intentar de nuevo",
-    "selectionLimit": "Puedes seleccionar hasta {{count}} alimentos. Quita uno para añadir otro."
+    "selectionLimit": "Puedes seleccionar hasta {{count}} alimentos. Quita uno para añadir otro.",
+    "selectedCount_one": "{{count}} seleccionado",
+    "selectedCount_other": "{{count}} seleccionados",
+    "clearAll": "Borrar todo"
   },
   "customFood": {
     "title": "Crear alimento",

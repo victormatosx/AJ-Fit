@@ -21,9 +21,15 @@ describe('real load-progress wiring', () => {
       workoutHook.indexOf('const recordSet = useCallback'),
       workoutHook.indexOf('const skipSet = useCallback'),
     );
-    expect(recordBlock.indexOf('await mutationQueueRef.current.enqueue')).toBeLessThan(
-      recordBlock.indexOf('publishWorkoutLoadRefresh(uid, execution.executionId)'),
-    );
+    const enqueue = recordBlock.indexOf('mutationQueueRef.current.enqueue(mutationKey, async () => {');
+    const persisted = recordBlock.indexOf('await recordSetExecution(', enqueue);
+    const published = recordBlock.indexOf('publishWorkoutLoadRefresh(uid, executionId)', persisted);
+    const callbackEnd = recordBlock.indexOf('\n      });', persisted);
+    expect(enqueue).toBeGreaterThan(-1);
+    expect(persisted).toBeGreaterThan(enqueue);
+    expect(published).toBeGreaterThan(persisted);
+    expect(published).toBeLessThan(callbackEnd);
+    expect(recordBlock.indexOf('setExecution((current)', callbackEnd)).toBeGreaterThan(callbackEnd);
   });
 
   it('offers the requested search, record list and four time ranges', () => {

@@ -219,14 +219,16 @@
         "subtitle": "Escolha entre 2 e 6 refeições."
       },
       "dietaryPattern": {
-        "title": "Qual é o seu padrão alimentar?",
+        "title": "Tem algum padrão alimentar?",
         "options": {
           "omnivore": "Onívoro",
           "vegetarian": "Vegetariano",
           "vegan": "Vegano",
-          "pescatarian": "Pescetariano"
+          "pescatarian": "Pescetariano",
+          "none": "Nenhuma dessas opções"
         },
-        "subtitle": "Opcional. Escolha um padrão ou toque novamente para desmarcar. As exclusões abaixo também serão respeitadas."
+        "subtitle": "Se você segue uma dessas dietas, selecione abaixo. Caso contrário, escolha \"Nenhuma dessas opções\".",
+        "editorSubtitle": "Opcional. Toque novamente na opção selecionada para desmarcar. Alergias, intolerâncias e exclusões serão mantidas."
       },
       "preferredFoodIds": {
         "title": "Alimentos que deseja incluir",
@@ -455,7 +457,10 @@
     "recipeBadge": "Receita",
     "clearSearch": "Limpar busca",
     "retry": "Tentar novamente",
-    "selectionLimit": "Você pode selecionar até {{count}} alimentos. Remova um para adicionar outro."
+    "selectionLimit": "Você pode selecionar até {{count}} alimentos. Remova um para adicionar outro.",
+    "selectedCount_one": "{{count}} selecionado",
+    "selectedCount_other": "{{count}} selecionados",
+    "clearAll": "Limpar tudo"
   },
   "customFood": {
     "title": "Criar alimento",

@@ -6,10 +6,11 @@ import {
   TextInput,
   Pressable,
   ActivityIndicator,
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
   Platform,
   ScrollView,
+  TouchableWithoutFeedback,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -195,6 +196,40 @@ export function AuthScreen({
   const reduceMotion = useReducedMotionPreference();
   const [signupStep, setSignupStep] = useState<SignupStep>('choice');
   const [sheetHeight, setSheetHeight] = useState(0);
+  // The push the sheet needs to clear the keyboard isn't the same for every
+  // mode: login has a button stack (forgot link, Apple/Google, Entrar,
+  // footer) below its fields that's fine staying hidden under the keyboard,
+  // so a small clearance is enough. Signup and reset have only their own
+  // "Continuar"/"Criar conta"/submit button below the field(s), which does
+  // need to stay reachable, so those ride almost the keyboard's full height.
+  const KEYBOARD_FIELD_CLEARANCE = 56;
+  const FULL_RISE_BOTTOM_MARGIN = 24;
+  const [rawKeyboardHeight, setRawKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return undefined;
+    const showSub = Keyboard.addListener('keyboardWillShow', (e) =>
+      setRawKeyboardHeight(e.endCoordinates.height),
+    );
+    const hideSub = Keyboard.addListener('keyboardWillHide', () => setRawKeyboardHeight(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+  const keyboardPush =
+    rawKeyboardHeight === 0
+      ? 0
+      : mode === 'reset' || mode === 'signup'
+        ? Math.max(0, rawKeyboardHeight - FULL_RISE_BOTTOM_MARGIN)
+        : KEYBOARD_FIELD_CLEARANCE;
+  const keyboardPushAnim = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(keyboardPushAnim, {
+      toValue: keyboardPush,
+      duration: 220,
+      useNativeDriver: false,
+    }).start();
+  }, [keyboardPush, keyboardPushAnim]);
   const nameRef = useRef<TextInput>(null);
   const emailRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
@@ -506,8 +541,15 @@ export function AuthScreen({
     };
   }, [error, passwordPolicyMet, reduceMotion]);
 
-  const showBackButton = mode === 'signup' && signupStep !== 'choice';
+  const showBackButton = (mode === 'signup' && signupStep !== 'choice') || mode === 'reset';
   const handleVisualBack = () => {
+    if (mode === 'reset') {
+      // The only door into 'reset' is "Esqueceu a senha?" on the login form,
+      // so back always means "I changed my mind, take me there" rather than
+      // anything mode-local to undo.
+      switchMode('login');
+      return;
+    }
     // Moves between the form's sub-steps only. It never changes `mode`, so it
     // can't drop the user out of signup.
     setSignupStep((current) => (current === 'password' ? 'details' : 'choice'));
@@ -518,6 +560,8 @@ export function AuthScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+      <View style={{ flex: 1 }}>
       <SafeAreaView edges={['top']}>
         {showBackButton ? (
           <View style={{ paddingHorizontal: 22, paddingTop: 15 }}>
@@ -554,17 +598,17 @@ export function AuthScreen({
         look={signupStep === 'choice' ? undefined : [0, 2.2]}
         reduceMotion={reduceMotion}
         topInset={insets.top}
+        keyboardHeight={keyboardPush}
+        minSize={58}
+        maxSize={96}
       />
 
-      <KeyboardAvoidingView
-        style={{ flex: 1, justifyContent: 'flex-end' }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      <Animated.View style={{ flex: 1, justifyContent: 'flex-end', paddingBottom: keyboardPushAnim }}>
         <AqSheet
           delay={reduceMotion ? 0 : AJ_SHEET_SCREEN.sheetRiseAtMs}
           reduceMotion={reduceMotion}
           onSheetLayout={setSheetHeight}
-          style={{ paddingBottom: Math.max(34, insets.bottom + 16) }}
+          style={{ paddingTop: 18, paddingBottom: Math.max(34, insets.bottom + 16) }}
         >
           <ScrollView
             contentContainerStyle={{ gap: 14 }}
@@ -607,24 +651,19 @@ export function AuthScreen({
                     <>
                       {showApple && (
                         socialBusy === 'apple' ? (
-                          <SocialBusyButton tone="inverse" />
+                          <SocialBusyButton />
                         ) : (
                           <AqSecondaryButton
                             label={t('social.continueWith', { provider: 'Apple' })}
                             onPress={() => handleSocial('apple')}
                             disabled={busy}
-                            icon={<Icon name="apple" size={19} color="#fff" />}
-                            style={{
-                              backgroundColor: theme.colors.inverseSurface,
-                              borderColor: theme.colors.inverseSurface,
-                            }}
-                            textStyle={{ color: theme.colors.inverseForeground }}
+                            icon={<Icon name="apple" size={19} color={theme.colors.textPrimary} />}
                           />
                         )
                       )}
                       {showGoogle && (
                         socialBusy === 'google' ? (
-                          <SocialBusyButton tone="outline" />
+                          <SocialBusyButton />
                         ) : (
                           <AqSecondaryButton
                             label={t('social.continueWith', { provider: 'Google' })}
@@ -771,12 +810,7 @@ export function AuthScreen({
                           label={t('social.continueWith', { provider: 'Apple' })}
                           onPress={() => handleSocial('apple')}
                           disabled={busy}
-                          icon={<Icon name="apple" size={19} color="#fff" />}
-                          style={{
-                            backgroundColor: theme.colors.inverseSurface,
-                            borderColor: theme.colors.inverseSurface,
-                          }}
-                          textStyle={{ color: theme.colors.inverseForeground }}
+                          icon={<Icon name="apple" size={19} color={theme.colors.textPrimary} />}
                         />
                       )}
                       {showGoogle && (
@@ -918,7 +952,9 @@ export function AuthScreen({
             </Animated.View>
           </ScrollView>
         </AqSheet>
-      </KeyboardAvoidingView>
+      </Animated.View>
+      </View>
+      </TouchableWithoutFeedback>
 
       <Modal
         visible={googleUnavailableNotice}
@@ -975,9 +1011,8 @@ export function AuthScreen({
  * and keeps the per-provider busy state visible rather than collapsing every
  * provider into one global spinner.
  */
-function SocialBusyButton({ tone }: { tone: 'inverse' | 'outline' }) {
+function SocialBusyButton() {
   const { theme } = useTheme();
-  const inverse = tone === 'inverse';
   return (
     <View
       accessibilityRole="progressbar"
@@ -986,13 +1021,13 @@ function SocialBusyButton({ tone }: { tone: 'inverse' | 'outline' }) {
         paddingVertical: 15,
         borderRadius: theme.radii.md,
         borderWidth: 1,
-        borderColor: inverse ? theme.colors.inverseSurface : theme.colors.fieldBorderStrong,
-        backgroundColor: inverse ? theme.colors.inverseSurface : theme.colors.surface,
+        borderColor: theme.colors.fieldBorderStrong,
+        backgroundColor: theme.colors.surface,
         alignItems: 'center',
         justifyContent: 'center',
       }}
     >
-      <ActivityIndicator color={inverse ? theme.colors.inverseForeground : theme.colors.textPrimary} />
+      <ActivityIndicator color={theme.colors.textPrimary} />
     </View>
   );
 }
@@ -1352,7 +1387,7 @@ function AuthInput({
           hitSlop={10}
           accessibilityRole="button"
           accessibilityLabel={trailingAccessibilityLabel}
-          style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+          style={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}
         >
           <Icon name={trailing} size={18} color={theme.colors.authInputIcon} />
         </Pressable>

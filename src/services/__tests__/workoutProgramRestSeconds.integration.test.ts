@@ -1,3 +1,5 @@
+import { workoutExercisesFromPlan } from '../../screens/workoutScreenPlan';
+import { LEGACY_REST_SECONDS_FALLBACK } from '../../workoutPrescription/restPrescription';
 /**
  * OPT-IN integration proof against the REAL Firestore Emulator — same
  * pattern as `workoutProgramReconciliation.integration.test.ts`. Proves
@@ -40,7 +42,7 @@ vi.mock('../../lib/firebase', () => ({
 
 import { finishWorkoutExecution,recordSetExecution,startOrResumeWorkoutExecution } from '../workoutExecutions';
 import { generateAndPersistWorkoutProgram } from '../workoutPrograms';
-import { installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
+import { seedWorkoutLifecycleCatalogForTests, installWorkoutLifecycleAuthorityFixture,resetWorkoutLifecycleAuthorityFixture } from './workoutLifecycleAuthorityFixture';
 import { enableWorkoutLifecycleRollout } from './workoutLifecycleRolloutFixture';
 
 const T003_SEED = buildSeedDocuments().find((t) => t.id === 'T003');
@@ -68,6 +70,7 @@ describe.skipIf(!enabled)('restSeconds persistence — real Firestore Emulator i
   beforeEach(async () => {
     await testEnv.clearFirestore();
     await enableWorkoutLifecycleRollout(testEnv);
+    await seedWorkoutLifecycleCatalogForTests(testEnv);
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       const rawDb = ctx.firestore();
       await setDoc(doc(rawDb, 'users', UID), {
@@ -85,7 +88,7 @@ describe.skipIf(!enabled)('restSeconds persistence — real Firestore Emulator i
     });
   });
 
-  it('(9) a newly generated program persists restSeconds on every exercise, exactly as composed', async () => {
+  it('(9) preserves the current v1.27 absence of restSeconds and resolves the documented runtime fallback', async () => {
     const result = await generateAndPersistWorkoutProgram({
       uid: UID, questionnaireId: QUESTIONNAIRE_ID, questionnaireVersion: 1,
       answers: ANSWERS, source: 'automatic_reconciliation',
@@ -95,16 +98,15 @@ describe.skipIf(!enabled)('restSeconds persistence — real Firestore Emulator i
 
     const snapshot = await getDoc(doc(mocks.db as never, 'users', UID, 'workoutPrograms', result.program.programId));
     const data = snapshot.data() as { sessions: Array<{ exercises: Array<{ restSeconds?: number }> }> };
-    for (const session of data.sessions) {
-      for (const exercise of session.exercises) {
-        expect(exercise.restSeconds).toBeDefined();
-        expect(typeof exercise.restSeconds).toBe('number');
-      }
-    }
-    // Matches what the in-memory plan already carried — Rules accepted the
-    // extra field without needing any Rules changes (no per-exercise key
-    // allowlist exists for `sessions[].exercises[]`).
-    expect(data.sessions[0].exercises[0].restSeconds).toBe(result.program.sessions[0].exercises[0].restSeconds);
+    expect(result.program.versions.templateLibrary).toBe('1.27.0');
+    data.sessions.forEach((session, sessionIndex) => {
+      const runtime = workoutExercisesFromPlan(result.program, 'pt-BR', sessionIndex);
+      session.exercises.forEach((exercise, exerciseIndex) => {
+        expect(exercise.restSeconds).toBe(result.program.sessions[sessionIndex].exercises[exerciseIndex].restSeconds);
+        expect(exercise.restSeconds).toBeUndefined(); // canonical v1.27 does not derive rest from goal
+        expect(runtime[exerciseIndex].rest).toBe(LEGACY_REST_SECONDS_FALLBACK);
+      });
+    });
   });
 
   it('(14)(15)(16) Workout Execution start/recordSet/finish keep working unaffected by the new restSeconds field', async () => {

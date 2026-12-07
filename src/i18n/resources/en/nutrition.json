@@ -224,9 +224,11 @@
           "omnivore": "Omnivore",
           "vegetarian": "Vegetarian",
           "vegan": "Vegan",
-          "pescatarian": "Pescatarian"
+          "pescatarian": "Pescatarian",
+          "none": "None of these options"
         },
-        "subtitle": "Optional. Choose one pattern or tap it again to clear. Individual exclusions below also apply."
+        "subtitle": "If you follow one of these diets, select it below. Otherwise, choose \"None of these options\".",
+        "editorSubtitle": "Optional. Tap the selected option again to deselect it. Allergies, intolerances and exclusions will be kept."
       },
       "preferredFoodIds": {
         "title": "Foods you want to include",
@@ -455,7 +457,10 @@
     "recipeBadge": "Recipe",
     "clearSearch": "Clear search",
     "retry": "Try again",
-    "selectionLimit": "You can select up to {{count}} foods. Remove one to add another."
+    "selectionLimit": "You can select up to {{count}} foods. Remove one to add another.",
+    "selectedCount_one": "{{count}} selected",
+    "selectedCount_other": "{{count}} selected",
+    "clearAll": "Clear all"
   },
   "customFood": {
     "title": "Create food",

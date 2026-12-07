@@ -1,14 +1,16 @@
 import { deleteApp,initializeApp,type App } from 'firebase-admin/app';
 import { Timestamp,getFirestore,type Firestore } from 'firebase-admin/firestore';
 import type { CallableRequest } from 'firebase-functions/v2/https';
-import { afterAll,beforeAll,beforeEach,describe,expect,it } from 'vitest';
+import { afterAll,afterEach,beforeAll,beforeEach,describe,expect,it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { concurrentTransactions, concurrentValues, drainConcurrentTransactions, CONCURRENT_EMULATOR_TIMEOUT_MS } from '../../__tests__/concurrentTransactions';
 
 import { finalizeWorkoutSessionHandler } from '../finalizeWorkoutSession';
 import { seedRealPrescriptionCatalog } from './realCatalogFixture';
 
 const enabled = process.env.FINALIZE_WORKOUT_SESSION_INTEGRATION === '1';
-const UID = 'finalize-alice';
-const OTHER_UID = 'finalize-mallory';
+let UID = `finalize-alice-${randomUUID()}`;
+let OTHER_UID = `finalize-mallory-${randomUUID()}`;
 const PROGRAM_ID = 'wpg_finalize';
 const INSTANCE_ID = 'wpi_finalize';
 const EXECUTION_ID = 'exec_finalize_0';
@@ -77,6 +79,7 @@ describe.skipIf(!enabled)('finalizeWorkoutSession — real Firestore Emulator in
   });
 
   afterAll(async () => { await deleteApp(app); });
+  afterEach(drainConcurrentTransactions, CONCURRENT_EMULATOR_TIMEOUT_MS);
 
   beforeEach(async () => {
     await db.recursiveDelete(root).catch(() => {});
@@ -87,6 +90,9 @@ describe.skipIf(!enabled)('finalizeWorkoutSession — real Firestore Emulator in
       db.collection('workoutPilotEnrollment').doc(UID).delete(),
       db.collection('workoutPilotEnrollment').doc(OTHER_UID).delete(),
     ]);
+    UID = `finalize-alice-${randomUUID()}`;
+    OTHER_UID = `finalize-mallory-${randomUUID()}`;
+    root = db.collection('users').doc(UID);
     await Promise.all([
       root.collection('workoutPrograms').doc(PROGRAM_ID).set(program()),
       root.collection('programInstances').doc(INSTANCE_ID).set({
@@ -597,7 +603,13 @@ describe.skipIf(!enabled)('finalizeWorkoutSession — real Firestore Emulator in
   // Schedule validation (`performedResolution` above) before the normal
   // SESSION_READY check — confirms that extra branch is exactly as race-safe
   // as the plain path already proven above.
-  it('two concurrent finalize requests for the SAME early-finished execution: exactly one advance, no double-skip', async () => {
+  it.each([
+    { count: 2, abortFirstAttempt: false },
+    { count: 10, abortFirstAttempt: false },
+    { count: 2, abortFirstAttempt: true },
+  ])('concurrent finalize requests for the SAME early-finished execution: one advance ($count requests, abort=$abortFirstAttempt)', async ({ count, abortFirstAttempt }) => {
+    const caseUid = UID;
+    const finalizeCase = () => finalizeWorkoutSessionHandler(request(caseUid, { executionId: EXECUTION_ID }), db);
     await enrollPilot();
     const thursday = '2026-09-17';
     const friday = '2026-09-18';
@@ -630,9 +642,12 @@ describe.skipIf(!enabled)('finalizeWorkoutSession — real Firestore Emulator in
       })),
     ]);
 
-    const [first, second] = await Promise.all([finalize(), finalize()]);
-    expect(first.status).toBe('COMPLETED');
-    expect(second.status).toBe('COMPLETED');
+    const { outcomes, metrics } = await concurrentTransactions(db, Array.from({ length: count }, () => finalizeCase),
+      { label: `EARLY_FINALIZE:${count}:abort=${abortFirstAttempt}`, abortFirstAttempt });
+    for (const result of concurrentValues(outcomes)) expect(result.status).toBe('COMPLETED');
+    expect(metrics.entered).toBe(count);
+    expect(metrics.maxActive).toBeGreaterThanOrEqual(count);
+    if (abortFirstAttempt) expect(metrics.attempts[0]).toBeGreaterThanOrEqual(2);
     const [state, completedEvents] = await Promise.all([
       root.collection('workoutPrograms').doc(PROGRAM_ID).collection('scheduleState').doc(INSTANCE_ID).get(),
       root.collection('workoutPrograms').doc(PROGRAM_ID).collection('scheduleEvents').get(),
@@ -643,7 +658,13 @@ describe.skipIf(!enabled)('finalizeWorkoutSession — real Firestore Emulator in
       nextSessionIndex: 0, suggestedSessionIndex: 0, cursorDate: thursday, lastCompletedAt: thursday,
     });
     expect(completedEvents.docs.filter((doc) => doc.data().type === 'COMPLETED')).toHaveLength(1);
-  }, 10_000);
+    // Retry after the commit result was lost: same durable event and cursor.
+    await expect(finalizeCase()).resolves.toMatchObject({ status: 'COMPLETED' });
+    expect((await root.collection('workoutPrograms').doc(PROGRAM_ID).collection('scheduleEvents').get()).docs
+      .filter(event => event.get('type') === 'COMPLETED')).toHaveLength(1);
+    expect((await root.collection('workoutPrograms').doc(PROGRAM_ID).collection('scheduleState').doc(INSTANCE_ID).get())
+      .get('nextSessionIndex')).toBe(0);
+  }, CONCURRENT_EMULATOR_TIMEOUT_MS);
 
   // Audit hardening (timezone §2 — "treino iniciado antes da meia-noite e
   // finalizado depois"): a non-UTC, DST-free zone (America/Sao_Paulo,
