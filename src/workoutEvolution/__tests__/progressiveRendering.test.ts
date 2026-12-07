@@ -38,7 +38,11 @@ describe('useWorkoutEvolution — provisional SUMMARY_READY commit ordering', ()
   });
 
   it('records evolution_first_useful_content only at the provisional commit, and evolution_authoritative_ready at every terminal commit', () => {
-    const provisionalBlock = hook.slice(hook.indexOf('buildProvisionalEvolutionViewModel('), hook.indexOf('buildProvisionalEvolutionViewModel(') + 200);
+    // Window widened from 200 to 260 when `consolidatedProgress` (Home
+    // indicators hidden during active workout — root cause + fix) was threaded
+    // into the provisional call's input literal; the ordering invariant below
+    // is unchanged.
+    const provisionalBlock = hook.slice(hook.indexOf('buildProvisionalEvolutionViewModel('), hook.indexOf('buildProvisionalEvolutionViewModel(') + 260);
     expect(provisionalBlock).toContain("recordPerfMark('evolution_first_useful_content')");
     // Only successful authoritative outcomes mark readiness: the early
     // UNAVAILABLE return and the main success path. A catch/error (including

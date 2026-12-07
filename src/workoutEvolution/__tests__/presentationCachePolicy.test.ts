@@ -3,9 +3,11 @@ import type { EvolutionSummaryPresentationCache } from '../../lib/evolutionSumma
 import { buildEvolutionTickerContent } from '../tickerItems';
 import { nextViewModelAfterLoad } from '../loadReducer';
 import {
+  evolutionSummaryOf,
   viewModelFromEvolutionPresentationCache,
   viewModelWhileEvolutionRefreshes,
 } from '../presentationCachePolicy';
+import { buildEvolutionViewModel, type LifecycleContext } from '../viewModel';
 import type { EvolutionViewModel } from '../types';
 
 const cached: EvolutionSummaryPresentationCache = {
@@ -67,5 +69,33 @@ describe('Evolution presentation cache policy', () => {
     ] as EvolutionViewModel[]) {
       expect(viewModelWhileEvolutionRefreshes(viewModel)).toBe(viewModel);
     }
+  });
+
+  // "Home indicators hidden during active workout" root-cause fix — a disk
+  // cache entry written BEFORE the fix (or written while reopening the app
+  // with an execution still IN_PROGRESS) can legitimately hold a masked
+  // summary (`activeDays`/`sessionsCompleted`/`adherenceQuality` all null).
+  // The fix does not special-case the cache at all: it relies on the NEXT
+  // authoritative `useWorkoutEvolution.ts` write-through
+  // (`writeEvolutionSummaryPresentationCache`, gated on
+  // `evolutionSummaryOf(authoritativeViewModel)` being truthy) to overwrite
+  // it with corrected values. This proves that write-through input is now
+  // correct even while `hasInProgressExecution` is still true.
+  it('self-heals a previously-contaminated cache entry: the next authoritative commit carries real numbers, ready to overwrite it', () => {
+    const contaminatedCacheEntry: EvolutionSummaryPresentationCache['summary'] = {
+      activeLevel: 'BEGINNER', cycleNumber: 2, proximity: null,
+      activeDays: null, sessionsCompleted: null, adherenceQuality: null,
+    };
+    expect(contaminatedCacheEntry.activeDays).toBeNull(); // the masked value this fix eliminates going forward
+
+    const lifecycle: LifecycleContext = { earnedLevel: 'BEGINNER', activeLevel: 'BEGINNER', cycleNumber: 2, isHistoryComplete: true };
+    const nextAuthoritativeViewModel = buildEvolutionViewModel({
+      now: new Date('2026-06-01T00:00:00.000Z'), lifecycle, pending: null, autoActivationNotice: null,
+      decision: { type: 'NO_ACTION', reason: 'IN_PROGRESS_EXECUTION' },
+      consolidatedProgress: { activeDays: 19, validSessionCount: 14, adherenceRatio: 0.92, adherenceQuality: 'HIGH' },
+    });
+    const summaryToPersist = evolutionSummaryOf(nextAuthoritativeViewModel);
+    expect(summaryToPersist).not.toBeNull();
+    expect(summaryToPersist).toMatchObject({ activeDays: 19, sessionsCompleted: 14, adherenceQuality: 'HIGH' });
   });
 });

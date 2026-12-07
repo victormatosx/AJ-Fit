@@ -32,6 +32,7 @@ import type { CurrentTrainingLevel, PendingEvolution } from '../workoutLifecycle
 import type { FinalWorkoutPlan } from '../workoutPrescription/types';
 import { computePrescriptionDiff, type PrescriptionDiffSummary } from './diff';
 import { buildEvolutionViewModel, buildProvisionalEvolutionViewModel, type LifecycleContext } from './viewModel';
+import { deriveConsolidatedProgress } from './consolidatedProgress';
 import { nextViewModelAfterLoad } from './loadReducer';
 import type { EvolutionViewModel, PendingEvolutionSummary } from './types';
 import {
@@ -250,6 +251,26 @@ export function useWorkoutEvolution(activeProgramInstanceId: string | null = nul
         cycleNumber: lifecycle.cycle.cycleNumber,
         isHistoryComplete: lifecycle.lifecycle.initializationOrigin !== 'V1_MIGRATION_BASELINE',
       };
+      // Progress facts already earned, independent of whether a NEW
+      // evolution may be evaluated right now (docs: Home indicators hidden
+      // during active workout — root cause + fix audit). `progressionFull`
+      // is its OWN independent read (NOT the same in-flight-deduped call as
+      // `lifecycle` above whenever `!options?.skipReconcile` — in that common
+      // path `lifecycle` comes from `reconcileWorkoutLifecycle`'s own raw
+      // `loadWorkoutLifecycle`, see `workoutLifecycleApplication.ts`). The
+      // two agree on which cycle they describe because `reconcileWorkoutLifecycle`
+      // is fully awaited — including any mutation it makes — BEFORE this
+      // `Promise.all` (and therefore `progressionFull`'s own read) ever
+      // starts; see `deriveConsolidatedProgress`'s doc comment
+      // (`consolidatedProgress.ts`) for exactly what the `cycleNumber` check
+      // inside it does and does not guard against. Computed exactly once
+      // here and reused, unchanged, by BOTH the provisional and the
+      // authoritative view-model builders below — never recompute it a
+      // second time for either call.
+      const consolidatedProgress = deriveConsolidatedProgress({
+        progressionFull,
+        lifecycleCycleNumber: lifecycleContext.cycleNumber,
+      });
       // Progressive rendering (Fase 5.2): `summary` is already safe and final
       // here — it's computed identically inside every possible terminal kind
       // below, regardless of what the pending/notice tail resolves to (see
@@ -258,7 +279,7 @@ export function useWorkoutEvolution(activeProgramInstanceId: string | null = nul
       // instead of a bare "loading" label for the remaining events/notice
       // round trip, without ever needing to later correct it.
       if (isCurrent() && isInitialLoad) {
-        commitViewModel(buildProvisionalEvolutionViewModel({ lifecycle: lifecycleContext, decision, pausedAtLocalDate, intermediateCyclesEarned }));
+        commitViewModel(buildProvisionalEvolutionViewModel({ lifecycle: lifecycleContext, decision, pausedAtLocalDate, intermediateCyclesEarned, consolidatedProgress }));
         recordPerfMark('evolution_first_useful_content');
         recordPerfMark('evolution_current_summary_visible');
         visibleProgramInstanceIdRef.current = lifecycle.programInstance.programInstanceId;
@@ -283,6 +304,7 @@ export function useWorkoutEvolution(activeProgramInstanceId: string | null = nul
           autoActivationNotice,
           pausedAtLocalDate,
           intermediateCyclesEarned,
+          consolidatedProgress,
         });
         visibleProgramInstanceIdRef.current = lifecycle.programInstance.programInstanceId;
         commitViewModel(authoritativeViewModel);

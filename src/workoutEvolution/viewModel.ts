@@ -1,4 +1,5 @@
 import { requiredActiveDaysForLevel } from '../home/evoRingMetrics';
+import type { ConsolidatedProgress } from './consolidatedProgress';
 import type { ProgressionDecision } from '../progressionEngineV2/types';
 import { isPromptable, type DeferralView } from '../workoutLifecycle/deferral';
 import type { CurrentTrainingLevel, PendingEvolutionType } from '../workoutLifecycle/types';
@@ -20,10 +21,25 @@ export interface LifecycleContext {
   isHistoryComplete: boolean;
 }
 
+interface SummaryExtra {
+  pausedAtLocalDate: string | null;
+  intermediateCyclesEarned: number | null;
+  /**
+   * `null` in two cases — see `deriveConsolidatedProgress`'s doc comment for
+   * the full reasoning: (1) `evaluateProgressionV2ForUserFull` itself didn't
+   * resolve for this load (rare), or (2) it resolved for a cycle that no
+   * longer matches the one being presented. Either way, `buildProgressingSummary`
+   * only ever CONSULTS this value for the specific `NO_ACTION`/
+   * `IN_PROGRESS_EXECUTION` reason — never for any other `NO_ACTION` reason
+   * the engine may add in the future, and never for any other decision type.
+   */
+  consolidatedProgress: ConsolidatedProgress | null;
+}
+
 function buildProgressingSummary(
   decision: ProgressionDecision,
   lifecycle: LifecycleContext,
-  extra: { pausedAtLocalDate: string | null; intermediateCyclesEarned: number | null },
+  extra: SummaryExtra,
 ): ProgressingSummary {
   const base = {
     earnedLevel: lifecycle.earnedLevel,
@@ -35,7 +51,28 @@ function buildProgressingSummary(
     intermediateCyclesEarned: extra.intermediateCyclesEarned,
   };
   if (decision.type === 'NO_ACTION') {
-    return { ...base, proximity: null, activeDays: null, sessionsCompleted: null, adherenceQuality: null, adherenceRatio: null };
+    // Eligibility for a NEW evolution is correctly blocked (docs §9/§42 —
+    // untouched here), but the days/sessions/adherence already earned before
+    // today are a separate, already-known fact — ONLY when the specific
+    // reason is an in-progress execution. Deliberately checked here, not
+    // just on `decision.type`: `reason` is typed as the general
+    // `ProgressionReasonCode` union (`progressionEngineV2/types.ts`), so a
+    // future `NO_ACTION` reason the engine might add must NOT silently
+    // inherit this presentation rule — it falls through to the same
+    // null-everything behavior every other `NO_ACTION` reason already had.
+    // `proximity` stays `null` regardless of reason: whether the user is
+    // "building"/"on track"/"ready" IS an eligibility read and must stay
+    // suppressed while a session is active, so no evolution/promotion/cycle
+    // change is ever anticipated.
+    const consolidated = decision.reason === 'IN_PROGRESS_EXECUTION' ? extra.consolidatedProgress : null;
+    return {
+      ...base,
+      proximity: null,
+      activeDays: consolidated?.activeDays ?? null,
+      sessionsCompleted: consolidated?.validSessionCount ?? null,
+      adherenceQuality: consolidated?.adherenceQuality ?? null,
+      adherenceRatio: consolidated?.adherenceRatio ?? null,
+    };
   }
   return {
     ...base,
@@ -55,9 +92,18 @@ export interface EvolutionViewModelInput {
   pending: PendingEvolutionSummary | null;
   /** Latest persisted AUTO activation for the currently-active ProgramInstance, after UX acknowledgement filtering. */
   autoActivationNotice: { eventId: string; type: PendingEvolutionType } | null;
-  /** Will be sourced from a separate `evaluateProgressionV2ForUserFull` read once `useWorkoutEvolution.ts` is wired up (a later task) — until then, always `null`/omitted. Omitted/undefined is treated as `null` (not-yet-known), never as "not paused". */
+  /** Sourced from the same `evaluateProgressionV2ForUserFull` read as `consolidatedProgress` below. Omitted/undefined is treated as `null` (not-yet-known), never as "not paused". */
   pausedAtLocalDate?: string | null;
   intermediateCyclesEarned?: number | null;
+  /**
+   * See `deriveConsolidatedProgress`'s doc comment (`consolidatedProgress.ts`)
+   * for the two cases this is `null`. Omitted/undefined is also treated as
+   * `null`. The caller (`useWorkoutEvolution.ts`) MUST pass the exact same
+   * value here and to `buildProvisionalEvolutionViewModel` within one
+   * `load()` call — both are derived from the same `evaluateProgressionV2ForUserFull`
+   * read, and the provisional/terminal summaries must never disagree on it.
+   */
+  consolidatedProgress?: ConsolidatedProgress | null;
   error?: string;
 }
 
@@ -81,7 +127,7 @@ export function isResolvedEvolutionViewModel(viewModel: EvolutionViewModel): boo
 function buildSummary(
   decision: ProgressionDecision | null,
   lifecycle: LifecycleContext,
-  extra: { pausedAtLocalDate: string | null; intermediateCyclesEarned: number | null },
+  extra: SummaryExtra,
 ): ProgressingSummary {
   return decision
     ? buildProgressingSummary(decision, lifecycle, extra)
@@ -110,13 +156,16 @@ function buildSummary(
  * `buildSummary` above — so revealing it early can never require a later
  * correction. Never call this with data that hasn't itself already passed
  * through a real reconcile; it is not a cache and carries no memory of a
- * previous load.
+ * previous load. The caller must pass the SAME `consolidatedProgress` value
+ * it also passes to `buildEvolutionViewModel` for this same `load()` call —
+ * see that parameter's doc comment above.
  */
 export function buildProvisionalEvolutionViewModel(input: {
   lifecycle: LifecycleContext;
   decision: ProgressionDecision | null;
   pausedAtLocalDate?: string | null;
   intermediateCyclesEarned?: number | null;
+  consolidatedProgress?: ConsolidatedProgress | null;
 }): EvolutionViewModel {
   return {
     kind: 'SUMMARY_READY',
@@ -124,6 +173,7 @@ export function buildProvisionalEvolutionViewModel(input: {
     summary: buildSummary(input.decision, input.lifecycle, {
       pausedAtLocalDate: input.pausedAtLocalDate ?? null,
       intermediateCyclesEarned: input.intermediateCyclesEarned ?? null,
+      consolidatedProgress: input.consolidatedProgress ?? null,
     }),
   };
 }
@@ -132,9 +182,10 @@ export function buildEvolutionViewModel(input: EvolutionViewModelInput): Evoluti
   if (input.error) return { kind: 'ERROR', message: input.error };
   if (!input.lifecycle) return { kind: 'LOADING' };
 
-  const extra = {
+  const extra: SummaryExtra = {
     pausedAtLocalDate: input.pausedAtLocalDate ?? null,
     intermediateCyclesEarned: input.intermediateCyclesEarned ?? null,
+    consolidatedProgress: input.consolidatedProgress ?? null,
   };
   const summary = buildSummary(input.decision, input.lifecycle, extra);
 

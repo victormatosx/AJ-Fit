@@ -12,17 +12,17 @@ export interface ProgressingSummary {
   /** What the active Program Instance is actually prescribed under right now. */
   activeLevel: CurrentTrainingLevel;
   cycleNumber: number;
-  /** Semantic state mapped from the engine's own decision/reason. Null means evaluation is temporarily blocked, never guessed. */
+  /** Semantic state mapped from the engine's own decision/reason. Null means NEW-evolution eligibility is temporarily blocked (e.g. a session is in progress) or hasn't been evaluated yet — never guessed, and never implies the fields below are unknown too. */
   proximity: ProximityState | null;
-  /** Real active-day count from Progression V2. Null while an in-progress execution blocks evaluation. */
+  /** Real active-day count from Progression V2 (`ConsolidatedProgress.activeDays`). Null only while progression genuinely hasn't been evaluated yet (loading) or that read failed — NOT merely because a session is in progress; an in-progress execution still shows whatever was already earned before today. */
   activeDays: number | null;
-  /** Real completed-session count from Progression V2. Null while evaluation is blocked. */
+  /** Real completed-session count from Progression V2 (`ConsolidatedProgress.validSessionCount`). Same nullability as `activeDays`. */
   sessionsCompleted: number | null;
-  /** Engine-classified adherence signal. This is intentionally not converted into a synthetic percentage-to-evolution. */
+  /** Engine-classified adherence signal (`ConsolidatedProgress.adherenceQuality`). This is intentionally not converted into a synthetic percentage-to-evolution. Same nullability as `activeDays`. */
   adherenceQuality: EvolutionQuality | null;
   /** False when the account is on an unaugmented V1 baseline — copy must not claim "first cycle"/"lifetime cycles" it cannot prove (docs §78/§79/§111). */
   isHistoryComplete: boolean;
-  /** Same ratio the engine already computed (`ProgressionDecision.adherence.ratio`), 0-1, capped at 1. Null when `adherenceQuality` is null (evaluation blocked), OR when the summary was reconstructed from the on-disk presentation cache (`presentationCachePolicy.ts`), which never persists this ratio — in that case `adherenceQuality` can still be non-null. */
+  /** Same ratio the engine already computed (`ConsolidatedProgress.adherenceRatio` / `ProgressionDecision.adherence.ratio`), 0-1, capped at 1. Null when `adherenceQuality` is null, OR when the summary was reconstructed from the on-disk presentation cache (`presentationCachePolicy.ts`), which never persists this ratio — in that case `adherenceQuality` can still be non-null. */
   adherenceRatio: number | null;
   /** `activeDays` denominator for `activeLevel` — same constant the engine itself uses (`progressionEngineV2/config.ts`), never recomputed as a new rule. Always known (static per level). */
   requiredActiveDays: number;
