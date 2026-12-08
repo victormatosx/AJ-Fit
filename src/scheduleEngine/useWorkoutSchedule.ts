@@ -41,7 +41,7 @@ import {
 } from './missedDecisionResolution';
 import type { WorkoutProgramSnapshot } from '../services/workoutPrograms';
 import { legacyTrainingDays } from '../workoutPrescription/weeklySchedule';
-import { resolveEffectiveCalendarAuthority } from './calendarAuthority';
+import { prescribedSessionCount, resolveEffectiveCalendarAuthority } from './calendarAuthority';
 import { completedSessionIndexForLocalDate } from './completedSessionIndex';
 import {
   applyScheduleReloadOutcome,
@@ -149,9 +149,14 @@ export function useWorkoutSchedule(program: WorkoutProgramSnapshot | null): Work
   // always prefer the user-editable config over this sealed value.
   const sealedProgramScheduleMode = program?.scheduleMode ?? 'fixed';
   const prescribedProgramDays = useMemo(() => (program ? legacyTrainingDays(program) : []), [program]);
-  const sessionCount = program
-    ? program.prescribedTrainingFrequency ?? program.prescribedStructuredDays ?? program.sessions.length
-    : 0;
+  // Rotation/index math (selection, missed-notice, recovery, free-schedule
+  // suggestion) addresses `sessions[]` itself, never the prescribed WEEKLY
+  // frequency — a five-session split with a four-day frequency still has a
+  // valid session E at index 4. `prescribedSessionCount` is the one shared
+  // rule (also used by the backend lifecycle Functions and notifications);
+  // weekly-goal math elsewhere keeps reading `prescribedTrainingFrequency`
+  // directly and is unaffected by this.
+  const sessionCount = program ? prescribedSessionCount(program) : 0;
   const authoritativeActivatedAt = program?.programInstanceActivatedAt ?? program?.activatedAt;
   const activatedAtLocalDate = authoritativeActivatedAt
     ? localDateInTimezone(authoritativeActivatedAt.toDate(), deviceTimezone())

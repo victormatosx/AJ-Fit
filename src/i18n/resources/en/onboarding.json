@@ -123,7 +123,10 @@
     "titleLine2": "your plan",
     "swap": {
       "title": "Swapping workout",
-      "back": "Back to workout"
+      "back": "Back to workout",
+      "activeSessionBody": "A workout is in progress. Finish or resume that session before changing the program.",
+      "completionEvidenceBody": "An earlier completion needs verification. Your data has been preserved. Sync the app and contact support if the issue continues.",
+      "completionRecoveryBody": "A workout completion needs recovery. Return to your workout to finish syncing, then try again."
     },
     "steps": {
       "profile": "Reading your physical profile",

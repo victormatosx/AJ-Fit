@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -13,6 +13,8 @@ import { setWorkoutLifecycleAuthorityAuthorizerForTests, resetWorkoutLifecycleAu
 import { WORKOUT_LIFECYCLE_SCHEMA_VERSION } from '../../workoutLifecycle/types';
 import { setWorkoutLifecycleTelemetryLogger, resetWorkoutLifecycleTelemetryLogger, type WorkoutLifecycleTelemetryEvent } from '../../workoutLifecycle/telemetry';
 import { prepareEvolution, adaptWorkoutProgram } from '../workoutLifecycleApplication';
+import { loadActiveWorkoutProgram } from '../workoutPrograms';
+import { loadWorkoutLifecycle } from '../workoutLifecycle';
 
 const control = vi.hoisted(() => ({
   db: undefined as unknown as Firestore,
@@ -22,6 +24,24 @@ const control = vi.hoisted(() => ({
   lastTransactionError: undefined as unknown,
 }));
 vi.mock('../../lib/firebase', () => ({ get db() { return control.db; } }));
+// Etapa 2A (A4) — `adaptWorkoutProgram` now correctly previews a v1.27
+// active program (this file's `seed()` always creates one) through the
+// v1.27 pipeline, which calls `localWorkoutTemplateDocumentV127`
+// (`services/templateDocumentV127.ts`) for its template metadata — a real
+// native module (`expo-crypto`) this Node/Vitest environment cannot run.
+// `templateDocumentV127.test.ts`/`firstProgramGeneration.integration.test.ts`
+// already exercise that same function successfully in isolation; the
+// combination with THIS file's own `vi.mock('firebase/firestore', ...)`
+// below is what trips Vite/Rolldown trying to SSR-transform
+// `expo-crypto`'s native (`expo-modules-core` -> `react-native`, Flow
+// syntax) dependency chain the first time it is reached — a test-tooling
+// limitation, not a production behavior change. The real function computes
+// a SHA-256 hex digest of a JSON body; this mirrors that exactly with
+// `node:crypto`, so no assertion anywhere is weakened or bypassed.
+vi.mock('expo-crypto', () => ({
+  CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+  digestStringAsync: async (_algorithm: string, data: string) => createHash('sha256').update(data).digest('hex'),
+}));
 vi.mock('firebase/firestore', async importOriginal => {
   const sdk = await importOriginal<typeof import('firebase/firestore')>();
   return { ...sdk, runTransaction: async <T>(database: Firestore, update: (tx: Transaction) => Promise<T>, options?: TransactionOptions) => {
@@ -68,7 +88,7 @@ describe.skipIf(!enabled)('PREPARE error recovery — actual client, backend and
     });
   }
 
-  async function seed(beginner = false) {
+  async function seed(beginner = false, answerOverrides: Record<string, unknown> = {}) {
     uid = `prepare-error-${randomUUID()}`;
     control.db = env.authenticatedContext(uid, { email_verified: true }).firestore() as unknown as Firestore;
     await user().set({ profile: { name: 'Synthetic' } });
@@ -78,6 +98,7 @@ describe.skipIf(!enabled)('PREPARE error recovery — actual client, backend and
       trainingDays: beginner ? ['MON', 'WED', 'FRI'] : ['MON', 'THU'], equipment: [], style: [], muscleFocus: [],
       specialConditions: ['none'], pregnancyScreening: null, postpartumScreening: null, functionalScreening: null,
       lipedemaScreening: null, dizzinessScreening: null, postSurgicalScreening: null, medicalRestrictionScreening: null,
+      ...answerOverrides,
     } });
     await initializeWorkoutProgramV127Handler({ auth: { uid }, data: { questionnaireId: 'q', questionnaireVersion: 1 } } as never, database);
     await earn(beginner ? 'LEVEL_PROMOTION' : 'CYCLE_EVOLUTION');
@@ -265,4 +286,121 @@ describe.skipIf(!enabled)('PREPARE error recovery — actual client, backend and
     expect((await pending().get()).updateTime).toEqual(persisted.updateTime);
     expect(prepareCalls).toBeLessThanOrEqual(4);
   }, 30_000);
+
+  /**
+   * Etapa 2A (A4) — this file's `seed()` always creates a genuine v1.27
+   * account (`initializeWorkoutProgramV127Handler`, never the legacy
+   * `generateWorkoutPrescription` pipeline), making it the right host for
+   * proving ADAPT's LOCAL preview correctly follows that version end to
+   * end, against the REAL backend authority (`authorizeWorkoutLifecycleMutationHandler`),
+   * not a lightweight test fixture.
+   */
+  describe('Etapa 2A (A4) — ADAPT segue a versão do programa ativo', () => {
+    it('adapta um programa canônico (v1.27) sem depender do catálogo de templates legados', async () => {
+      await seed();
+      const templateDocs = await database.collection('workoutTemplates').listDocuments();
+      const backups = await Promise.all(templateDocs.map(async ref => ({ ref, data: (await ref.get()).data() })));
+      try {
+        // The legacy v2 catalog `beforeAll` seeds (`seedRealPrescriptionCatalog`)
+        // is entirely absent — a v1.27 ADAPT must never need it.
+        await Promise.all(templateDocs.map(ref => ref.delete()));
+        const before = await loadActiveWorkoutProgram(uid);
+        expect(before?.versions.templateLibrary).toBe('1.27.0');
+
+        const adapted = await adaptWorkoutProgram({
+          uid, reason: 'AVAILABILITY',
+          updatedFields: { days: 3, scheduleMode: 'fixed', trainingDays: ['MON', 'WED', 'FRI'] },
+          idempotencyKey: 'canonical-no-legacy-catalog',
+        });
+        expect(adapted).toMatchObject({ status: 'SUCCESS' });
+        if (adapted.status !== 'SUCCESS') return;
+        // Never silently migrated to (or away from) any other library.
+        expect(adapted.program.versions.templateLibrary).toBe('1.27.0');
+        expect(adapted.program.prescribedTrainingFrequency).toBe(3);
+      } finally {
+        await Promise.all(backups.map(({ ref, data }) => (data ? ref.set(data) : Promise.resolve())));
+      }
+    });
+
+    it('preserva os inputs não alterados e a versão efetiva ao longo de uma adaptação', async () => {
+      await seed();
+      const beforeLifecycle = (await loadWorkoutLifecycle(uid))!;
+      const inputsBefore = beforeLifecycle.programInstance.prescriptionInputSnapshot!.inputs;
+
+      const adapted = await adaptWorkoutProgram({
+        uid, reason: 'AVAILABILITY',
+        updatedFields: { days: 3, scheduleMode: 'fixed', trainingDays: ['MON', 'WED', 'FRI'] },
+        idempotencyKey: 'preserve-unchanged-inputs',
+      });
+      expect(adapted).toMatchObject({ status: 'SUCCESS' });
+      if (adapted.status !== 'SUCCESS') return;
+
+      expect(adapted.program.versions.templateLibrary).toBe('1.27.0');
+      const afterLifecycle = (await loadWorkoutLifecycle(uid))!;
+      const inputsAfter = afterLifecycle.programInstance.prescriptionInputSnapshot!.inputs;
+      // Only the explicitly-changed fields differ; everything else — goal,
+      // environment, equipment, special conditions, etc. — survives from the
+      // active instance's own authoritative snapshot, never re-derived or
+      // defaulted.
+      for (const field of ['goal', 'place', 'sex', 'specialConditions', 'equipment', 'style', 'muscleFocus'] as const) {
+        expect(inputsAfter[field]).toEqual(inputsBefore[field]);
+      }
+      expect(inputsAfter.days).toBe(3);
+    });
+  });
+
+  /**
+   * Etapa 2C (A12) — the audit's exact scenario: a pregnant intermediate
+   * account (not level-restricted on its own — INTERMEDIATE's ceiling is 6)
+   * could select 5 weekly sessions in the Agenda sheet even though the
+   * active v1.27 program's own catalog only ever prescribes up to 4 for
+   * `population: 'pregnancy'` (`selectorV127.ts`'s `effectiveTemplateDays`),
+   * so the ADAPT was accepted by the UI only to be rejected downstream.
+   * `adaptWorkoutProgramAttempt`'s new fast gate (`maxSupportedWeeklyDays`)
+   * now refuses it immediately, before the engine or any template catalog
+   * is ever consulted — and still accepts the account's REAL ceiling (4),
+   * proving this is not a blanket rejection of every frequency change.
+   */
+  describe('Etapa 2C (A12) — frequências oferecidas respeitam a população do perfil', () => {
+    it('uma gestante intermediária (v1.27) nunca tem um ADAPT para 5 dias aceito, mas 4 (seu teto real) continua funcionando', async () => {
+      await seed(false, {
+        specialConditions: ['pregnancy'],
+        pregnancyScreening: {
+          weeks: 20, prenatalCare: 'yes', exerciseRestriction: 'no', complication: 'no', warningSigns: ['none'],
+        },
+      });
+      const before = await loadActiveWorkoutProgram(uid);
+      expect(before?.population).toBe('pregnancy');
+      expect(before?.versions.templateLibrary).toBe('1.27.0');
+
+      const overCap = await adaptWorkoutProgram({
+        uid, reason: 'AVAILABILITY',
+        updatedFields: { days: 5, scheduleMode: 'fixed', trainingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI'] },
+        idempotencyKey: 'pregnancy-over-population-cap',
+      });
+      expect(overCap).toEqual({ status: 'FAILED', reasonCodes: ['WEEKLY_DAYS_OUTSIDE_LEVEL_BOUNDS'] });
+
+      const atCap = await adaptWorkoutProgram({
+        uid, reason: 'AVAILABILITY',
+        updatedFields: { days: 4, scheduleMode: 'fixed', trainingDays: ['MON', 'TUE', 'WED', 'THU'] },
+        idempotencyKey: 'pregnancy-at-population-cap',
+      });
+      expect(atCap).toMatchObject({ status: 'SUCCESS' });
+      if (atCap.status !== 'SUCCESS') return;
+      expect(atCap.program.population).toBe('pregnancy');
+      expect(atCap.program.prescribedTrainingFrequency).toBe(4);
+    });
+
+    it('uma conta convencional (sem população especial) continua podendo chegar a 5 dias — o teto não ficou mais restritivo', async () => {
+      await seed();
+      const fiveDays = await adaptWorkoutProgram({
+        uid, reason: 'AVAILABILITY',
+        updatedFields: { days: 5, scheduleMode: 'fixed', trainingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI'] },
+        idempotencyKey: 'conventional-not-capped-at-four',
+      });
+      expect(fiveDays).toMatchObject({ status: 'SUCCESS' });
+      if (fiveDays.status !== 'SUCCESS') return;
+      expect(fiveDays.program.population).toBe('conventional');
+    });
+  });
 });

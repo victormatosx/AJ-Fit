@@ -44,7 +44,9 @@
   "startError": {
     "title": "Couldn't start workout",
     "body": "Something went wrong starting your workout. Check your connection and try again.",
-    "alreadyFinishedBody": "This session was already completed on this date. Pick another session or try again tomorrow."
+    "alreadyFinishedBody": "This session was already completed on this date. Pick another session or try again tomorrow.",
+    "staleProgramBody": "Your program was updated. Close this message and try starting again with the current workout.",
+    "programChangePendingBody": "A program change is in progress. Wait a moment and try again."
   },
   "dailyLimit": {
     "title": "Today's workout is done",
@@ -59,6 +61,7 @@
     "pending": "A change hasn't synced yet. Keep the workout open; we'll try again when you finish."
   },
   "sessionRecovery": {
+    "multipleLegacyBody": "We found more than one session in progress. Which one would you like to recover?",
     "title": "Workout in progress",
     "body": "You have a workout that hasn't been finished yet.",
     "longSessionBody": "Your workout has been in progress for {{duration}}. Are you still training?",
@@ -70,6 +73,7 @@
     "resuming": "Resuming…",
     "finishNow": "Finish workout now",
     "finishing": "Finishing…",
+    "finishEvidenceRequired": "This completion needs verification. Your data has been preserved. Sync the app and contact support if the issue continues.",
     "finishError": "Couldn't finish the workout. Check your connection and try again.",
     "discard": "Discard workout",
     "discardConfirmTitle": "Discard this workout?",
@@ -316,6 +320,7 @@
     "finishFailed": "We couldn't finish the workout.",
     "finishFailedOffline": "No internet connection. Check your connection and try again.",
     "finishFailedTimeout": "We couldn't confirm the finish in time. It's safe to try again.",
+    "finishFailedEvidenceRequired": "This completion needs verification. Your data has been preserved. Sync the app and contact support if the issue continues.",
     "finishFailedCardioRequired": "Finish the cardio before completing the workout.",
     "completeCardioCta": "Finish cardio",
     "retry": "Try again",

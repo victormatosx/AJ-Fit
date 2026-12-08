@@ -79,7 +79,7 @@ export function buildScheduleAuthorityContext(input: {
 export function prescribedExecutionCounts(
   execution: DocumentData,
   session: DocumentData,
-  expectedInstanceId: string,
+  expectedInstanceId: string | undefined,
 ): { completed: number; prescribed: number } | null {
   if (execution.programInstanceId !== expectedInstanceId || !Number.isInteger(execution.sessionIndex)) return null;
   if (!Array.isArray(session?.exercises) || !Array.isArray(execution.exercises)) return null;

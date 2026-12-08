@@ -413,8 +413,21 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
 
     const adapted = await adaptWorkoutProgram({
       uid: UID,
-      updatedFields: { duration: '45' },
-      reason: 'AVAILABILITY',
+      // Etapa 2A (A4) — `duration` has no effect on v1.27 selection at all
+      // (`selectorV127.ts`/`engineV127.ts`), so now that the LOCAL preview
+      // correctly runs the v1.27 pipeline for a v1.27 active program (this
+      // fixture's default), a `duration`-only change produces a candidate
+      // byte-identical to the ALREADY-active program — colliding with a
+      // document that legitimately exists for an unrelated reason and
+      // defeating this test's own premise. `goal: 'lose_fat'` is ALSO a
+      // no-op here (`goalFamilyFor` maps both `gain_muscle` and `lose_fat`
+      // to the same `hypertrophy_body_composition` family); `place`
+      // (gym -> home) is a hard environment filter in `selectBaseTemplateV127`,
+      // so it reliably keeps candidate A genuinely distinct from both the
+      // pre-existing program and the backend's deliberately-divergent
+      // canonical B.
+      updatedFields: { place: 'home' },
+      reason: 'ENVIRONMENT',
       idempotencyKey: 'phase10c-catalog-race',
     });
     expect(adapted.status).toBe('SUCCESS');
@@ -827,10 +840,15 @@ describe.skipIf(!enabled)('Fase 4 Lifecycle Orchestrator — real Firestore Emul
     });
     if (generated.status !== 'SUCCESS') throw new Error('setup failed');
     const firstInstanceId = generated.program.programInstanceId!;
-    await testEnv.withSecurityRulesDisabled(async (ctx) => setDoc(
-      doc(ctx.firestore(), 'users', UID, 'workoutExecutions', 'frequency-history'),
-      { programInstanceId: firstInstanceId, status: 'COMPLETED' },
-    ));
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users', UID, 'workoutExecutions', 'frequency-history'), {
+        programId: generated.program.programId, programInstanceId: firstInstanceId,
+        status: 'COMPLETED', sessionIndex: 0, scheduledLocalDate: '2026-10-05',
+      });
+      await setDoc(doc(ctx.firestore(), 'users', UID, 'workoutPrograms', generated.program.programId, 'scheduleEvents', `${firstInstanceId}_completed_0_2026-10-05`), {
+        type: 'COMPLETED', programInstanceId: firstInstanceId, sessionIndex: 0, scheduledDate: '2026-10-05',
+      });
+    });
 
     const fiveDays = ['MON', 'TUE', 'THU', 'FRI', 'SAT'] as const;
     const toFive = await adaptWorkoutProgram({

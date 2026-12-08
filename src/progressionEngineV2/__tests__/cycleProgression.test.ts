@@ -8,6 +8,8 @@ import {
   type CycleInstanceProgressionWindow,
 } from '../cycleProgression';
 import { inactivityThresholdDays } from '../activeTime';
+import { evaluateProgressionV2 } from '../resolver';
+import { PROGRESSION_V2_CONFIG } from '../config';
 
 /**
  * Cycle continuity + unified adherence.
@@ -32,17 +34,29 @@ const SESSIONS = Array.from({ length: 6 }, (_, index) => ({
   exercises: [{ exerciseId: `ex-${index}`, setCount: 3 }],
 }));
 
+/** `ms` since epoch -> exact `{ seconds, nanoseconds }`, mirroring Firestore's own `Timestamp.fromMillis`. */
+function instantOfMs(ms: number): { activatedAtSeconds: number; activatedAtNanoseconds: number } {
+  const seconds = Math.floor(ms / 1000);
+  const nanoseconds = Math.round((ms - seconds * 1000) * 1e6);
+  return { activatedAtSeconds: seconds, activatedAtNanoseconds: nanoseconds };
+}
+
 function window(input: {
   id: string;
   from: LocalDate;
   to?: LocalDate | null;
   frequency: number;
   sessions?: typeof SESSIONS;
+  /** Full activation instant (ms); defaults from `from` for cases with no same-day tie. */
+  ms?: number;
+  previousProgramInstanceId?: string | null;
 }): CycleInstanceProgressionWindow {
   return {
     programInstanceId: input.id,
     activatedAtLocalDate: input.from,
     supersededAtLocalDate: input.to ?? null,
+    ...instantOfMs(input.ms ?? Date.parse(`${input.from}T00:00:00.000Z`)),
+    previousProgramInstanceId: input.previousProgramInstanceId ?? null,
     prescribedTrainingFrequency: input.frequency,
     prescribedSessions: input.sessions ?? SESSIONS,
   };
@@ -473,16 +487,17 @@ describe('pausa por inatividade e retorno', () => {
       window({ id: 'a', from: MON, to: SUN, frequency: 2 }),
       window({ id: 'b', from: NEXT_MON, frequency: 6 }),
     ]);
-    expect(at(WED)).toBe(inactivityThresholdDays(2));
-    expect(at(SUN)).toBe(inactivityThresholdDays(2));
+    expect(at(WED)).toEqual({ status: 'RESOLVED', days: inactivityThresholdDays(2) });
+    expect(at(SUN)).toEqual({ status: 'RESOLVED', days: inactivityThresholdDays(2) });
     // O dia da virada pertence às duas janelas; a mais recente vence, igual
     // ao desempate de `weeklyGoalForWeek`.
-    expect(at(NEXT_MON)).toBe(inactivityThresholdDays(6));
-    expect(at(NEXT_SUN)).toBe(inactivityThresholdDays(6));
+    expect(at(NEXT_MON)).toEqual({ status: 'RESOLVED', days: inactivityThresholdDays(6) });
+    expect(at(NEXT_SUN)).toEqual({ status: 'RESOLVED', days: inactivityThresholdDays(6) });
   });
 
   it('sem frequência utilizável não há pausa possível', () => {
-    expect(cycleInactivityDayThresholdAt([window({ id: 'a', from: MON, frequency: 0 })])(MON)).toBeNull();
+    expect(cycleInactivityDayThresholdAt([window({ id: 'a', from: MON, frequency: 0 })])(MON))
+      .toEqual({ status: 'NO_SIGNAL' });
     const result = progression({
       windows: [window({ id: 'wpi-1', from: MON, frequency: 0 })],
       today: addDaysLocal(MON, 40),
@@ -550,20 +565,40 @@ describe('dados ausentes, duplicados e legados', () => {
 
 describe('buildCycleWeeklyTargets', () => {
   it('descarta semanas sem meta reconstruível em vez de inventar denominador', () => {
-    const targets = buildCycleWeeklyTargets({
+    const result = buildCycleWeeklyTargets({
       countedActiveDates: new Set([MON, TUE, NEXT_MON]),
       // Only week 2 is covered by a window.
-      goalWindows: [{ goal: 3, activatedAtLocalDate: NEXT_MON, supersededAtLocalDate: null }],
+      goalWindows: [{
+        goal: 3, activatedAtLocalDate: NEXT_MON, supersededAtLocalDate: null,
+        ...instantOfMs(Date.parse(`${NEXT_MON}T00:00:00.000Z`)), programInstanceId: 'wpi-1', previousProgramInstanceId: null,
+      }],
     });
-    expect([...targets.entries()]).toEqual([[NEXT_MON, 1]]);
+    expect([...result.targets.entries()]).toEqual([[NEXT_MON, 1]]);
+    expect(result.ambiguousWeeks.size).toBe(0);
   });
 
   it('limita a meta aos dias ativos da semana', () => {
-    const targets = buildCycleWeeklyTargets({
+    const result = buildCycleWeeklyTargets({
       countedActiveDates: new Set([FRI, SAT, SUN]),
-      goalWindows: [{ goal: 5, activatedAtLocalDate: FRI, supersededAtLocalDate: null }],
+      goalWindows: [{
+        goal: 5, activatedAtLocalDate: FRI, supersededAtLocalDate: null,
+        ...instantOfMs(Date.parse(`${FRI}T00:00:00.000Z`)), programInstanceId: 'wpi-1', previousProgramInstanceId: null,
+      }],
     });
-    expect(targets.get(MON)).toBe(3);
+    expect(result.targets.get(MON)).toBe(3);
+  });
+
+  it('reporta semanas ambíguas separadamente, nunca como "sem meta"', () => {
+    const sameInstant = Date.parse('2026-10-19T12:00:00.000Z');
+    const result = buildCycleWeeklyTargets({
+      countedActiveDates: new Set([MON, TUE]),
+      goalWindows: [
+        { goal: 2, activatedAtLocalDate: MON, supersededAtLocalDate: null, ...instantOfMs(sameInstant), programInstanceId: 'x', previousProgramInstanceId: null },
+        { goal: 6, activatedAtLocalDate: MON, supersededAtLocalDate: null, ...instantOfMs(sameInstant), programInstanceId: 'y', previousProgramInstanceId: null },
+      ],
+    });
+    expect(result.targets.size).toBe(0);
+    expect(result.ambiguousWeeks).toEqual(new Set([MON]));
   });
 });
 
@@ -805,5 +840,323 @@ describe('REGRESSÃO — ADAPT não reinterpreta inatividade antiga', () => {
     expect(after.activeTime.pausedAt).toBeNull();
     expect(after.countedDates.has(MON)).toBe(true);
     expect(after.activeTime.activeDays).toBeGreaterThan(during.activeTime.activeDays);
+  });
+});
+
+/**
+ * REGRESSION (Etapa 1B / A2) — chronology must come from the real activation
+ * instant, never from `activatedAtLocalDate` (day-granularity) and never
+ * from the position `windows` happens to arrive in. The audit reproduced a
+ * real divergence with two instances of one cycle activated on the same
+ * day — 2026-11-30 — I1 at 2x/week (immediately superseded) and I2 at
+ * 6x/week (the one actually active): the "chronological" document order
+ * gave 6 active days / pause on 05/12 / 6 expected opportunities, and the
+ * reversed order gave 12 / 11/12 / 11 — a different, wrong answer, purely
+ * from array order. These tests pin the single correct answer regardless of
+ * input order.
+ */
+describe('REGRESSÃO — determinismo temporal entre ProgramInstances (Etapa 1B / A2)', () => {
+  const ms = (localDate: string, hour: number) =>
+    Date.parse(`${localDate}T${String(hour).padStart(2, '0')}:00:00.000Z`);
+
+  it('reproduz o cenário da auditoria — 2x e 6x no mesmo dia, horários distintos — em qualquer ordem', () => {
+    const AUDIT_DAY = '2026-11-30';
+    const TODAY = '2026-12-14';
+    const old2x = window({ id: 'old-2x', from: AUDIT_DAY, to: AUDIT_DAY, frequency: 2, ms: ms(AUDIT_DAY, 9) });
+    const new6x = window({
+      id: 'new-6x', from: AUDIT_DAY, frequency: 6,
+      ms: ms(AUDIT_DAY, 15), previousProgramInstanceId: 'old-2x',
+    });
+
+    for (const windows of [[old2x, new6x], [new6x, old2x]]) {
+      const result = progression({ windows, today: TODAY, executions: [] })!;
+      // The audit's "ordem cronológica" row — the only correct answer.
+      expect(result.inactivityDayThreshold).toBe(inactivityThresholdDays(6));
+      expect(result.activeTime.pausedAt).toBe('2026-12-05');
+      expect(result.activeTime.activeDays).toBe(6);
+      expect(result.expectedSessions).toBe(6);
+      expect(result.validSessionCount).toBe(0);
+    }
+  });
+
+  it('o mesmo cenário com timestamps IDÊNTICOS (uma única transação ADAPT) resolve pelo lineage, não pela ordem', () => {
+    const AUDIT_DAY = '2026-11-30';
+    const TODAY = '2026-12-14';
+    const sameInstant = ms(AUDIT_DAY, 12);
+    const old2x = window({ id: 'old-2x', from: AUDIT_DAY, to: AUDIT_DAY, frequency: 2, ms: sameInstant });
+    const new6x = window({
+      id: 'new-6x', from: AUDIT_DAY, frequency: 6,
+      ms: sameInstant, previousProgramInstanceId: 'old-2x',
+    });
+    for (const windows of [[old2x, new6x], [new6x, old2x]]) {
+      const result = progression({ windows, today: TODAY, executions: [] })!;
+      expect(result.inactivityDayThreshold).toBe(inactivityThresholdDays(6));
+      expect(result.activeTime.pausedAt).toBe('2026-12-05');
+      expect(result.activeTime.activeDays).toBe(6);
+    }
+  });
+
+  it('três adaptações no mesmo dia: toda permutação produz o resultado completo IDÊNTICO', () => {
+    const DAY = '2026-11-30';
+    const TODAY = addDaysLocal(DAY, 10);
+    const t = ms(DAY, 6);
+    const a = window({ id: 'a', from: DAY, to: DAY, frequency: 1, ms: t });
+    const b = window({
+      id: 'b', from: DAY, to: DAY, frequency: 4, ms: t + 1000, previousProgramInstanceId: 'a',
+    });
+    const c = window({ id: 'c', from: DAY, frequency: 7, ms: t + 2000, previousProgramInstanceId: 'b' });
+    const permutations = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]];
+    const results = permutations.map((windows) => progression({ windows, today: TODAY, executions: [] })!);
+    for (const result of results) {
+      expect(result.inactivityDayThreshold).toBe(inactivityThresholdDays(7));
+      expect(result.activeTime.pausedAt).toBe(addDaysLocal(DAY, 2));
+      expect(result.activeTime.activeDays).toBe(3);
+    }
+    // Not just the pinned fields above — the FULL result, byte for byte.
+    for (const result of results.slice(1)) expect(result).toEqual(results[0]);
+  });
+
+  it('instâncias com datas de ativação distintas continuam corretas (o caso que já funcionava)', () => {
+    const windows = [
+      window({ id: 'wpi-1', from: MON, to: WED, frequency: 3 }),
+      window({ id: 'wpi-2', from: THU, frequency: 5 }),
+    ];
+    const straight = progression({ windows, today: SUN, executions: [] })!;
+    const reversed = progression({ windows: [...windows].reverse(), today: SUN, executions: [] })!;
+    expect(reversed).toEqual(straight);
+  });
+
+  it('ambiguidade matematicamente irrelevante (mesmo instante, MESMA frequência) nunca bloqueia o cálculo', () => {
+    // Two tied, unrelated instances that happen to prescribe the exact same
+    // frequency: which one "wins" cannot change the threshold or the goal,
+    // so this must resolve normally — never an unnecessary unavailability
+    // (validação técnica achado 6).
+    const DAY = '2026-11-30';
+    const sameInstant = ms(DAY, 12);
+    const unrelatedA = window({ id: 'x', from: DAY, frequency: 5, ms: sameInstant });
+    const unrelatedB = window({ id: 'y', from: DAY, frequency: 5, ms: sameInstant });
+    for (const windows of [[unrelatedA, unrelatedB], [unrelatedB, unrelatedA]]) {
+      expect(cycleInactivityDayThresholdAt(windows)(addDaysLocal(DAY, 5)))
+        .toEqual({ status: 'RESOLVED', days: inactivityThresholdDays(5) });
+      const result = progression({ windows, today: addDaysLocal(DAY, 20), executions: [] });
+      expect(result).not.toBeNull();
+    }
+  });
+
+  it('uma ambiguidade genuína (mesmo instante, sem lineage, frequências diferentes) torna o ciclo indisponível — nunca inventa uma pausa', () => {
+    const DAY = '2026-11-30';
+    const sameInstant = ms(DAY, 12);
+    const unrelatedA = window({ id: 'x', from: DAY, frequency: 2, ms: sameInstant });
+    const unrelatedB = window({ id: 'y', from: DAY, frequency: 6, ms: sameInstant });
+    for (const windows of [[unrelatedA, unrelatedB], [unrelatedB, unrelatedA]]) {
+      const at = cycleInactivityDayThresholdAt(windows);
+      expect(at(addDaysLocal(DAY, 5))).toEqual({ status: 'AMBIGUOUS', reason: 'EXACT_TIE_NO_LINEAGE' });
+      expect(at(addDaysLocal(DAY, 40))).toEqual({ status: 'AMBIGUOUS', reason: 'EXACT_TIE_NO_LINEAGE' });
+      // REGRESSION (validação técnica achado 2/5): an unresolvable day must
+      // make the WHOLE cycle's progression unavailable — reusing the SAME
+      // existing signal every other "cannot compute reliably" reason already
+      // returns (`null`) — never a populated result with a silently
+      // suppressed pause, and never zero/absence presented as a real answer.
+      const result = progression({ windows, today: addDaysLocal(DAY, 40), executions: [] });
+      expect(result).toBeNull();
+    }
+  });
+
+  it('ramificação e ciclo de previousProgramInstanceId são tratados como ambiguidade, nunca como cronologia', () => {
+    const DAY = '2026-11-30';
+    const sameInstant = ms(DAY, 12);
+    // Branching: two children claim the same predecessor.
+    const root = window({ id: 'root', from: DAY, frequency: 2, ms: sameInstant });
+    const left = window({
+      id: 'left', from: DAY, frequency: 4, ms: sameInstant, previousProgramInstanceId: 'root',
+    });
+    const right = window({
+      id: 'right', from: DAY, frequency: 6, ms: sameInstant, previousProgramInstanceId: 'root',
+    });
+    expect(cycleInactivityDayThresholdAt([root, left, right])(addDaysLocal(DAY, 5)))
+      .toEqual({ status: 'AMBIGUOUS', reason: 'LINEAGE_BRANCHING' });
+    expect(progression({ windows: [root, left, right], today: addDaysLocal(DAY, 5), executions: [] })).toBeNull();
+
+    // Circular: two instances pointing at each other.
+    const circularA = window({
+      id: 'ca', from: DAY, frequency: 2, ms: sameInstant, previousProgramInstanceId: 'cb',
+    });
+    const circularB = window({
+      id: 'cb', from: DAY, frequency: 6, ms: sameInstant, previousProgramInstanceId: 'ca',
+    });
+    expect(cycleInactivityDayThresholdAt([circularA, circularB])(addDaysLocal(DAY, 5)))
+      .toEqual({ status: 'AMBIGUOUS', reason: 'LINEAGE_CYCLE' });
+    expect(progression({ windows: [circularA, circularB], today: addDaysLocal(DAY, 5), executions: [] })).toBeNull();
+  });
+
+  it('timestamps reais diferindo por 1 nanossegundo, atravessando a meia-noite, nunca empatam — cycleStartLocalDate determinístico', () => {
+    // Exercises the precision fix directly: these two instants are 1ns
+    // apart, straddling a UTC midnight. A `toMillis()`-based comparison
+    // (the pre-fix representation) collapsed them to the identical double,
+    // making `cycleStartLocalDate` depend on array order (validação técnica
+    // achado 1/3). Comparing raw seconds/nanoseconds, they are never tied.
+    const midnightMs = Date.parse('2026-12-01T00:00:00.000Z');
+    const beforeMidnight = {
+      programInstanceId: 'early', activatedAtLocalDate: '2026-11-30', supersededAtLocalDate: null,
+      activatedAtSeconds: midnightMs / 1000 - 1, activatedAtNanoseconds: 999999999,
+      previousProgramInstanceId: null, prescribedTrainingFrequency: 3, prescribedSessions: SESSIONS,
+    };
+    const atMidnight = {
+      programInstanceId: 'late', activatedAtLocalDate: '2026-12-01', supersededAtLocalDate: null,
+      activatedAtSeconds: midnightMs / 1000, activatedAtNanoseconds: 0,
+      previousProgramInstanceId: null, prescribedTrainingFrequency: 3, prescribedSessions: SESSIONS,
+    };
+    for (const windows of [[beforeMidnight, atMidnight], [atMidnight, beforeMidnight]]) {
+      const result = progression({ windows, today: '2026-12-10', executions: [] })!;
+      expect(result.cycleStartLocalDate).toBe('2026-11-30');
+    }
+  });
+});
+
+/**
+ * VALIDAÇÃO TÉCNICA (revisão pós-aprovação) — reproduz os testes A e B da
+ * validação pontual e cobre explicitamente as consequências do retorno
+ * AMBIGUOUS em todo o fluxo (achados 2, 4, 5, 6), não apenas a existência do
+ * retorno em si.
+ */
+describe('VALIDAÇÃO TÉCNICA — consequências da ambiguidade em todo o fluxo', () => {
+  const ms = (localDate: string, hour: number) =>
+    Date.parse(`${localDate}T${String(hour).padStart(2, '0')}:00:00.000Z`);
+
+  it('TESTE A — histórico permanentemente ambíguo com treino perfeito nunca concede mérito (nunca "LOADING" vira "0% real")', () => {
+    const DAY0 = '2026-11-30';
+    const sameInstant = ms(DAY0, 12);
+    const freq2 = window({ id: 'a', from: DAY0, frequency: 2, ms: sameInstant });
+    const freq6 = window({ id: 'b', from: DAY0, frequency: 6, ms: sameInstant });
+    const today = addDaysLocal(DAY0, 27); // exactly the 28-day Beginner minimum
+    const executions = Array.from({ length: 28 }, (_, i) =>
+      execution({ instance: 'a', date: addDaysLocal(DAY0, i), sessionIndex: i % 6 }));
+
+    const ambiguous = progression({ windows: [freq2, freq6], today, executions });
+    // The central guarantee: an unresolvable cycle NEVER produces a populated
+    // result — not even a "0% adherence" one — regardless of how much the
+    // user actually trained. `null` is the SAME existing "unavailable"
+    // signal every other unresolvable reason already returns.
+    expect(ambiguous).toBeNull();
+
+    // Materiality check: the SAME training, attributed to whichever instance
+    // is under test, resolved under either candidate alone produces a REAL,
+    // non-zero signal — proving the ambiguity is genuine (not spuriously
+    // blocking a case where it wouldn't matter).
+    const executionsFor = (instance: string) => Array.from({ length: 28 }, (_, i) =>
+      execution({ instance, date: addDaysLocal(DAY0, i), sessionIndex: i % 6 }));
+    const resolvedAsFreq2 = progression({ windows: [freq2], today, executions: executionsFor('a') })!;
+    const resolvedAsFreq6 = progression({ windows: [freq6], today, executions: executionsFor('b') })!;
+    expect(resolvedAsFreq2.adherence.ratio).toBeGreaterThan(0);
+    expect(resolvedAsFreq6.adherence.ratio).toBeGreaterThan(0);
+  });
+
+  it('TESTE B — ambiguidade limitada a UMA semana (ruim ou boa) invalida o ciclo inteiro, nunca eleva nem reduz a aderência', () => {
+    const DAY0 = '2026-11-30'; // a Monday
+    const sameInstant = ms(DAY0, 12);
+    const C_DAY = addDaysLocal(DAY0, 7);
+    const resolvedC = window({ id: 'c', from: C_DAY, frequency: 3 });
+
+    // Week 1 (days 0-6) ambiguous between two unrelated, unlinked instances
+    // with different frequencies; weeks 2-5 resolved normally under `c`.
+    const ambiguousA = window({ id: 'a', from: DAY0, to: addDaysLocal(DAY0, 6), frequency: 2, ms: sameInstant });
+    const ambiguousB = window({ id: 'b', from: DAY0, to: addDaysLocal(DAY0, 6), frequency: 6, ms: sameInstant });
+    const today = addDaysLocal(DAY0, 34);
+
+    // Variant 1: week 1 is a BAD week (zero training) — under the old,
+    // pre-fix behaviour this used to RAISE the ratio by silently excluding a
+    // dragging-down week (validação técnica achado 2: 14.28% -> 16.66%).
+    const perfectFromWeek2 = [1, 2, 3, 4].flatMap((w) => [1, 3, 5].map((d) => addDaysLocal(DAY0, 7 * w + d)))
+      .map((date, i) => execution({ instance: 'c', date, sessionIndex: i % 6 }));
+    expect(progression({ windows: [ambiguousA, ambiguousB, resolvedC], today, executions: perfectFromWeek2 }))
+      .toBeNull();
+
+    // Variant 2: week 1 is a GOOD week (trained every day) — under the old
+    // behaviour this would have LOWERED the ratio by excluding a week that
+    // would have paid in full. Must ALSO be null, never a lowered number.
+    const perfectWeek1 = [0, 1, 2, 3, 4, 5, 6].map((d) => execution({ instance: 'a', date: addDaysLocal(DAY0, d), sessionIndex: d % 6 }));
+    const executionsVariant2 = [...perfectWeek1, ...perfectFromWeek2];
+    expect(progression({ windows: [ambiguousA, ambiguousB, resolvedC], today, executions: executionsVariant2 }))
+      .toBeNull();
+
+    // Reference: the SAME weeks 2-5 history alone (no ambiguous week 1 at
+    // all) resolves normally — proving the block is specific to the
+    // ambiguous week, not a general failure of the engine on this data.
+    const reference = progression({ windows: [resolvedC], today: addDaysLocal(C_DAY, 27), executions: perfectFromWeek2 });
+    expect(reference).not.toBeNull();
+  });
+
+  it('usuários imediatamente ABAIXO e ACIMA do limiar de elegibilidade: a ambiguidade nunca decide a favor nem contra', () => {
+    // Two unrelated, unlinked, exactly-tied instances with DIFFERENT
+    // frequencies such that resolving the tie one way clears the 70%
+    // earned-adherence bar and resolving it the other way does not —
+    // exactly the "flip" scenario that must never be silently decided.
+    const DAY0 = '2026-11-30';
+    const sameInstant = ms(DAY0, 12);
+    const loose = window({ id: 'loose', from: DAY0, frequency: 3 }); // goal 3/week x 4 weeks = 12
+    const strict = window({ id: 'strict', from: DAY0, frequency: 7, ms: sameInstant }); // goal 7/week x 4 = 28
+    const looseTied = { ...loose, activatedAtSeconds: strict.activatedAtSeconds, activatedAtNanoseconds: strict.activatedAtNanoseconds };
+    const today = addDaysLocal(DAY0, 27);
+    // 9 distinct trained days across 4 weeks.
+    const trainedOffsets = [1, 3, 8, 10, 15, 17, 22, 24, 26];
+    const executions = trainedOffsets.map((offset, i) =>
+      execution({ instance: 'loose', date: addDaysLocal(DAY0, offset), sessionIndex: i % 6 }));
+
+    const underLoose = progression({ windows: [looseTied], today, executions })!;
+    const underStrict = progression({ windows: [strict], today, executions: trainedOffsets.map((offset, i) =>
+      execution({ instance: 'strict', date: addDaysLocal(DAY0, offset), sessionIndex: i % 6 })) })!;
+    const decisionLoose = evaluateProgressionV2({
+      level: 'BEGINNER', activeTime: underLoose.activeTime, adherence: underLoose.adherence,
+      earnedIntermediateCycleCount: 0, hasInProgressExecution: false, validSessionCount: underLoose.validSessionCount,
+    }, PROGRESSION_V2_CONFIG);
+    const decisionStrict = evaluateProgressionV2({
+      level: 'BEGINNER', activeTime: underStrict.activeTime, adherence: underStrict.adherence,
+      earnedIntermediateCycleCount: 0, hasInProgressExecution: false, validSessionCount: underStrict.validSessionCount,
+    }, PROGRESSION_V2_CONFIG);
+    // Proof the tie is MATERIAL: the two candidate resolutions genuinely disagree.
+    expect(decisionLoose.type).toBe('LEVEL_PROMOTION_ELIGIBLE');
+    expect(decisionStrict.type).not.toBe('LEVEL_PROMOTION_ELIGIBLE');
+
+    // The REAL (ambiguous, unlinked) tie must never resolve to either answer.
+    const ambiguous = progression({
+      windows: [looseTied, { ...strict, programInstanceId: 'strict2' }], today, executions,
+    });
+    expect(ambiguous).toBeNull();
+  });
+
+  it('ambiguidade resolvida posteriormente ainda invalida o ciclo: o histórico ambíguo não desaparece ao ser "ultrapassado"', () => {
+    // X and Y are tied and unrelated for days 0-9; Z resolves them from day
+    // 10 onward with a strictly later, unique instant. Evaluating well AFTER
+    // Z activates must NOT pretend the cycle is fine — the walk still
+    // crosses the unresolved stretch.
+    const DAY0 = '2026-11-30';
+    const sameInstant = ms(DAY0, 12);
+    const X = window({ id: 'x', from: DAY0, frequency: 2, ms: sameInstant });
+    const Y = window({ id: 'y', from: DAY0, frequency: 6, ms: sameInstant });
+    const Z_DAY = addDaysLocal(DAY0, 10);
+    const Z = window({ id: 'z', from: Z_DAY, frequency: 3, ms: ms(Z_DAY, 0) });
+    const todayWellAfterZ = addDaysLocal(DAY0, 60);
+
+    // Z alone resolves unambiguously for its own dates.
+    expect(cycleInactivityDayThresholdAt([X, Y, Z])(addDaysLocal(DAY0, 40)))
+      .toEqual({ status: 'RESOLVED', days: inactivityThresholdDays(3) });
+    // But the early, unresolved stretch is still ambiguous...
+    expect(cycleInactivityDayThresholdAt([X, Y, Z])(addDaysLocal(DAY0, 3)))
+      .toEqual({ status: 'AMBIGUOUS', reason: 'EXACT_TIE_NO_LINEAGE' });
+    // ...and therefore the WHOLE cycle's progression remains unavailable,
+    // long after `today` has moved past the point where it resolved.
+    expect(progression({ windows: [X, Y, Z], today: todayWellAfterZ, executions: [] })).toBeNull();
+  });
+
+  it('o resultado não-ambíguo é preservado byte a byte quando não há nenhum empate genuíno', () => {
+    // Sanity companion to the above: the SAME three-window shape, but with
+    // Y removed (no genuine tie at all) must compute completely normally.
+    const DAY0 = '2026-11-30';
+    const X = window({ id: 'x', from: DAY0, frequency: 2 });
+    const Z_DAY = addDaysLocal(DAY0, 10);
+    const Z = window({ id: 'z', from: Z_DAY, frequency: 3, previousProgramInstanceId: 'x' });
+    const result = progression({ windows: [X, Z], today: addDaysLocal(DAY0, 60), executions: [] });
+    expect(result).not.toBeNull();
+    expect(result!.activeTime.activeDays).toBeGreaterThan(0);
   });
 });

@@ -11,9 +11,11 @@ import { localDateInTimezone } from './scheduleEngine/localDate';
 import type { ScheduleResolution } from './scheduleEngine/types';
 import { completeSession, readSessionSuggestion } from './scheduleEngine/sessionSuggestion';
 import { detectMissedSessionGap, resolveWorkoutSchedule } from './scheduleEngine/resolver';
-import { scheduleEventDocumentId } from './scheduleEngine/identities';
+import { scheduleEventDocumentId, workoutExecutionDocumentId } from './scheduleEngine/identities';
 import { WORKOUT_PILOT_ENROLLMENT_COLLECTION, isWorkoutPilotEnrolled } from './scheduleEngine/workoutPilot';
 import { WORKOUT_DAILY_COMPLETIONS_COLLECTION, consumesDailyLimit, resolveDailyLimit } from './scheduleEngine/dailyWorkoutLimit';
+import { finalizeLegacyOrHistorical } from './historicalCompletion';
+import { completionFactKey, executionFactKey } from './completionLedger';
 
 export const MAX_CARDIO_ACTUAL_DURATION_SECONDS = 3 * 60 * 60;
 
@@ -41,7 +43,7 @@ type ParsedFinalizeWorkoutSessionRequest = Omit<FinalizeWorkoutSessionRequest, '
 export interface FinalizeWorkoutSessionResult {
   status: 'COMPLETED';
   executionStatus: 'COMPLETED' | 'PARTIALLY_COMPLETED';
-  cardioStatus: 'NOT_APPLICABLE' | 'COMPLETED' | 'SKIPPED';
+  cardioStatus: 'NOT_APPLICABLE' | 'COMPLETED' | 'SKIPPED' | 'UNKNOWN';
   scheduleStatus: 'COMPLETED';
   completion: WorkoutCompletionResult;
 }
@@ -298,6 +300,14 @@ async function finalizeWorkoutSessionCore(
     diag.programInstanceId = typeof initialExecution.programInstanceId === 'string' ? initialExecution.programInstanceId : null;
     diag.sessionIndex = Number.isInteger(initialExecution.sessionIndex) ? initialExecution.sessionIndex : null;
     diag.executionStatus = typeof initialExecution.status === 'string' ? initialExecution.status : null;
+    if (['COMPLETED', 'PARTIALLY_COMPLETED'].includes(initialExecution.status)
+      || (initialExecution.executionSchemaVersion === 1 && !('programInstanceId' in initialExecution))) {
+      const recovered = await finalizeLegacyOrHistorical(uid, data, firestore, { completionFromCounts, sweepAndStatus, validCardioDuration: validDuration });
+      reportProgress('PREFLIGHT_VALIDATED');
+      mark(startedAt, 'transaction_end', { success: true });
+      reportProgress('COMMITTED');
+      return recovered;
+    }
   if (!boundedId(initialExecution.programInstanceId)) {
     throw new HttpsError('failed-precondition', 'program_instance_mismatch');
   }
@@ -362,7 +372,7 @@ async function finalizeWorkoutSessionCore(
   // snapshot, same as the other identity fields `eventId` already uses here.
   const occurrence = Number.isInteger(initialExecution.occurrence) && initialExecution.occurrence > 0
     ? initialExecution.occurrence : 1;
-  const completionEventRef = programRef.collection('scheduleEvents').doc(eventId(
+  const expectedCompletionEventRef = programRef.collection('scheduleEvents').doc(eventId(
     initialExecution.programInstanceId,
     initialExecution.sessionIndex,
     initialExecution.scheduledLocalDate,
@@ -404,13 +414,29 @@ async function finalizeWorkoutSessionCore(
       = await Promise.all([
         transaction.get(executionRef), transaction.get(instanceRef), transaction.get(programRef),
         transaction.get(scheduleConfigRef), transaction.get(scheduleStateRef),
-        transaction.get(completionEventRef), transaction.get(currentRef), transaction.get(activeProgramRef),
+        transaction.get(expectedCompletionEventRef), transaction.get(currentRef), transaction.get(activeProgramRef),
         transaction.get(lifecycleStateRef), transaction.get(dailyCompletionRef),
       ]);
     if (!executionSnapshot.exists || !instanceSnapshot.exists || !programSnapshot.exists) {
       throw new HttpsError('failed-precondition', 'execution_prescription_referent_missing');
     }
     const execution = executionSnapshot.data()!;
+    let receiptRef = expectedCompletionEventRef;
+    let receiptSnapshot = eventSnapshot;
+    if (eventSnapshot.exists && completionFactKey(eventSnapshot.id, eventSnapshot.data()!, execution.programId) !== executionFactKey(execution)) {
+      receiptRef = programRef.collection('scheduleEvents').doc(`recovered_${data.executionId}`);
+      receiptSnapshot = await transaction.get(receiptRef);
+      if (receiptSnapshot.exists && completionFactKey(receiptSnapshot.id, receiptSnapshot.data()!, execution.programId) !== executionFactKey(execution)) {
+        throw new HttpsError('failed-precondition', 'historical_completion_evidence_required', { executionId: data.executionId, reason: 'completion_receipt_collision' });
+      }
+    }
+    if (receiptSnapshot.exists && execution.status === 'IN_PROGRESS') {
+      const owner = receiptSnapshot.data()?.executionId;
+      const originalId = workoutExecutionDocumentId(execution.programInstanceId, execution.sessionIndex, execution.scheduledLocalDate, execution.occurrence ?? 1);
+      if ((owner != null && owner !== data.executionId) || (owner == null && originalId !== data.executionId)) {
+        throw new HttpsError('failed-precondition', 'historical_completion_evidence_required', { executionId: data.executionId, reason: 'completion_receipt_belongs_to_another_attempt' });
+      }
+    }
     const instance = instanceSnapshot.data()!;
     const program = programSnapshot.data()!;
     if (executionShape(execution) !== validatedShape) {
@@ -448,7 +474,7 @@ async function finalizeWorkoutSessionCore(
       || ((context.config.scheduleMode ?? 'fixed') === 'fixed' && context.config.trainingDays.length === 0)) {
       throw new HttpsError('failed-precondition', 'schedule_not_configured', { stage: 'SCHEDULE' });
     }
-    if (!eventSnapshot.exists) {
+    if (!receiptSnapshot.exists) {
       // CONTROLLED PILOT GATE.
       //
       // The new training architecture is a product change for the whole base,
@@ -483,7 +509,7 @@ async function finalizeWorkoutSessionCore(
         //    of its scheduled date (unchanged, below) — a completion still
         //    cannot be backdated or forged;
         //  - the deterministic COMPLETED event id still makes the whole write
-        //    idempotent (`!eventSnapshot.exists`).
+        //    idempotent (`!receiptSnapshot.exists`).
         if (program.status !== 'active'
           || instance.supersededAt !== null
           || activeProgramSnapshot.data()?.programId !== execution.programId
@@ -665,7 +691,7 @@ async function finalizeWorkoutSessionCore(
         }
       }
     }
-    mark(startedAt, 'schedule_validation_end', { scheduleAlreadyCompleted: eventSnapshot.exists });
+    mark(startedAt, 'schedule_validation_end', { scheduleAlreadyCompleted: receiptSnapshot.exists });
 
     let executionStatus = execution.status as 'COMPLETED' | 'PARTIALLY_COMPLETED';
     if (execution.status === 'IN_PROGRESS') {
@@ -701,7 +727,7 @@ async function finalizeWorkoutSessionCore(
     if (currentSnapshot.exists && currentSnapshot.data()?.executionId === data.executionId) {
       transaction.delete(currentRef);
     }
-    if (!eventSnapshot.exists) {
+    if (!receiptSnapshot.exists) {
       // Legacy executions omit `performedLocalDate` and are read as if both
       // dates were equal (see `WorkoutExecution`'s own doc comment).
       const performedLocalDate = typeof execution.performedLocalDate === 'string'
@@ -726,8 +752,9 @@ async function finalizeWorkoutSessionCore(
           completedAt: FieldValue.serverTimestamp(),
         });
       }
-      transaction.set(completionEventRef, {
+      transaction.create(receiptRef, {
         type: 'COMPLETED',
+        occurrence, executionId: data.executionId,
         programInstanceId: execution.programInstanceId,
         sessionIndex: execution.sessionIndex,
         // The occurrence's own identity — immutable history, and the reason

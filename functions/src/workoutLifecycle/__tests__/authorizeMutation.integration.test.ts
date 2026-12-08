@@ -878,7 +878,14 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
         scheduleMode: 'fixed', trainingDays: fiveDays, timezone: 'America/Sao_Paulo', scheduleVersion: 1,
       });
       await root.collection('pendingEvolutions').doc('current').set({ type: 'CYCLE_EVOLUTION' });
-      await root.collection('workoutExecutions').doc('historical').set({ programInstanceId: init.programInstanceId, status: 'COMPLETED' });
+      await root.collection('workoutExecutions').doc('historical').set({
+        programId: init.programId, programInstanceId: init.programInstanceId,
+        sessionIndex: 0, scheduledLocalDate: '2026-10-05', status: 'COMPLETED',
+      });
+      await root.collection('workoutPrograms').doc(init.programId).collection('scheduleEvents')
+        .doc(`${init.programInstanceId}_completed_0_2026-10-05`).set({
+          type: 'COMPLETED', programInstanceId: init.programInstanceId, sessionIndex: 0, scheduledDate: '2026-10-05',
+        });
       await root.collection('workoutPrograms').doc(init.programId).collection('scheduleState')
         .doc(init.programInstanceId).set({
           programId: init.programId, programInstanceId: init.programInstanceId,

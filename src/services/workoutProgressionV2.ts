@@ -181,9 +181,17 @@ async function loadCycleInstances(
   uid: string,
   bundle: PersistedWorkoutLifecycleBundle,
 ): Promise<{ resolved: ResolvedCycleInstance[]; truncated: boolean; unreadableInstances: number }> {
+  // A10 — a genuinely FAILED read (network/permission/transient error) must
+  // never be indistinguishable from "this cycle legitimately has zero
+  // ProgramInstances" (`truncated: false`, `instances: []`): the caller
+  // below already fails closed (logs + returns `null`, never a computed
+  // figure) on `truncated`, exactly the Etapa 1B unavailability contract —
+  // reusing that EXACT signal here, rather than a silent empty result,
+  // is the fix. Without it, this cycle's prior instances were silently
+  // dropped and progression was computed as if the cycle had just started.
   const { instances, truncated } = await listProgramInstancesForCycle(
     uid, bundle.cycle.cycleId, MAXIMUM_CYCLE_PROGRAM_INSTANCES,
-  ).catch(() => ({ instances: [], truncated: false }));
+  ).catch(() => ({ instances: [], truncated: true }));
   if (truncated) return { resolved: [], truncated: true, unreadableInstances: 0 };
   const relevant = instances.some((item) =>
     item.programInstanceId === bundle.programInstance.programInstanceId)
@@ -222,6 +230,14 @@ function toCycleProgressionWindows(
     supersededAtLocalDate: item.instance.supersededAt
       ? localDateInTimezone(item.instance.supersededAt.toDate(), timezone)
       : null,
+    // THE chronology key (docs Etapa 1B / A2): the exact `seconds`/
+    // `nanoseconds` Firestore persisted, never `toMillis()` — proven to lose
+    // precision (two distinct real instants can map to the same millisecond
+    // double, validação técnica achado 1) — so two instances activated the
+    // same calendar day can still be ordered correctly and losslessly.
+    activatedAtSeconds: item.instance.activatedAt.seconds,
+    activatedAtNanoseconds: item.instance.activatedAt.nanoseconds,
+    previousProgramInstanceId: item.instance.previousProgramInstanceId,
     prescribedTrainingFrequency: item.prescribedTrainingFrequency,
     prescribedSessions: item.prescribedSessions,
   } satisfies CycleInstanceProgressionWindow));

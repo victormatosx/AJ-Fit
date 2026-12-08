@@ -123,7 +123,10 @@
     "titleLine2": "tu plan",
     "swap": {
       "title": "Cambiando rutina",
-      "back": "Volver al entrenamiento"
+      "back": "Volver al entrenamiento",
+      "activeSessionBody": "Hay un entrenamiento en curso. Finaliza o retoma esa sesión antes de cambiar el programa.",
+      "completionEvidenceBody": "Una finalización anterior necesita verificación. Tus datos se han conservado. Sincroniza la aplicación y contacta con soporte si el problema continúa.",
+      "completionRecoveryBody": "La finalización de un entrenamiento necesita recuperarse. Vuelve al entrenamiento para completar la sincronización e inténtalo de nuevo."
     },
     "steps": {
       "profile": "Leyendo tu perfil físico",

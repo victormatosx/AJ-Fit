@@ -724,8 +724,10 @@ describe.skipIf(!enabled)('finalizeWorkoutSession — real Firestore Emulator in
   });
 
   it('converges from a terminal Execution with Schedule pending', async () => {
-    await root.collection('workoutExecutions').doc(EXECUTION_ID).update({ status: 'PARTIALLY_COMPLETED' });
+    await root.collection('workoutExecutions').doc(EXECUTION_ID).update({ status: 'PARTIALLY_COMPLETED', finishedAt: Timestamp.now() });
+    const before = (await root.collection('workoutExecutions').doc(EXECUTION_ID).get()).data();
     await expect(finalize()).resolves.toMatchObject({ executionStatus: 'PARTIALLY_COMPLETED' });
+    expect((await root.collection('workoutExecutions').doc(EXECUTION_ID).get()).data()).toEqual(before);
   });
 
   it('fails closed for another uid, content identity mismatch and malformed substitution', async () => {

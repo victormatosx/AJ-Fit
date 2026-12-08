@@ -60,7 +60,7 @@ function clampAvailability(days: number): number {
  * Conventional and beginner routes use availability directly, uncapped by
  * experience level.
  */
-function effectiveTemplateDays(population: Population, availabilityDays: number): number {
+export function effectiveTemplateDays(population: Population, availabilityDays: number): number {
   return population === 'conventional' ? availabilityDays : Math.min(availabilityDays, 4);
 }
 

@@ -15,7 +15,7 @@ export interface FinalizeWorkoutSessionInput {
 export interface FinalizeWorkoutSessionResult {
   status: 'COMPLETED';
   executionStatus: 'COMPLETED' | 'PARTIALLY_COMPLETED';
-  cardioStatus: 'NOT_APPLICABLE' | 'COMPLETED' | 'SKIPPED';
+  cardioStatus: 'NOT_APPLICABLE' | 'COMPLETED' | 'SKIPPED' | 'UNKNOWN';
   scheduleStatus: 'COMPLETED';
   completion: WorkoutCompletion;
 }

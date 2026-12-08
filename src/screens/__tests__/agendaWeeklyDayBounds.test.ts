@@ -130,8 +130,14 @@ describe('agenda sheet — the bounds are threaded through every decision', () =
     expect(source).toContain('toggleFixedTrainingDay(value, day.weekday, maxDays)');
   });
 
-  it('gates the flexible-mode switch on it', () => {
-    expect(source).toContain('selectFlexibleSchedule(value, maxDays)');
+  it('gates the explicit frequency selector (both modes) on it', () => {
+    expect(source).toContain('frequenciesWithin(maxDays)');
+    expect(source).toContain('selectFlexibleFrequency(count, maxDays)');
+    expect(source).toContain('selectFixedFrequency(current, count, maxDays)');
+  });
+
+  it('gates the mode-switch draft restore on it too (A3/A11, Etapa 4)', () => {
+    expect(source).toContain('selectFlexibleFrequency(days, maxDays)');
   });
 
   it('reuses the status line to report the real range and the ceiling', () => {
@@ -141,7 +147,22 @@ describe('agenda sheet — the bounds are threaded through every decision', () =
 
   it('is fed from the LIFECYCLE level by AppShell, never from the questionnaire', () => {
     const shell = readFileSync(resolve(__dirname, '../AppShell.tsx'), 'utf8');
-    expect(shell).toContain('maxDays={maxWeeklyDaysForTrainingLevel(evolution.currentTrainingLevel)}');
+    expect(shell).toContain('currentTrainingLevel: evolution.currentTrainingLevel,');
     expect(shell).not.toContain('maxWeeklyDaysForLevel(quiz.level)');
+  });
+
+  /**
+   * A12 (Etapa 2C) — the ceiling AppShell passes down must also follow the
+   * ACTIVE program's own sealed `population`/`templateSourceVersion` (zero
+   * new reads — both already loaded), not just the lifecycle level alone.
+   * A special-population account (e.g. pregnancy) is not level-restricted,
+   * so a level-only ceiling previously let the sheet offer a frequency the
+   * account's own catalog would silently clamp at generation time.
+   */
+  it('also keys the ceiling on the active program’s own population and version', () => {
+    const shell = readFileSync(resolve(__dirname, '../AppShell.tsx'), 'utf8');
+    expect(shell).toContain('maxDays={maxSupportedWeeklyDays({');
+    expect(shell).toContain('population: activeProgram.population,');
+    expect(shell).toContain('version: generationVersionForActiveProgram(activeProgram.templateSourceVersion),');
   });
 });

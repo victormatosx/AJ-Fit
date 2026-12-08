@@ -141,6 +141,7 @@ export function AnalyzingScreen({
   const [attempt, setAttempt] = useState(0);
   const [computeStatus, setComputeStatus] = useState<'pending' | 'success' | 'error'>('pending');
   const [failureStatus, setFailureStatus] = useState<Exclude<PrescriptionResult['status'], 'SUCCESS'> | null>(null);
+  const [replacementBlock, setReplacementBlock] = useState<'active' | 'recovery' | 'evidence' | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -159,6 +160,9 @@ export function AnalyzingScreen({
             return;
           }
           setFailureStatus(result.status);
+          setReplacementBlock(result.reasonCodes.includes('WORKOUT_REPLACEMENT_BLOCKED_BY_ACTIVE_EXECUTION') ? 'active'
+            : result.reasonCodes.includes('WORKOUT_COMPLETION_EVIDENCE_REQUIRED') ? 'evidence'
+              : result.reasonCodes.includes('WORKOUT_REPLACEMENT_REQUIRES_COMPLETION_RECOVERY') ? 'recovery' : null);
           setComputeStatus('error');
         })
         .catch(() => {
@@ -331,7 +335,8 @@ export function AnalyzingScreen({
               {tPlan(`prescription.${presentation.outcomeKey}.title`)}
             </Text>
             <Text style={{ fontFamily: theme.fonts.ui, fontSize: 14, color: theme.colors.textMuted, textAlign: 'center' }}>
-              {tPlan(`prescription.${presentation.outcomeKey}.body`)}
+              {replacementBlock ? t(`analyzing.swap.${replacementBlock === 'active' ? 'activeSessionBody' : replacementBlock === 'evidence' ? 'completionEvidenceBody' : 'completionRecoveryBody'}`)
+                : tPlan(`prescription.${presentation.outcomeKey}.body`)}
             </Text>
             <CtaButton
               onPress={presentation.action === 'retry'
@@ -342,6 +347,7 @@ export function AnalyzingScreen({
                     }
                     setProgress(0);
                     setFailureStatus(null);
+                    setReplacementBlock(null);
                     setComputeStatus('pending');
                     setAttempt((a) => a + 1);
                   }

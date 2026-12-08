@@ -16,9 +16,12 @@ function renewal(previous: string, start: string) {
     event: { type: 'MOTIVATIONAL_RENEWAL_ACTIVATED', cycleId: 'cycle', programInstanceId: id, idempotencyKey: `activation:${key}` },
   };
 }
-function window(id: string, start: string): CycleInstanceProgressionWindow {
-  return { programInstanceId: id, activatedAtLocalDate: start, supersededAtLocalDate: null,
-    prescribedTrainingFrequency: 4, prescribedSessions: [{ exercises: [{ exerciseId: 'squat', setCount: 1 }] }] };
+function window(id: string, start: string, previousProgramInstanceId: string | null = null): CycleInstanceProgressionWindow {
+  return {
+    programInstanceId: id, activatedAtLocalDate: start, supersededAtLocalDate: null,
+    activatedAtSeconds: Date.parse(`${start}T00:00:00.000Z`) / 1000, activatedAtNanoseconds: 0, previousProgramInstanceId,
+    prescribedTrainingFrequency: 4, prescribedSessions: [{ exercises: [{ exerciseId: 'squat', setCount: 1 }] }],
+  };
 }
 function inputs(windows: CycleInstanceProgressionWindow[], days: number) {
   const last = windows[windows.length - 1];

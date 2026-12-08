@@ -54,10 +54,23 @@ describe('TREINO hub wiring', () => {
     expect(legacyBranch).not.toContain('setStartSessionOverride');
   });
 
-  it('blocks reposition and calendar/frequency mutation during an execution', () => {
+  it('blocks reposition and calendar/frequency mutation during an execution, with visible feedback for the calendar', () => {
     expect(shell.match(/if \(workoutInProgress \|\| workoutStartPending \|\| execution\.starting\) return/g)?.length)
       .toBeGreaterThanOrEqual(3);
-    expect(screen).toContain('disabled={workoutInProgress}');
+    // The week strip's native `disabled` is gone — it is always tappable now
+    // (see `treinoWeekStripLockedNotice.test.ts`). The block moved into this
+    // handler instead: during an execution it must still never reach
+    // `onOpenAgendaEditor`, only surface the app's existing shared notice.
+    const fnStart = screen.indexOf('const handleWeekStripPress = () => {');
+    expect(fnStart).toBeGreaterThan(-1);
+    const fn = screen.slice(fnStart, screen.indexOf('\n  };', fnStart));
+    expect(fn).toContain('if (workoutInProgress) {');
+    expect(fn).not.toMatch(/if \(workoutInProgress\)[^}]*onOpenAgendaEditor\(\)/s);
+    expect(fn).toContain('onOpenAgendaEditor();');
+    // The block is never silent: tapping during an execution must surface a
+    // real, visible warning via the app's shared notice component.
+    expect(screen).toContain('<InAppNotificationBanner');
+    expect(screen).toContain("body={t('agenda.lockedNoticeBody')}");
   });
 
   it('requires explicit confirmation before a frequency change invokes ADAPT', () => {

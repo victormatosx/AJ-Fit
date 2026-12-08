@@ -13,8 +13,11 @@ vi.mock('../../lib/firebase', () => ({
 import { startingLevelFromQuestionnaire } from '../../workoutLifecycle/domain';
 import { completeAnswers } from '../../workoutPrescription/__tests__/fixtures';
 import { generateWorkoutPrescriptionRouted } from '../../workoutPrescription/generatePrescription';
+import { generationVersionForActiveProgram } from '../../workoutPrescription/generationVersion';
+import { PRESCRIPTION_VERSIONS, PRESCRIPTION_VERSIONS_V127 } from '../../workoutPrescription/types';
 import {
   prepareWorkoutProgramLocally,
+  prepareWorkoutProgramForVersion,
   questionnaireFingerprint,
 } from '../workoutPrograms';
 
@@ -74,5 +77,65 @@ describe('prepareWorkoutProgramLocally — Phase 3, Part C (pre-auth compute, lo
     const a = questionnaireFingerprint(VALID_ANSWERS);
     const b = questionnaireFingerprint({ ...VALID_ANSWERS, days: 5, trainingDays: ['MON', 'TUE', 'WED', 'THU', 'FRI'] });
     expect(a).not.toBe(b);
+  });
+});
+
+/**
+ * Etapa 2A (A4) — `prepareWorkoutProgramForVersion` is the ONE dispatcher
+ * `adaptWorkoutProgramAttempt` now calls with the ACTIVE program's own
+ * version (never the global default). These tests pin its two branches
+ * directly — no emulator needed, `loadTemplate` is a plain spy — proving
+ * exactly what the real fix depends on: v1.27 never reads a template at
+ * all, v2 always does, and neither branch can be reached by the other.
+ */
+describe('prepareWorkoutProgramForVersion — Etapa 2A (A4): the explicit-version dispatcher ADAPT relies on', () => {
+  const currentTrainingLevel = startingLevelFromQuestionnaire(VALID_ANSWERS.level) ?? 'INTERMEDIATE';
+
+  it('version: v1.27 never calls loadTemplate — the pipeline is entirely Firestore-free', async () => {
+    const loadTemplate = vi.fn().mockResolvedValue(null);
+    const result = await prepareWorkoutProgramForVersion({
+      answers: VALID_ANSWERS, currentTrainingLevel, version: 'v1.27', loadTemplate,
+    });
+    expect(result.status).toBe('SUCCESS');
+    if (result.status !== 'SUCCESS') return;
+    expect(result.templateLibraryVersion).toBe(PRESCRIPTION_VERSIONS_V127.templateLibrary);
+    expect(result.plan.versions.templateLibrary).toBe(PRESCRIPTION_VERSIONS_V127.templateLibrary);
+    expect(loadTemplate).not.toHaveBeenCalled();
+  });
+
+  it('version: v2 always calls loadTemplate — a missing template fails as MISSING_TEMPLATE, never silently falls back to v1.27', async () => {
+    const loadTemplate = vi.fn().mockResolvedValue(null);
+    const result = await prepareWorkoutProgramForVersion({
+      answers: VALID_ANSWERS, currentTrainingLevel, version: 'v2', loadTemplate,
+    });
+    expect(loadTemplate).toHaveBeenCalled();
+    expect(result.status).toBe('MISSING_TEMPLATE');
+  });
+
+  it('version: v2 succeeds end to end once loadTemplate resolves a real (local) template, and stays v2-versioned', async () => {
+    const { getTemplateById } = await import('../../workoutPrescription/catalog');
+    const loadTemplate = vi.fn(async (templateId: Parameters<typeof getTemplateById>[0]) => getTemplateById(templateId) ?? null);
+    const result = await prepareWorkoutProgramForVersion({
+      answers: VALID_ANSWERS, currentTrainingLevel, version: 'v2', loadTemplate,
+    });
+    expect(result.status).toBe('SUCCESS');
+    if (result.status !== 'SUCCESS') return;
+    expect(loadTemplate).toHaveBeenCalled();
+    expect(result.templateLibraryVersion).toBe(PRESCRIPTION_VERSIONS.templateLibrary);
+    expect(result.plan.versions.templateLibrary).toBe(PRESCRIPTION_VERSIONS.templateLibrary);
+  });
+
+  it('the version itself is never guessed from the input answers — identical answers take whichever pipeline is explicitly requested', async () => {
+    const { getTemplateById } = await import('../../workoutPrescription/catalog');
+    const loadTemplate = async (templateId: Parameters<typeof getTemplateById>[0]) => getTemplateById(templateId) ?? null;
+    const asV2 = await prepareWorkoutProgramForVersion({ answers: VALID_ANSWERS, currentTrainingLevel, version: 'v2', loadTemplate });
+    const asV127 = await prepareWorkoutProgramForVersion({ answers: VALID_ANSWERS, currentTrainingLevel, version: 'v1.27', loadTemplate });
+    expect(asV2.status).toBe('SUCCESS');
+    expect(asV127.status).toBe('SUCCESS');
+    if (asV2.status !== 'SUCCESS' || asV127.status !== 'SUCCESS') return;
+    expect(asV2.templateLibraryVersion).toBe(PRESCRIPTION_VERSIONS.templateLibrary);
+    expect(asV127.templateLibraryVersion).toBe(PRESCRIPTION_VERSIONS_V127.templateLibrary);
+    expect(generationVersionForActiveProgram(PRESCRIPTION_VERSIONS.templateLibrary)).toBe('v2');
+    expect(generationVersionForActiveProgram(PRESCRIPTION_VERSIONS_V127.templateLibrary)).toBe('v1.27');
   });
 });

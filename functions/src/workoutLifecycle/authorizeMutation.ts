@@ -35,6 +35,7 @@ import { logWarn } from '../lib/logger';
 import { validateMaterializedExecutionSubstitutions } from './exerciseSubstitution';
 import { buildPrescriptionInputSnapshot } from './prescriptionEngine/workoutLifecycle/prescriptionInputs';
 import { WORKOUT_LIFECYCLE_SCHEMA_VERSION } from './prescriptionEngine/workoutLifecycle/types';
+import { readExecutionReplacementGuard } from './executionReplacement';
 
 export const WORKOUT_LIFECYCLE_AUTHORITY_GRANT_ID = 'current';
 
@@ -1797,7 +1798,9 @@ async function persistLifecycleActivationV127(
         throw new HttpsError('invalid-argument', 'adaptation_frequency_schedule_inconsistent');
       }
     }
+    const executionGuard = await readExecutionReplacementGuard(transaction, userRoot, sourceProgramInstanceId);
     const now = FieldValue.serverTimestamp();
+    if (executionGuard.staleMutex) transaction.delete(executionGuard.staleMutex);
     // The target content and all lifecycle pointers commit together. An
     // already-sealed orphan from an earlier failed attempt is safely reused.
     if (!targetProgramSnapshot.exists) {
@@ -2186,7 +2189,7 @@ export async function authorizeWorkoutLifecycleMutationHandler(
     }
   }
   const now = Timestamp.now();
-  const expiresAt = Timestamp.fromMillis(now.toMillis() + 60_000);
+  let expiresAt = Timestamp.fromMillis(now.toMillis() + 60_000);
   const grant: Record<string, unknown> = {
     ...merged,
     uid,
@@ -2196,8 +2199,27 @@ export async function authorizeWorkoutLifecycleMutationHandler(
     schemaVersion: 1,
     createdAt: FieldValue.serverTimestamp(),
   };
-  await firestore.collection('users').doc(uid).collection('workoutLifecycleAuthorityGrants')
-    .doc(WORKOUT_LIFECYCLE_AUTHORITY_GRANT_ID).set(grant);
+  const grantRoot = firestore.collection('users').doc(uid);
+  const grantRef = grantRoot.collection('workoutLifecycleAuthorityGrants').doc(WORKOUT_LIFECYCLE_AUTHORITY_GRANT_ID);
+  if (data.operation === 'ADAPT' || data.operation === 'ACTIVATE') {
+    // Existing grant doubles as a short-lived reservation for old clients:
+    // no new API/schema is required of them. Start/restart Rules reject while
+    // it is live; replacement Rules require its consumption and no mutex.
+    expiresAt = await firestore.runTransaction(async transaction => {
+      const state = await transaction.get(grantRoot.collection('workoutLifecycleState').doc('current'));
+      if (state.data()?.activeProgramInstanceId !== merged.sourceProgramInstanceId) {
+        throw new HttpsError('aborted', 'stale_lifecycle_authority_base');
+      }
+      const guard = await readExecutionReplacementGuard(transaction, grantRoot, String(merged.sourceProgramInstanceId));
+      if (guard.staleMutex) transaction.delete(guard.staleMutex);
+      const issuedAt = Timestamp.now();
+      const freshExpiresAt = Timestamp.fromMillis(issuedAt.toMillis() + 60_000);
+      transaction.set(grantRef, { ...grant, issuedAt, expiresAt: freshExpiresAt });
+      return freshExpiresAt;
+    });
+  } else {
+    await grantRef.set(grant);
+  }
   const canonicalContent: AuthorityCanonicalContent | undefined = plainObject(validated.targetPlan)
     ? {
       targetPlan: validated.targetPlan as unknown as FinalWorkoutPlan,

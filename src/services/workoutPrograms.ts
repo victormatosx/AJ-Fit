@@ -41,6 +41,7 @@ import {
 import { TEMPLATE_LIBRARY_VERSION,getTemplateById } from '../workoutPrescription/catalog';
 import { generateWorkoutPrescription } from '../workoutPrescription/engine';
 import { generateWorkoutPrescriptionRouted,resolveActiveGenerationVersion } from '../workoutPrescription/generatePrescription';
+import type { PrescriptionGenerationVersion } from '../workoutPrescription/generationVersion';
 import { prescriptionInputErrors,sanitizeAnswersForEngine } from '../workoutPrescription/input';
 import { selectTemplate } from '../workoutPrescription/selection';
 import {
@@ -778,6 +779,13 @@ export async function saveAndActivateWorkoutProgram(input: {
       : null;
     const currentInstanceSnapshot = currentInstanceRef ? await transaction.get(currentInstanceRef) : null;
     const currentCycleSnapshot = currentCycleRef ? await transaction.get(currentCycleRef) : null;
+    // The legacy grant reserves new starts until it is consumed, but the
+    // replacement itself still reads the mutex transactionally. Rules enforce
+    // its absence for old clients whose transaction does not yet read it.
+    if (authorityOperation === 'ADAPT' || authorityOperation === 'ACTIVATE') {
+      const executionMutex = await transaction.get(doc(db, USERS, input.uid, 'workoutExecutionState', 'current'));
+      if (executionMutex.exists()) throw new Error('WORKOUT_REPLACEMENT_BLOCKED_BY_ACTIVE_EXECUTION');
+    }
 
     const expectedActiveProgramInstanceId = input.expectedActiveProgramInstanceId ?? preflightCurrentInstanceId ?? undefined;
     const expectedCycleId = input.expectedCycleId ?? preflightCurrentCycleId ?? undefined;
@@ -1231,13 +1239,26 @@ async function prepareWorkoutProgramV127(input: {
 }
 
 
-async function prepareWorkoutProgramForActiveGeneration(input: {
+/**
+ * THE dispatcher: runs the v1.27 or v2 preparation pipeline for an
+ * EXPLICITLY resolved `version` — this function never decides the version
+ * itself. Mirrors the backend's own `generateAuthoritativePlan`
+ * (functions/src/workoutLifecycle/authoritativePrescription.ts) exactly:
+ * every caller resolves `version` from whatever is actually authoritative
+ * for its own case — the ACTIVE program's own `templateSourceVersion` for
+ * an adaptation (Etapa 2A / A4: never the global default, which would
+ * silently migrate the adaptation onto a pipeline the program never ran),
+ * or the global default for a case with no existing program to preserve —
+ * and this function only ever executes that already-made decision.
+ */
+export async function prepareWorkoutProgramForVersion(input: {
   answers: QuestionnaireAnswers;
   currentTrainingLevel: CurrentTrainingLevel;
   adaptationWeek?: number;
   loadTemplate: (templateId: TemplateId) => Promise<CanonicalTemplate | null>;
+  version: PrescriptionGenerationVersion;
 }): Promise<PrepareWorkoutProgramResult> {
-  if (resolveActiveGenerationVersion() === 'v1.27') {
+  if (input.version === 'v1.27') {
     return prepareWorkoutProgramV127({ answers: input.answers, currentTrainingLevel: input.currentTrainingLevel });
   }
   return prepareWorkoutProgram({
@@ -1245,6 +1266,15 @@ async function prepareWorkoutProgramForActiveGeneration(input: {
     adaptationWeek: input.adaptationWeek,
     loadTemplate: input.loadTemplate,
   });
+}
+
+async function prepareWorkoutProgramForActiveGeneration(input: {
+  answers: QuestionnaireAnswers;
+  currentTrainingLevel: CurrentTrainingLevel;
+  adaptationWeek?: number;
+  loadTemplate: (templateId: TemplateId) => Promise<CanonicalTemplate | null>;
+}): Promise<PrepareWorkoutProgramResult> {
+  return prepareWorkoutProgramForVersion({ ...input, version: resolveActiveGenerationVersion() });
 }
 
 /**

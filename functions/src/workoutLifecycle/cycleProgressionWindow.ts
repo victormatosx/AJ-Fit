@@ -155,6 +155,18 @@ export async function loadCycleProgressionWindow(input: {
         supersededAtLocalDate: instance.data.supersededAt instanceof Timestamp
           ? localDate((instance.data.supersededAt as Timestamp).toDate(), input.timezone)
           : null,
+        // THE chronology key (docs Etapa 1B / A2). This query has no
+        // `orderBy`, so `instances`' array position is Firestore's
+        // document-id order — unrelated to activation chronology. Every
+        // consumer of `windows` (`computeCycleProgression`, `windowInForceOn`,
+        // `weeklyGoalForWeek`) orders/ties-breaks from this instant, never
+        // from that position. The exact `seconds`/`nanoseconds` pair, never
+        // `toMillis()` — proven lossy (validação técnica achado 1): two
+        // distinct real instants can collapse to the same millisecond double.
+        activatedAtSeconds: (instance.data.activatedAt as Timestamp).seconds,
+        activatedAtNanoseconds: (instance.data.activatedAt as Timestamp).nanoseconds,
+        previousProgramInstanceId: typeof instance.data.previousProgramInstanceId === 'string'
+          ? instance.data.previousProgramInstanceId : null,
         prescribedTrainingFrequency: sealedWeeklyGoal(program, sessions.length),
         prescribedSessions: sessions,
       } satisfies CycleInstanceProgressionWindow,

@@ -66,7 +66,11 @@ export function WorkoutExecutionPendingModal({
         ? t('dailyLimit.body')
         : error?.code === 'SESSION_ALREADY_FINISHED'
           ? t('startError.alreadyFinishedBody')
-          : t('startError.body');
+          : error?.code === 'STALE_PROGRAM'
+            ? t('startError.staleProgramBody')
+            : error?.code === 'PROGRAM_CHANGE_PENDING'
+              ? t('startError.programChangePendingBody')
+              : t('startError.body');
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={resolving ? undefined : onCancel} statusBarTranslucent>

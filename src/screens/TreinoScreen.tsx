@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { Display, MonoLabel } from '../components/ui/Display';
+import { InAppNotificationBanner } from '../components/ui/InAppNotificationBanner';
 import { ProfileAvatar } from '../components/ui/ProfileAvatar';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { useAuth } from '../state/AuthContext';
@@ -90,6 +91,29 @@ export function TreinoScreen({
   const { user, profile } = useAuth();
   const headerDisplayName = profile?.profile.name || user?.displayName || '';
   const [detailWorkout, setDetailWorkout] = useState<UpcomingWorkoutViewModel | null>(null);
+  // Visual feedback only — the Agenda's own block on opening while a workout
+  // is running is unchanged (`AppShell`'s `!workoutInProgress` gate). Tapping
+  // the week strip during a workout used to silently do nothing; this just
+  // names why, via the app's existing shared notice component, and clears
+  // itself the same way a transient toast would.
+  const [agendaLockedNoticeVisible, setAgendaLockedNoticeVisible] = useState(false);
+  const agendaLockedNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (agendaLockedNoticeTimerRef.current) clearTimeout(agendaLockedNoticeTimerRef.current);
+  }, []);
+  const dismissAgendaLockedNotice = () => {
+    if (agendaLockedNoticeTimerRef.current) clearTimeout(agendaLockedNoticeTimerRef.current);
+    setAgendaLockedNoticeVisible(false);
+  };
+  const handleWeekStripPress = () => {
+    if (workoutInProgress) {
+      setAgendaLockedNoticeVisible(true);
+      if (agendaLockedNoticeTimerRef.current) clearTimeout(agendaLockedNoticeTimerRef.current);
+      agendaLockedNoticeTimerRef.current = setTimeout(() => setAgendaLockedNoticeVisible(false), 3200);
+      return;
+    }
+    onOpenAgendaEditor();
+  };
   const { width: windowWidth } = useWindowDimensions();
   const bodyMuscleMapSize = windowWidth < 360 ? 84 : 104;
   const frontOffsetX = windowWidth < 360 ? 14 : 18;
@@ -350,9 +374,8 @@ export function TreinoScreen({
             <View style={{ marginTop: 12 }}>
               <TreinoWeekStrip
                 days={weekStripDays}
-                disabled={workoutInProgress}
                 weekSummaryLabel={weekSummaryLabel}
-                onPress={onOpenAgendaEditor}
+                onPress={handleWeekStripPress}
               />
             </View>
           )}
@@ -407,6 +430,20 @@ export function TreinoScreen({
           onReposition={onReposition}
         />
       )}
+
+      <InAppNotificationBanner
+        variant="icon"
+        icon="lock"
+        iconColor={theme.colors.warning}
+        iconBackgroundColor={theme.colors.surfaceMuted}
+        visible={agendaLockedNoticeVisible}
+        title={t('agenda.lockedNoticeTitle')}
+        body={t('agenda.lockedNoticeBody')}
+        actionLabel={t('agenda.lockedNoticeAction')}
+        dismissLabel={t('agenda.lockedNoticeDismiss')}
+        onPress={dismissAgendaLockedNotice}
+        onDismiss={dismissAgendaLockedNotice}
+      />
     </ScreenBg>
   );
 }

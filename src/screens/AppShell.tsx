@@ -151,7 +151,8 @@ import { useWidgetSnapshotSync } from '../widgets/useWidgetSnapshotSync';
 import { deriveHomeInitialReadiness } from '../home/homeInitialReadiness';
 import { useHomeInitialVisualReady } from '../home/useHomeInitialVisualReady';
 import { canUseTodayActions, canWriteHomePresentationSnapshot, chooseHomeFrequencyPresentation, shouldUseSnapshotPlaceholders } from '../home/homePresentationPolicy';
-import { maxWeeklyDaysForTrainingLevel } from '../onboarding/weeklyDayAllowance';
+import { generationVersionForActiveProgram } from '../workoutPrescription/generationVersion';
+import { maxSupportedWeeklyDays } from '../workoutPrescription/supportedWeeklyFrequency';
 import { adaptWorkoutProgram, processWorkoutLifecycleAfterSession } from '../services/workoutLifecycleApplication';
 import {
   applyExerciseSubstitution,
@@ -336,6 +337,9 @@ function AppShellContent({
   const activeProgram = prescription.status === 'SUCCESS'
     ? (prescription.plan as WorkoutProgramSnapshot)
     : null;
+  // A recovered session renders its OWN immutable content, never a guessed
+  // instance of the currently active program.
+  const [recoveredSessionPlan, setRecoveredSessionPlan] = useState<WorkoutProgramSnapshot | null>(null);
   // Latch for the TREINO hub (`TreinoScreen`), docs/23 §8 pattern: once
   // persistent+materialized, it must never render with a null `plan` just
   // because `prescription` transiently isn't SUCCESS (e.g. the brief window
@@ -377,6 +381,7 @@ function AppShellContent({
   // bootstrap check for `workoutExecutionState/current`, independent of the
   // user ever tapping "Iniciar treino" (docs §4/§13).
   const recovery = useWorkoutSessionRecovery(user?.uid ?? null);
+  const orphanRecoveryInProgressRef = useRef(false);
   const [recoveryAction, setRecoveryAction] = useState<'idle' | 'resuming' | 'finishing' | 'discarding'>('idle');
   const recoveryFinishInFlightRef = useRef(false);
   const [recoveryFinishError, setRecoveryFinishError] = useState(false);
@@ -509,19 +514,20 @@ function AppShellContent({
   const beginPersistedWorkoutSession = (
     started: PersistedWorkoutExecution,
     sessionIndex: number,
+    sessionPlan: WorkoutProgramSnapshot | null = activeProgram,
   ) => {
-    if (!activeProgram) return;
+    if (!sessionPlan) return;
     const effectiveExerciseIds = new Map(
       started.exercises.map((exercise) => [exercise.exerciseIndex, exercise.exerciseId]),
     );
     const materializedExercises = workoutExercisesFromPlan(
-      activeProgram,
+      sessionPlan,
       i18n.language,
       sessionIndex,
       effectiveExerciseIds,
     );
     const tLoose = t as unknown as LooseTranslate;
-    const session = activeProgram.sessions[sessionIndex];
+    const session = sessionPlan.sessions[sessionIndex];
     const workoutName = session
       ? resolveSessionDisplayName(tLoose, session.name, session.type, session.displayName)
       : '';
@@ -883,7 +889,7 @@ function AppShellContent({
   // instead of ever reaching the Missed Session decision, and `overlayOpen`
   // keeps every other modal (evolution unlock, on-demand paywall, etc.) from
   // opening on top of it.
-  const recoveryModalOpen = recovery.state.status === 'pending' || recovery.state.status === 'inconsistent';
+  const recoveryModalOpen = recovery.state.status === 'pending' || recovery.state.status === 'inconsistent' || recovery.state.status === 'legacy_multiple';
   // The one-day "adiantar treino" exception, pilot-gated.
   //
   // ENROLLED: retired. Any session may be started on any day, so there is no
@@ -1508,11 +1514,19 @@ function AppShellContent({
         // never mounted, there is no local set/rest/finish state to unwind.
         setWorkoutStartPending(false);
         setWorkoutInProgress(false);
+        setRecoveredSessionPlan(null);
         setWorkoutExecutionVisible(false);
         setWorkoutStartAttempt(null);
         setStartSessionOverride(null);
         setTab('home');
         setStartWorkoutError(error);
+        if (error.code === 'LEGACY_PENDING' || error.code === 'CONFLICT') {
+          const pending = await recovery.recheck().catch(() => null);
+          if (pending?.status === 'pending' || pending?.status === 'legacy_multiple') setStartWorkoutError(null);
+        }
+        if (error.code === 'STALE_PROGRAM' || error.code === 'PROGRAM_CHANGE_PENDING') {
+          await reloadPrescription();
+        }
         logWarn('workout_execution', 'start_ui_rolled_back', {
           attemptId,
           sessionIndex,
@@ -1536,6 +1550,7 @@ function AppShellContent({
       // this boundary keeps a future unexpected throw from stranding the UI.
       setWorkoutStartPending(false);
       setWorkoutInProgress(false);
+      setRecoveredSessionPlan(null);
       setWorkoutExecutionVisible(false);
       setWorkoutStartAttempt(null);
       setStartSessionOverride(null);
@@ -1595,10 +1610,16 @@ function AppShellContent({
       if (!started) {
         setWorkoutStartPending(false);
         setWorkoutInProgress(false);
+        setRecoveredSessionPlan(null);
         setWorkoutExecutionVisible(false);
         setWorkoutStartAttempt(null);
         setTab('home');
         setStartWorkoutError(error);
+        if (error.code === 'LEGACY_PENDING' || error.code === 'CONFLICT') {
+          const pending = await recovery.recheck().catch(() => null);
+          if (pending?.status === 'pending' || pending?.status === 'legacy_multiple') setStartWorkoutError(null);
+        }
+        if (error.code === 'STALE_PROGRAM' || error.code === 'PROGRAM_CHANGE_PENDING') await reloadPrescription();
         logWarn('workout_execution', 'advanced_start_ui_rolled_back', {
           attemptId, sessionIndex, durationMs, errorCode: error.code,
         });
@@ -1612,6 +1633,7 @@ function AppShellContent({
     } catch (error) {
       setWorkoutStartPending(false);
       setWorkoutInProgress(false);
+      setRecoveredSessionPlan(null);
       setWorkoutExecutionVisible(false);
       setWorkoutStartAttempt(null);
       setTab('home');
@@ -1640,11 +1662,8 @@ function AppShellContent({
     }
   };
 
-  // Workout Recovery / Resume após process death. `recoveryCanResume` gates
-  // the modal's "Continuar" action to a pending session whose program still
-  // matches the account's currently active one — a program that changed
-  // since the session started could never be safely rendered by
-  // WorkoutScreen (wrong exercises/prescriptions), only discarded.
+  // Recovery uses the execution's own immutable program content. The action
+  // re-reads it before rendering; an active-instance change never rebinds it.
   const recoveryExecution = recovery.state.status === 'pending' || recovery.state.status === 'inconsistent'
     ? recovery.state.execution
     : null;
@@ -1660,18 +1679,19 @@ function AppShellContent({
    * also covers reopening the app the next morning with yesterday's orphan.
    */
   const recoveryDayAlreadyCredited = !!recoveryExecution
+    // Unbound V1 history never claims or duplicates V2 cycle/day authority.
+    // Its compatibility finalizer preserves that original contract.
+    && typeof recoveryExecution.programInstanceId === 'string'
     && schedule.workoutCreditedToday
     && (recoveryExecution.performedLocalDate ?? recoveryExecution.scheduledLocalDate)
       === localDateInTimezone(new Date(), schedule.config?.timezone ?? deviceTimezone());
   const recoveryCanResume = recovery.state.status === 'pending' && !!activeProgram
     && !recoveryDayAlreadyCredited
-    && (recovery.state.execution.programInstanceId ?? recovery.state.execution.programId)
-      === (activeProgram.programInstanceId ?? activeProgram.programId);
+    && !!recovery.state.execution.programId;
   const recoveryCanFinalize = !!recoveryExecution && !!activeProgram
     && !recoveryDayAlreadyCredited
     && ['IN_PROGRESS', 'COMPLETED', 'PARTIALLY_COMPLETED'].includes(recoveryExecution.status)
-    && (recoveryExecution.programInstanceId ?? recoveryExecution.programId)
-      === (activeProgram.programInstanceId ?? activeProgram.programId);
+    && !!recoveryExecution.programId;
 
   const handleResumeRecovery = async () => {
     if (recovery.state.status !== 'pending' || recoveryAction !== 'idle' || !user) return;
@@ -1689,6 +1709,13 @@ function AppShellContent({
         await recovery.recheck();
         return;
       }
+      const originalPlan = await loadWorkoutProgramSnapshot(user.uid, fresh.programId);
+      if (!originalPlan || !originalPlan.sessions[fresh.sessionIndex]) {
+        setRecoveryFinishError(true);
+        return;
+      }
+      setRecoveredSessionPlan(originalPlan);
+      orphanRecoveryInProgressRef.current = recovery.state.untracked === true;
       execution.adoptExecution(fresh);
       workoutCompletionRef.current = null;
       workoutHomeSyncRef.current = null;
@@ -1700,7 +1727,7 @@ function AppShellContent({
       setWorkoutInProgress(true);
       setWorkoutExecutionVisible(true);
       setTab('workout');
-      beginPersistedWorkoutSession(fresh, fresh.sessionIndex);
+      beginPersistedWorkoutSession(fresh, fresh.sessionIndex, originalPlan);
       recovery.resolve();
       void widgetSnapshotSync.resyncNow();
     } finally {
@@ -1722,7 +1749,7 @@ function AppShellContent({
       // non-IN_PROGRESS) — it never rewrites/resurrects a finished record,
       // and never touches schedule/lifecycle (docs §11).
       await abandonWorkoutExecution(user.uid, pointer.executionId);
-      recovery.resolve();
+      await recovery.recheck();
       void widgetSnapshotSync.resyncNow();
     } catch (error) {
       logWarn('workout_execution', 'session_recovery_discard_failed', { error });
@@ -2075,6 +2102,7 @@ function AppShellContent({
     if (!recovery.state.execution) return;
 
     const recoveredPointer = recovery.state.pointer;
+    orphanRecoveryInProgressRef.current = recovery.state.status === 'pending' && recovery.state.untracked === true;
     recoveryFinishInFlightRef.current = true;
     setRecoveryAction('finishing');
     setRecoveryFinishError(false);
@@ -2090,12 +2118,8 @@ function AppShellContent({
           await recovery.recheck();
           return;
         }
-        const freshProgramIdentity = fresh.programInstanceId ?? fresh.programId;
-        const activeProgramIdentity = activeProgram.programInstanceId ?? activeProgram.programId;
-        if (freshProgramIdentity !== activeProgramIdentity) {
-          await recovery.recheck();
-          return;
-        }
+        const originalPlan = await loadWorkoutProgramSnapshot(user.uid, fresh.programId).catch(() => null);
+        if (originalPlan) setRecoveredSessionPlan(originalPlan);
 
         // `recoveryFinalizationMode`'s own short-circuit order
         // (finalizationMode -> hasPendingSet -> cardioSettled) means an
@@ -2159,7 +2183,7 @@ function AppShellContent({
           logWarn('workout_execution', 'session_recovery_terminal_reload_failed', { error });
         }
 
-        if (terminal) {
+        if (terminal && originalPlan) {
           execution.adoptExecution(terminal);
           setActiveSessionIndex(terminal.sessionIndex);
           setWorkoutInProgress(true);
@@ -2176,7 +2200,12 @@ function AppShellContent({
             workoutCompletionFollowUpRef.current,
           ]);
           endWorkoutSession();
+          if (orphanRecoveryInProgressRef.current) {
+            orphanRecoveryInProgressRef.current = false;
+            void recovery.recheck().catch(() => undefined);
+          }
           setWorkoutInProgress(false);
+          setRecoveredSessionPlan(null);
           setWorkoutExecutionVisible(false);
           setTab('home');
         }
@@ -2375,7 +2404,12 @@ function AppShellContent({
           result,
         });
         endWorkoutSession();
+        if (orphanRecoveryInProgressRef.current) {
+          orphanRecoveryInProgressRef.current = false;
+          void recovery.recheck().catch(() => undefined);
+        }
         setWorkoutInProgress(false);
+        setRecoveredSessionPlan(null);
         setWorkoutExecutionVisible(false);
         setWorkoutStartAttempt(null);
         setTab('home');
@@ -2414,7 +2448,12 @@ function AppShellContent({
 
   const leaveDiscardedWorkout = async () => {
     endWorkoutSession();
+    if (orphanRecoveryInProgressRef.current) {
+      orphanRecoveryInProgressRef.current = false;
+      void recovery.recheck().catch(() => undefined);
+    }
     setWorkoutInProgress(false);
+    setRecoveredSessionPlan(null);
     setWorkoutExecutionVisible(false);
     setWorkoutStartAttempt(null);
     workoutCompletionRef.current = null;
@@ -2588,7 +2627,16 @@ function AppShellContent({
             // Keyed on the LIFECYCLE's current level, never the (possibly
             // years-old) questionnaire answer: a promotion lifts the ceiling
             // the moment `currentTrainingLevel` moves, with nothing to migrate.
-            maxDays={maxWeeklyDaysForTrainingLevel(evolution.currentTrainingLevel)}
+            // A12 (Etapa 2C): also keyed on the active program's own sealed
+            // `population`/`templateSourceVersion` (zero new reads — both
+            // already loaded), so a special-population account (e.g.
+            // pregnancy) is never offered a frequency its own catalog would
+            // silently clamp at generation time, only to have ADAPT reject it.
+            maxDays={maxSupportedWeeklyDays({
+              currentTrainingLevel: evolution.currentTrainingLevel,
+              population: activeProgram.population,
+              version: generationVersionForActiveProgram(activeProgram.templateSourceVersion),
+            })}
             // Same week, same letters and same "próximo treino" the faixa da
             // semana (`TreinoScreen`) is already showing behind the sheet —
             // the inputs, not a second reading of them.
@@ -2617,7 +2665,7 @@ function AppShellContent({
           >
             <WorkoutScreen
               sex={sex}
-              plan={prescription.plan}
+              plan={recoveredSessionPlan ?? prescription.plan}
               sessionIndex={activeSessionIndex}
               execution={execution.execution}
               workoutStartedAtMs={execution.workoutStartedAtMs}
@@ -2796,11 +2844,13 @@ function AppShellContent({
           finishing={recoveryAction === 'finishing'}
           discarding={recoveryAction === 'discarding'}
           finishError={recoveryFinishError}
+          evidenceRequired={workoutCompletionFailureCategory === 'EVIDENCE_REQUIRED'}
           discardError={recoveryDiscardError}
           onResume={() => { void handleResumeRecovery(); }}
           onFinish={handleFinishRecovery}
           onDiscard={() => { void handleDiscardRecovery(); }}
           onAcknowledgeMissing={acknowledgeMissingRecovery}
+          onChooseLegacy={(executionId) => { void recovery.chooseLegacyExecution(executionId); }}
         />
       ) : null}
       {/*

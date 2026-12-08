@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   doc: vi.fn((..._args: unknown[]) => ({ _path: _args.slice(1).join('/') })),
   getDoc: vi.fn(),
+  getDocs: vi.fn(async () => ({ docs: [] })),
   collection: vi.fn((..._args: unknown[]) => ({ _path: _args.slice(1).join('/') })),
 }));
 
@@ -18,7 +19,7 @@ vi.mock('firebase/firestore', () => ({
   collection: mocks.collection,
   doc: mocks.doc,
   getDoc: mocks.getDoc,
-  getDocs: vi.fn(),
+  getDocs: mocks.getDocs,
   query: vi.fn(),
   runTransaction: vi.fn(),
   serverTimestamp: vi.fn(),
@@ -33,7 +34,13 @@ import { hasScheduledSessionCompletion } from '../workoutSchedule';
 
 function existsRefMatching(predicate: (path: string) => boolean) {
   mocks.getDoc.mockImplementation(async (ref: { _path: string }) => ({
+    id: ref._path.split('/').at(-1),
     exists: () => predicate(ref._path),
+    data: () => {
+      const id = ref._path.split('/').at(-1)!;
+      const instance = /^(.*?)_completed_/.exec(id)?.[1];
+      return { type: 'COMPLETED', sessionIndex: 0, scheduledDate: '2026-10-03', ...(instance ? { programInstanceId: instance } : {}) };
+    },
   }));
 }
 

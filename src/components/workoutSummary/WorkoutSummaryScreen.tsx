@@ -40,11 +40,12 @@ const FOOTER_HEIGHT = sizes.controlLg;
  */
 function finishFailedMessageKey(
   category: WorkoutFinalizationErrorCategory | null,
-): 'done.finishFailedOffline' | 'done.finishFailedTimeout' | 'done.finishFailedCardioRequired' | 'done.finishFailed' {
+): 'done.finishFailedOffline' | 'done.finishFailedTimeout' | 'done.finishFailedCardioRequired' | 'done.finishFailedEvidenceRequired' | 'done.finishFailed' {
   switch (category) {
     case 'OFFLINE': return 'done.finishFailedOffline';
     case 'TIMEOUT': return 'done.finishFailedTimeout';
     case 'CARDIO_COMPLETION_REQUIRED': return 'done.finishFailedCardioRequired';
+    case 'EVIDENCE_REQUIRED': return 'done.finishFailedEvidenceRequired';
     default: return 'done.finishFailed';
   }
 }

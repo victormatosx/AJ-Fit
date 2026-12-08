@@ -10,6 +10,7 @@ import {
   computeAdherence,
 } from '../prescriptionEngine/progressionEngineV2/adherence';
 import { computeCycleProgression } from '../prescriptionEngine/progressionEngineV2/cycleProgression';
+import { inactivityThresholdDays } from '../prescriptionEngine/progressionEngineV2/activeTime';
 
 /**
  * CLIENT ↔ AUTHORITY PARITY, against the REAL recomputation.
@@ -136,6 +137,9 @@ describe.skipIf(!enabled)('EARN authority ↔ client parity (real Firestore Emul
         programInstanceId: 'wpi_1',
         activatedAtLocalDate: startLocalDate,
         supersededAtLocalDate: null,
+        activatedAtSeconds: Date.parse(`${startLocalDate}T00:00:00.000Z`) / 1000,
+        activatedAtNanoseconds: 0,
+        previousProgramInstanceId: null,
         prescribedTrainingFrequency: scenario.frequency,
         prescribedSessions: [{ exercises: [{ exerciseId: 'squat', setCount: 1 }] }],
       }],
@@ -368,6 +372,14 @@ describe.skipIf(!enabled)('synthetic careers (real Firestore Emulator)', () => {
     from: number;
     /** Cycle-day offset it was superseded on; `null` while active. */
     to: number | null;
+    /**
+     * Extra milliseconds within `from`'s calendar day — lets two instances
+     * share a `from` day (the same real-world ADAPT scenario the Etapa 1B /
+     * A2 audit reproduced) while still activating at distinct real instants.
+     */
+    activatedAtOffsetMs?: number;
+    /** `previousProgramInstanceId` to persist on the seeded document; `null` when omitted. */
+    previousProgramInstanceId?: string | null;
   }
 
   /**
@@ -411,8 +423,9 @@ describe.skipIf(!enabled)('synthetic careers (real Firestore Emulator)', () => {
         root.collection('programInstances').doc(instance.id).set({
           programInstanceId: instance.id, cycleId: input.cycleId,
           contentIdentity: instance.contentIdentity, prescriptionIdentity: `rx_${instance.id}`,
-          activatedAt: Timestamp.fromMillis(dayMs(instance.from)),
+          activatedAt: Timestamp.fromMillis(dayMs(instance.from) + (instance.activatedAtOffsetMs ?? 0)),
           supersededAt: instance.to === null ? null : Timestamp.fromMillis(dayMs(instance.to)),
+          previousProgramInstanceId: instance.previousProgramInstanceId ?? null,
         }),
         root.collection('workoutPrograms').doc(instance.contentIdentity).set({
           programId: instance.contentIdentity, prescriptionId: `rx_${instance.id}`, status: 'active',
@@ -451,13 +464,26 @@ describe.skipIf(!enabled)('synthetic careers (real Firestore Emulator)', () => {
   function clientCareer(input: {
     startLocalDate: string; days: number; instances: Instance[]; trained: number[];
   }) {
-    const windows = input.instances.map((instance) => ({
-      programInstanceId: instance.id,
-      activatedAtLocalDate: addDays(input.startLocalDate, instance.from),
-      supersededAtLocalDate: instance.to === null ? null : addDays(input.startLocalDate, instance.to),
-      prescribedTrainingFrequency: instance.frequency,
-      prescribedSessions: [{ exercises: [{ exerciseId: 'squat', setCount: 1 }] }],
-    }));
+    const windows = input.instances.map((instance) => {
+      // Mirrors the seeded `programInstances` doc exactly — same day-offset
+      // math plus the same sub-day offset, converted with Firestore's OWN
+      // `Timestamp.fromMillis` algorithm — so a same-day-tie scenario is
+      // seen identically by this hand-built "client" window and by the real
+      // backend reader (`loadCycleProgressionWindow`) over the same documents.
+      const instantMs = Date.parse(`${addDays(input.startLocalDate, instance.from)}T00:00:00.000Z`)
+        + (instance.activatedAtOffsetMs ?? 0);
+      const activatedAt = Timestamp.fromMillis(instantMs);
+      return {
+        programInstanceId: instance.id,
+        activatedAtLocalDate: addDays(input.startLocalDate, instance.from),
+        supersededAtLocalDate: instance.to === null ? null : addDays(input.startLocalDate, instance.to),
+        activatedAtSeconds: activatedAt.seconds,
+        activatedAtNanoseconds: activatedAt.nanoseconds,
+        previousProgramInstanceId: instance.previousProgramInstanceId ?? null,
+        prescribedTrainingFrequency: instance.frequency,
+        prescribedSessions: [{ exercises: [{ exerciseId: 'squat', setCount: 1 }] }],
+      };
+    });
     const owner = (offset: number) =>
       [...input.instances].reverse().find((item) => offset >= item.from) ?? input.instances[0];
     const executions = input.trained.map((offset) => ({
@@ -616,5 +642,83 @@ describe.skipIf(!enabled)('synthetic careers (real Firestore Emulator)', () => {
     // An INTERMEDIATE at 7 active days is nowhere near the 85-day bar.
     await expect(authoritativeEarnedFact(SYN, db, new Date()))
       .rejects.toMatchObject({ message: 'progression_not_eligible' });
+  });
+
+  /**
+   * REGRESSION (Etapa 1B / A2) — the real backend reader
+   * (`loadCycleProgressionWindow`) issues this cycle's `programInstances`
+   * query with no `orderBy`, so two documents activated the same calendar
+   * day arrive in Firestore's own document-id order — unrelated to which
+   * ADAPT actually happened later. Before this fix, `windowInForceOn` broke
+   * that tie using array position; this seeds exactly that shape (two real
+   * documents, one calendar day, linked by `previousProgramInstanceId`) and
+   * proves the REAL authority and a hand-built client agree, independent of
+   * which order the client happens to hold its own copy in.
+   */
+  it('CAREER E — duas instâncias ativadas no mesmo dia: autoridade real e cliente concordam, em qualquer ordem', async () => {
+    const days = 20;
+    const sameDayOffset = 5;
+    const subDayOffsetMs = 6 * 60 * 60 * 1000; // 6h apart — same calendar day, distinct instants.
+    const instances: Instance[] = [
+      { id: 'wpi_e1', contentIdentity: 'wpg_e1', frequency: 2, from: sameDayOffset, to: sameDayOffset },
+      {
+        id: 'wpi_e2', contentIdentity: 'wpg_e2', frequency: 6, from: sameDayOffset, to: null,
+        activatedAtOffsetMs: subDayOffsetMs, previousProgramInstanceId: 'wpi_e1',
+      },
+    ];
+    const { startLocalDate } = await seedCareer({
+      uid: SYN, cycleId: 'cyc_e', cycleNumber: 1, level: 'BEGINNER', days, instances, trained: [],
+    });
+
+    // The client's own copy of `windows`, in BOTH possible array orders —
+    // exactly what a `where('cycleId', '==', ...)` query with no `orderBy`
+    // could hand back on two different reads of the same data.
+    const straight = clientCareer({ startLocalDate, days, instances, trained: [] });
+    const reversed = clientCareer({ startLocalDate, days, instances: [...instances].reverse(), trained: [] });
+    expect(reversed).toEqual(straight);
+    // The 6x/week instance is the one actually in force the whole time.
+    expect(straight.inactivityDayThreshold).toBe(inactivityThresholdDays(6));
+
+    const authority = await authoritativeEarnedFact(SYN, db, new Date()).catch((error) => error as Error);
+    if (authority instanceof Error) {
+      // No training at all is legitimately not eligible; what matters is
+      // that the REAL backend reader agrees with the client about WHY —
+      // never a window it could not resolve.
+      expect(straight.adherence.ratio < 0.7 || straight.activeTime.activeDays < 28).toBe(true);
+    } else {
+      expect(authority.sessionsCompletedAtEarn).toBe(straight.validSessionCount);
+      expect(authority.adherenceAtEarnBp).toBe(straight.adherenceAtEarnBp);
+    }
+  });
+
+  /**
+   * VALIDAÇÃO TÉCNICA (revisão pós-aprovação, achado 2/5) — TWO UNRELATED
+   * instances (no `previousProgramInstanceId` link) sharing the exact same
+   * activation instant, with PERFECT 28-day training. Reproduces "TESTE A"
+   * of the validação pontual against the REAL Firestore Emulator and the
+   * REAL `authoritativeEarnedFact`: proves the authority never grants merit
+   * from an indeterminate history, no matter how good the training looks,
+   * and that no ledger write (`workoutLifecycleEvents`) happens as a result.
+   */
+  it('CAREER F — histórico permanentemente ambíguo (duas instâncias não ligadas, mesmo instante): a autoridade real NUNCA concede mérito, mesmo com treino perfeito', async () => {
+    const days = 28;
+    const sameDayOffset = 0;
+    const instances: Instance[] = [
+      { id: 'wpi_f1', contentIdentity: 'wpg_f1', frequency: 2, from: sameDayOffset, to: null },
+      { id: 'wpi_f2', contentIdentity: 'wpg_f2', frequency: 6, from: sameDayOffset, to: null },
+      // No `previousProgramInstanceId` on either — genuinely unrelated.
+    ];
+    await seedCareer({
+      uid: SYN, cycleId: 'cyc_f', cycleNumber: 1, level: 'BEGINNER', days, instances,
+      trained: Array.from({ length: days }, (_, i) => i),
+    });
+
+    const eventsBefore = (await db.collection('users').doc(SYN).collection('workoutLifecycleEvents').get()).size;
+    await expect(authoritativeEarnedFact(SYN, db, new Date()))
+      .rejects.toMatchObject({ message: 'progression_cycle_window_unavailable' });
+    const eventsAfter = (await db.collection('users').doc(SYN).collection('workoutLifecycleEvents').get()).size;
+    // Rejecting as unavailable must never itself write anything — no new
+    // merit event appears, and nothing that already existed is touched.
+    expect(eventsAfter).toBe(eventsBefore);
   });
 });

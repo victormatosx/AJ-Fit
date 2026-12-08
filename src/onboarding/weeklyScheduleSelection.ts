@@ -1,5 +1,5 @@
 import { normalizeWeekdays } from '../lib/questionnaireSchema';
-import type { Quiz, Weekday } from '../state/AppState';
+import { WEEKDAY_ORDER, type Quiz, type Weekday } from '../state/AppState';
 import { maxWeeklyDaysForLevel, STANDARD_MAX_WEEKLY_DAYS } from './weeklyDayAllowance';
 
 export type WeeklyScheduleValue = Pick<Quiz, 'days' | 'scheduleMode' | 'trainingDays'>;
@@ -90,4 +90,39 @@ export function selectFlexibleFrequency(days: number, maxDays = STANDARD_MAX_WEE
   // Defence in depth — the picker only ever renders allowed frequencies, so
   // an over-ceiling value here would mean a caller bypassed that list.
   return { days: days > maxDays ? null : days, scheduleMode: 'flexible', trainingDays: null };
+}
+
+/**
+ * Sets the fixed-mode selection to exactly `targetCount` training days — the
+ * Agenda's explicit frequency selector's fixed-mode tap target (entrega-
+ * agenda Etapa 4, A3/A11). Built entirely from `toggleFixedTrainingDay`, the
+ * one place day-selection validity already lives — never a second rule.
+ *
+ * Already-selected days are never disturbed unless the count must shrink: a
+ * tap that only changes HOW MANY days keeps every day the user already
+ * chose, growing by adding the next unselected `WEEKDAY_ORDER` day and
+ * shrinking by removing the latest-ordered selected one. A no-op (returns
+ * `value` unchanged) when `targetCount` exceeds `maxDays` or is already the
+ * current count.
+ */
+export function selectFixedFrequency(
+  value: WeeklyScheduleValue,
+  targetCount: number,
+  maxDays = STANDARD_MAX_WEEKLY_DAYS,
+): WeeklyScheduleValue {
+  if (targetCount > maxDays) return value;
+  let next: WeeklyScheduleValue = value.scheduleMode === 'fixed'
+    ? value
+    : { days: null, scheduleMode: 'fixed', trainingDays: [] };
+  while ((next.trainingDays?.length ?? 0) < targetCount) {
+    const toAdd = WEEKDAY_ORDER.find((day) => !(next.trainingDays ?? []).includes(day));
+    if (!toAdd) break;
+    next = toggleFixedTrainingDay(next, toAdd, maxDays);
+  }
+  while ((next.trainingDays?.length ?? 0) > targetCount) {
+    const toRemove = [...WEEKDAY_ORDER].reverse().find((day) => (next.trainingDays ?? []).includes(day));
+    if (!toRemove) break;
+    next = toggleFixedTrainingDay(next, toRemove, maxDays);
+  }
+  return next;
 }

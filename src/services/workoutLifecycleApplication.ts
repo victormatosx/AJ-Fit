@@ -17,10 +17,12 @@ import {
 } from '../workoutLifecycle/types';
 import type { QuestionnaireAnswers, TemplateId } from '../workoutPrescription/types';
 import type { LevelPromotionTarget } from '../prescriptionEvolution/levelPromotion';
-import { MIN_WEEKLY_DAYS, maxWeeklyDaysForTrainingLevel } from '../onboarding/weeklyDayAllowance';
+import { MIN_WEEKLY_DAYS } from '../onboarding/weeklyDayAllowance';
 import { buildPrescriptionInputSnapshot, questionnaireAnswersFromPrescriptionInputs } from '../workoutLifecycle/prescriptionInputs';
 import { evolvePrescription } from './prescriptionEvolution';
 import { loadAuthoritativePrescriptionInputs } from './prescriptionInputs';
+import { loadWorkoutExecution } from './workoutExecutions';
+import { finalizeWorkoutSession } from './finalizeWorkoutSession';
 import { evaluateProgressionV2ForUser } from './workoutProgressionV2';
 import type { ProgressionDecision } from '../progressionEngineV2/types';
 import {
@@ -38,12 +40,16 @@ import {
   contentIdentityFor,
   loadActiveWorkoutProgram,
   loadWorkoutTemplate,
-  prepareWorkoutProgram,
+  prepareWorkoutProgramForVersion,
   saveAndActivateWorkoutProgram,
   withoutUndefined,
   type WorkoutProgramSnapshot,
 } from './workoutPrograms';
-import { fromWorkoutTemplateDocument } from '../workoutPrescription/templateDocument';
+import { fromWorkoutTemplateDocument, type WorkoutTemplateDocument } from '../workoutPrescription/templateDocument';
+import { localWorkoutTemplateDocumentV127 } from './templateDocumentV127';
+import { generationVersionForActiveProgram } from '../workoutPrescription/generationVersion';
+import { maxSupportedWeeklyDays } from '../workoutPrescription/supportedWeeklyFrequency';
+import { PRESCRIPTION_VERSIONS_V127 } from '../workoutPrescription/types';
 import { resolvePendingEvolutionTemplate } from './pendingEvolutionTemplate';
 import {
   logWorkoutLifecycleEvent,
@@ -855,6 +861,7 @@ export type ActivateEvolutionResult =
   | { status: 'NO_PENDING_EVOLUTION' }
   | { status: 'NOT_DUE' }
   | { status: 'STALE_PENDING'; reasonCodes: string[] }
+  | { status: 'BLOCKED_BY_EXECUTION'; reasonCodes: string[] }
   | { status: 'ACTIVATED'; program: WorkoutProgramSnapshot };
 
 /**
@@ -869,7 +876,7 @@ export async function activatePendingEvolution(input: {
   uid: string;
   now?: Date;
   trigger: 'MANUAL' | 'AUTO';
-}): Promise<ActivateEvolutionResult> {
+}, completionRecoveryAttempted = false): Promise<ActivateEvolutionResult> {
   const now = input.now ?? new Date();
   const pending = await loadPendingEvolution(input.uid);
   if (!pending) return { status: 'NO_PENDING_EVOLUTION' };
@@ -991,6 +998,15 @@ export async function activatePendingEvolution(input: {
     });
     return { status: 'ACTIVATED', program };
   } catch (error) {
+    const block = replacementBlockReason(error);
+    if (block) {
+      try {
+        if (!completionRecoveryAttempted && await recoverTerminalCompletion(input.uid, error)) return activatePendingEvolution(input, true);
+      } catch (recoveryError) {
+        return { status: 'BLOCKED_BY_EXECUTION', reasonCodes: [replacementBlockReason(recoveryError) ?? block] };
+      }
+      return { status: 'BLOCKED_BY_EXECUTION', reasonCodes: [block] };
+    }
     // A concurrent safety-relevant Program Adaptation (docs §47/§48/AJ) can
     // supersede this pending's source Program Instance between our read above
     // and the write below — that must always lose to safety, never activate
@@ -1234,6 +1250,34 @@ export async function reconcileWorkoutLifecycle(input: {
 
 export type ProgramAdaptationReason = 'AVAILABILITY' | 'GOAL' | 'ENVIRONMENT' | 'PREFERENCE';
 
+function replacementBlockReason(error: unknown): string | null {
+  const message = error instanceof Error ? error.message.toUpperCase() : '';
+  return ['WORKOUT_REPLACEMENT_BLOCKED_BY_ACTIVE_EXECUTION', 'WORKOUT_REPLACEMENT_REQUIRES_COMPLETION_RECOVERY', 'WORKOUT_COMPLETION_EVIDENCE_REQUIRED']
+    .find(reason => message.includes(reason)) ?? null;
+}
+
+/** Recover only an ALREADY terminal legacy execution, using the same
+ * idempotent callable as cold-start recovery. Never finishes an active
+ * session or infers an early-finish/cardio decision. */
+async function recoverTerminalCompletion(uid: string, error: unknown): Promise<boolean> {
+  if (replacementBlockReason(error) !== 'WORKOUT_REPLACEMENT_REQUIRES_COMPLETION_RECOVERY') return false;
+  const details = (error as { details?: { executionId?: unknown; executionIds?: unknown } })?.details;
+  const ids = Array.isArray(details?.executionIds) ? details.executionIds : [details?.executionId];
+  if (!ids.length || ids.some(id => typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(id))) throw new Error('WORKOUT_COMPLETION_EVIDENCE_REQUIRED');
+  for (const id of new Set(ids as string[])) {
+    const execution = await loadWorkoutExecution(uid, id);
+    if (!execution || !['COMPLETED', 'PARTIALLY_COMPLETED'].includes(execution.status)) return false;
+    try { await finalizeWorkoutSession({ executionId: id }); }
+    catch (recoveryError) {
+      if (recoveryError instanceof Error && recoveryError.message.includes('historical_completion_evidence_required')) {
+        throw new Error('WORKOUT_COMPLETION_EVIDENCE_REQUIRED');
+      }
+      throw recoveryError;
+    }
+  }
+  return true;
+}
+
 export type ProgramAdaptationResult =
   | { status: 'SUCCESS'; program: WorkoutProgramSnapshot }
   | { status: 'FAILED'; reasonCodes: string[] };
@@ -1268,6 +1312,15 @@ async function adaptWorkoutProgramAttempt(input: {
     ...input.updatedFields,
     level: authoritative.answers.level,
   };
+  // A4 (Etapa 2A) — computed here (rather than only where it was previously
+  // read, just before preparation) because the A12 (Etapa 2C) bounds check
+  // right below also needs it: the weekly-days ceiling a population caps
+  // depends on which catalog (v1.27 canonical vs v2 legacy) the ACTIVE
+  // program actually runs against, never the global default. Still the
+  // EXACT same already-loaded `program.templateSourceVersion` field, no new
+  // read introduced by moving this up.
+  const effectiveVersion = generationVersionForActiveProgram(program.templateSourceVersion);
+
   // Frequency-change safety gate (docs §Mudança da frequência): a bare
   // `updatedFields: { days: M }` with a stale `trainingDays` left at the OLD
   // length reaches `engineV127`'s `normalizeWeekdays(trainingDays).length ===
@@ -1286,13 +1339,22 @@ async function adaptWorkoutProgramAttempt(input: {
     if (!frequencyTrainingDaysConsistent) {
       return { status: 'FAILED', reasonCodes: ['FREQUENCY_TRAINING_DAYS_INCONSISTENT'] };
     }
-    // Per-level weekly bounds (`onboarding/weeklyDayAllowance.ts`), checked
-    // against the LIFECYCLE's `currentTrainingLevel` rather than the
-    // questionnaire's stored `level` answer — the agenda sheet is keyed on
-    // the same field, so this only ever fires for a caller that bypassed it.
-    // Not the authority: `authorizeWorkoutLifecycleMutation` re-checks both
-    // bounds server-side; this is the fast, diagnosable client-side failure.
-    const maxWeeklyDays = maxWeeklyDaysForTrainingLevel(lifecycle.lifecycle.currentTrainingLevel);
+    // Per-level, per-population, per-version weekly bounds — checked against
+    // the LIFECYCLE's `currentTrainingLevel` rather than the questionnaire's
+    // stored `level` answer, exactly as before (A12, Etapa 2C): a bare level
+    // ceiling let a special-population account (e.g. pregnancy) request a
+    // frequency the active program's own catalog would silently clamp at
+    // generation time, so this check previously passed something ADAPT then
+    // rejected downstream (`ADAPTATION_PRODUCED_EMPTY_WEEKLY_SCHEDULE`).
+    // `program.population` is the same already-loaded, sealed field as
+    // `templateSourceVersion` above — no new read. Not the authority:
+    // `authorizeWorkoutLifecycleMutation` re-checks server-side; this is the
+    // fast, diagnosable client-side failure.
+    const maxWeeklyDays = maxSupportedWeeklyDays({
+      currentTrainingLevel: lifecycle.lifecycle.currentTrainingLevel,
+      population: program.population,
+      version: effectiveVersion,
+    });
     if (input.updatedFields.days > maxWeeklyDays || input.updatedFields.days < MIN_WEEKLY_DAYS) {
       return { status: 'FAILED', reasonCodes: ['WEEKLY_DAYS_OUTSIDE_LEVEL_BOUNDS'] };
     }
@@ -1304,19 +1366,36 @@ async function adaptWorkoutProgramAttempt(input: {
     source: 'PROGRAM_ADAPTATION',
   });
 
-  const prepared = await prepareWorkoutProgram({
+  // A4 (Etapa 2A) — the pipeline that PREPARES this adaptation must follow
+  // the version the ACTIVE program was actually generated with, never the
+  // global "what do we generate brand-new content with today" default
+  // (`effectiveVersion`, computed above — reused as-is, this is only a
+  // PREVIEW of the backend's own identical, final decision). This is only
+  // ever a local PREVIEW of that decision — the backend still regenerates
+  // and seals the canonical plan from scratch; `saveAndActivateWorkoutProgram`
+  // discards this preview's `plan`/`template` entirely in favor of the
+  // backend's `canonical.targetPlan` for ADAPT. Preparing against the WRONG
+  // pipeline could, before this fix, either produce a preview that disagreed
+  // with the eventual canonical content, or — worse — reject a legitimate
+  // adaptation outright (`MISSING_TEMPLATE`/`NEEDS_QUESTIONNAIRE_UPDATE`)
+  // using a catalog the active program was never running against.
+  let firestoreTemplate: WorkoutTemplateDocument | null = null;
+  const prepared = await prepareWorkoutProgramForVersion({
     answers: syntheticAnswers,
+    currentTrainingLevel: lifecycle.lifecycle.currentTrainingLevel,
     loadTemplate: async (templateId) => {
-      const template = await loadWorkoutTemplate(templateId);
-      return template ? fromWorkoutTemplateDocument(template) : null;
+      firestoreTemplate = await loadWorkoutTemplate(templateId);
+      return firestoreTemplate ? fromWorkoutTemplateDocument(firestoreTemplate) : null;
     },
+    version: effectiveVersion,
   });
   if (prepared.status !== 'SUCCESS') return { status: 'FAILED', reasonCodes: prepared.reasonCodes };
   // Safety net, independent of the early guard above: no matter what
   // produced it, a `fixed` plan with an empty `weeklySchedule` must never be
   // sealed — `buildScheduleAuthorityContext`'s `Array.isArray([])` check
   // would accept it as "configured" and leave the user permanently in
-  // REST_DAY.
+  // REST_DAY. `FinalWorkoutPlan`'s shape is shared by both pipelines, so
+  // this check is unchanged and version-agnostic.
   if ((prepared.plan.scheduleMode ?? 'fixed') === 'fixed') {
     const prescribedFrequency = prepared.plan.prescribedTrainingFrequency
       ?? prepared.plan.prescribedStructuredDays
@@ -1329,7 +1408,17 @@ async function adaptWorkoutProgramAttempt(input: {
     }
   }
 
-  const template = await loadWorkoutTemplate(prepared.templateId);
+  // v1.27 never populates `firestoreTemplate` (its `loadTemplate` closure
+  // above is never invoked by the v1.27 pipeline — templates are the bundled
+  // local canonical catalog, never a Firestore document) — compute its
+  // local metadata instead, with NO Firestore read, mirroring
+  // `generateAndPersistWorkoutProgram`'s own identical branch exactly. The
+  // v2 branch reuses the document the `loadTemplate` closure already
+  // fetched instead of reading it a second time (the previous code's
+  // separate `loadWorkoutTemplate(prepared.templateId)` call is now redundant).
+  const template = prepared.templateLibraryVersion === PRESCRIPTION_VERSIONS_V127.templateLibrary
+    ? await localWorkoutTemplateDocumentV127(prepared.templateId)
+    : firestoreTemplate;
   if (!template) return { status: 'FAILED', reasonCodes: ['WORKOUT_TEMPLATE_NOT_FOUND'] };
 
   const activationInput = {
@@ -1366,12 +1455,22 @@ export async function adaptWorkoutProgram(input: {
   try {
     return await adaptWorkoutProgramAttempt(input);
   } catch (firstError) {
+    const block = replacementBlockReason(firstError);
+    if (block) {
+      try {
+        if (!(await recoverTerminalCompletion(input.uid, firstError))) return { status: 'FAILED', reasonCodes: [block] };
+      } catch (recoveryError) {
+        return { status: 'FAILED', reasonCodes: [replacementBlockReason(recoveryError) ?? block] };
+      }
+    }
     // A concurrent activation/adaptation may invalidate the CAS base after
     // preparation. Rebuild once from the newly authoritative lifecycle and
     // inputs; never reuse a plan/snapshot derived from the stale base.
     try {
       return await adaptWorkoutProgramAttempt(input);
     } catch (retryError) {
+      const retryBlock = replacementBlockReason(retryError);
+      if (retryBlock) return { status: 'FAILED', reasonCodes: [retryBlock] };
       logWorkoutLifecycleEvent({
         name: 'progression_failed', stage: 'ADAPTATION',
         errorCategory: workoutLifecycleErrorCategory(retryError), retryable: true,

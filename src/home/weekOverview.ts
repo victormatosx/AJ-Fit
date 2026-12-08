@@ -61,14 +61,23 @@ export function classifyDayStatus(input: DayStatusInput): WeekDayStatus {
   const isBeforeProgram = input.activatedAtLocalDate != null
     && compareLocalDates(input.localDate, input.activatedAtLocalDate) < 0;
 
+  // Actual activity wins over the calendar label — checked before
+  // BEFORE_PROGRAM too (A7): `activatedAtLocalDate` is this week's ACTIVE
+  // ProgramInstance's own activation date, which an ADAPT (frequency
+  // change) moves to today even though the account has been training all
+  // along. Without this ordering, adapting on e.g. Thursday retroactively
+  // relabelled Monday/Wednesday's real, already-credited workouts as
+  // BEFORE_PROGRAM, hiding them. `completedDates` is a real, UID-scoped
+  // activity read (`listCompletedWorkoutActivityDatesInRange`), never
+  // filtered by program identity, so a date in it is always genuine.
+  if (input.completedDates.has(input.localDate)) {
+    // An advanced Friday opportunity is fulfilled for adherence on Friday
+    // but was performed on Thursday, so Thursday must not be visually
+    // hidden as REST.
+    return isToday ? 'TODAY_COMPLETED' : 'COMPLETED';
+  }
   if (isBeforeProgram) {
     return 'BEFORE_PROGRAM';
-  }
-  if (input.completedDates.has(input.localDate)) {
-    // Actual activity wins over the calendar label. An advanced Friday
-    // opportunity is fulfilled for adherence on Friday but was performed
-    // on Thursday, so Thursday must not be visually hidden as REST.
-    return isToday ? 'TODAY_COMPLETED' : 'COMPLETED';
   }
   if ((input.scheduleMode ?? 'fixed') === 'fixed' && input.fulfilledScheduledDates?.has(input.localDate)) {
     // Keep the actual check on the performed day without presenting the

@@ -44,7 +44,9 @@
   "startError": {
     "title": "Não foi possível iniciar o treino",
     "body": "Algo deu errado ao iniciar o treino. Verifique sua conexão e tente novamente.",
-    "alreadyFinishedBody": "Esta sessão já foi concluída nesta data. Escolha outra sessão ou tente novamente amanhã."
+    "alreadyFinishedBody": "Esta sessão já foi concluída nesta data. Escolha outra sessão ou tente novamente amanhã.",
+    "staleProgramBody": "Seu programa foi atualizado. Feche esta mensagem e tente iniciar novamente com o treino atual.",
+    "programChangePendingBody": "Há uma alteração de programa em andamento. Aguarde um instante e tente novamente."
   },
   "dailyLimit": {
     "title": "Treino de hoje concluído",
@@ -59,6 +61,7 @@
     "pending": "Uma alteração ainda não foi sincronizada. Mantenha o treino aberto; tentaremos novamente ao finalizar."
   },
   "sessionRecovery": {
+    "multipleLegacyBody": "Encontramos mais de uma sessão em andamento. Qual delas você quer recuperar?",
     "title": "Treino em andamento",
     "body": "Você tem um treino que ainda não foi finalizado.",
     "longSessionBody": "Seu treino está em andamento há {{duration}}. Você ainda está treinando?",
@@ -70,6 +73,7 @@
     "resuming": "Retomando…",
     "finishNow": "Finalizar treino agora",
     "finishing": "Finalizando…",
+    "finishEvidenceRequired": "Esta conclusão precisa de verificação. Seus dados foram preservados. Sincronize o aplicativo e, se o problema continuar, entre em contato com o suporte.",
     "finishError": "Não foi possível finalizar. Verifique sua conexão e tente novamente.",
     "discard": "Descartar treino",
     "discardConfirmTitle": "Descartar este treino?",
@@ -316,6 +320,7 @@
     "finishFailed": "Não foi possível finalizar o treino.",
     "finishFailedOffline": "Sem conexão com a internet. Verifique sua conexão e tente novamente.",
     "finishFailedTimeout": "Não conseguimos confirmar a finalização a tempo. Pode tentar novamente com segurança.",
+    "finishFailedEvidenceRequired": "Esta conclusão precisa de verificação. Seus dados foram preservados. Sincronize o aplicativo e, se o problema continuar, entre em contato com o suporte.",
     "finishFailedCardioRequired": "Finalize o cardio antes de concluir o treino.",
     "completeCardioCta": "Concluir cardio",
     "retry": "Tentar novamente",

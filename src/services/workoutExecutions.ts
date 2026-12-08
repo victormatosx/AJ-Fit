@@ -278,6 +278,13 @@ export async function loadInProgressWorkoutExecutionIds(uid: string): Promise<st
   return snapshot.docs.map((item) => item.id);
 }
 
+/** Recovery discovery only when the persistent pointer is absent. Never
+ * truncates or chooses between legitimate untracked sessions. */
+export async function loadInProgressWorkoutExecutions(uid: string): Promise<PersistedWorkoutExecution[]> {
+  const snapshot = await getDocs(query(executionsCollection(uid), where('status', '==', 'IN_PROGRESS')));
+  return snapshot.docs.map(item => fromDoc(item.id, item.data()));
+}
+
 /**
  * Keeps the legacy-compatibility query warm outside the confirm click. Only
  * server snapshots are accepted by the start controller; cache snapshots are
@@ -422,6 +429,9 @@ export async function startOrResumeWorkoutExecution(input: {
   const baseRef = executionRef(uid, baseExecutionId);
   const stateRef = executionStateRef(uid);
   const occurrenceCounterRef = doc(db, USERS, uid, WORKOUT_EXECUTION_OCCURRENCE_COUNTERS, baseExecutionId);
+  const lifecycleRef = doc(db, USERS, uid, 'workoutLifecycleState', 'current');
+  const activeProgramRef = doc(db, USERS, uid, 'workoutProgramState', 'active');
+  const replacementGrantRef = doc(db, USERS, uid, 'workoutLifecycleAuthorityGrants', 'current');
 
   // Legacy compatibility snapshot (outside the transaction because client
   // transactions cannot query). New-protocol writes are mutexed; old clients
@@ -563,6 +573,31 @@ export async function startOrResumeWorkoutExecution(input: {
           transaction.set(stateRef, { ...pointerFor(baseExecutionId), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
           return { kind: 'existing', execution: fromDoc(baseExecutionId, snapshot.data()) };
         }
+      }
+      // New/restarted attempts only. Resume/adoption above preserves the
+      // execution's original prescription, sets and timestamps. The lifecycle
+      // read conflicts with replacement; the mutex read conflicts with another
+      // start. Rules enforce the same checks for older clients.
+      const [lifecycle, replacementGrant] = await Promise.all([
+        transaction.get(lifecycleRef), transaction.get(replacementGrantRef),
+      ]);
+      const active = lifecycle.exists() ? null : await transaction.get(activeProgramRef);
+      if ((lifecycle.exists() && (lifecycle.data().activeContentIdentity !== program.programId
+          || program.programInstanceId == null || lifecycle.data().activeProgramInstanceId !== program.programInstanceId))
+        || (active?.exists() && active.data().programId !== program.programId)) {
+        throw new Error('WORKOUT_PROGRAM_STALE');
+      }
+      const grant = replacementGrant.data();
+      const localNow = Date.now();
+      // Advisory only: a clock behind the server must not keep an expired
+      // reservation blocked indefinitely. Rules use request.time regardless.
+      if (grant && ['ADAPT', 'ACTIVATE'].includes(grant.operation)
+        && grant.createdAt instanceof Timestamp && grant.createdAt.toMillis() <= localNow
+        && grant.expiresAt instanceof Timestamp && grant.expiresAt.toMillis() >= localNow) {
+        throw new Error('WORKOUT_PROGRAM_CHANGE_PENDING');
+      }
+      if (snapshot.exists()) {
+        const status = snapshot.data().status as WorkoutExecutionStatus;
         if (status === 'ABANDONED') {
           // Restart after abandon: the abandoned attempt's logged sets are
           // discarded — nothing was counted from it. `startedAt` is renewed
@@ -575,7 +610,7 @@ export async function startOrResumeWorkoutExecution(input: {
           const restartBase = 'performedLocalDate' in snapshot.data()
             ? { ...base, performedLocalDate: snapshot.data().performedLocalDate }
             : Object.fromEntries(Object.entries(base).filter(([key]) => key !== 'performedLocalDate'));
-          transaction.update(baseRef, { ...restartBase, occurrence: 1, startedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+          transaction.update(baseRef, { ...restartBase, ...('occurrence' in snapshot.data() ? { occurrence: 1 } : {}), startedAt: serverTimestamp(), updatedAt: serverTimestamp() });
           transaction.set(stateRef, { ...pointerFor(baseExecutionId), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
           return { kind: 'restarted', executionId: baseExecutionId, occurrence: 1, createdAt: previousCreatedAt };
         }

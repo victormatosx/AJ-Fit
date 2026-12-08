@@ -564,26 +564,30 @@ service cloud.firestore {
     // array here was never able to earn progression credit; this only
     // closes the ability to write one at all.
     function executionExerciseSetsWithinBound(exercises) {
-      return (exercises.size() <= 0 || !('sets' in exercises[0]) || (exercises[0].sets is list && exercises[0].sets.size() <= 15))
-        && (exercises.size() <= 1 || !('sets' in exercises[1]) || (exercises[1].sets is list && exercises[1].sets.size() <= 15))
-        && (exercises.size() <= 2 || !('sets' in exercises[2]) || (exercises[2].sets is list && exercises[2].sets.size() <= 15))
-        && (exercises.size() <= 3 || !('sets' in exercises[3]) || (exercises[3].sets is list && exercises[3].sets.size() <= 15))
-        && (exercises.size() <= 4 || !('sets' in exercises[4]) || (exercises[4].sets is list && exercises[4].sets.size() <= 15))
-        && (exercises.size() <= 5 || !('sets' in exercises[5]) || (exercises[5].sets is list && exercises[5].sets.size() <= 15))
-        && (exercises.size() <= 6 || !('sets' in exercises[6]) || (exercises[6].sets is list && exercises[6].sets.size() <= 15))
-        && (exercises.size() <= 7 || !('sets' in exercises[7]) || (exercises[7].sets is list && exercises[7].sets.size() <= 15))
-        && (exercises.size() <= 8 || !('sets' in exercises[8]) || (exercises[8].sets is list && exercises[8].sets.size() <= 15))
-        && (exercises.size() <= 9 || !('sets' in exercises[9]) || (exercises[9].sets is list && exercises[9].sets.size() <= 15))
-        && (exercises.size() <= 10 || !('sets' in exercises[10]) || (exercises[10].sets is list && exercises[10].sets.size() <= 15))
-        && (exercises.size() <= 11 || !('sets' in exercises[11]) || (exercises[11].sets is list && exercises[11].sets.size() <= 15))
-        && (exercises.size() <= 12 || !('sets' in exercises[12]) || (exercises[12].sets is list && exercises[12].sets.size() <= 15))
-        && (exercises.size() <= 13 || !('sets' in exercises[13]) || (exercises[13].sets is list && exercises[13].sets.size() <= 15))
-        && (exercises.size() <= 14 || !('sets' in exercises[14]) || (exercises[14].sets is list && exercises[14].sets.size() <= 15))
-        && (exercises.size() <= 15 || !('sets' in exercises[15]) || (exercises[15].sets is list && exercises[15].sets.size() <= 15))
-        && (exercises.size() <= 16 || !('sets' in exercises[16]) || (exercises[16].sets is list && exercises[16].sets.size() <= 15))
-        && (exercises.size() <= 17 || !('sets' in exercises[17]) || (exercises[17].sets is list && exercises[17].sets.size() <= 15))
-        && (exercises.size() <= 18 || !('sets' in exercises[18]) || (exercises[18].sets is list && exercises[18].sets.size() <= 15))
-        && (exercises.size() <= 19 || !('sets' in exercises[19]) || (exercises[19].sets is list && exercises[19].sets.size() <= 15));
+      let size = exercises.size();
+      return (size <= 0 || !('sets' in exercises[0]) || (exercises[0].sets is list && exercises[0].sets.size() <= 15))
+        && (size <= 1 || !('sets' in exercises[1]) || (exercises[1].sets is list && exercises[1].sets.size() <= 15))
+        && (size <= 2 || !('sets' in exercises[2]) || (exercises[2].sets is list && exercises[2].sets.size() <= 15))
+        && (size <= 3 || !('sets' in exercises[3]) || (exercises[3].sets is list && exercises[3].sets.size() <= 15))
+        && (size <= 4 || !('sets' in exercises[4]) || (exercises[4].sets is list && exercises[4].sets.size() <= 15))
+        && (size <= 5 || !('sets' in exercises[5]) || (exercises[5].sets is list && exercises[5].sets.size() <= 15))
+        && (size <= 6 || !('sets' in exercises[6]) || (exercises[6].sets is list && exercises[6].sets.size() <= 15))
+        && (size <= 7 || !('sets' in exercises[7]) || (exercises[7].sets is list && exercises[7].sets.size() <= 15))
+        // Avoid evaluating twelve absent slots on the common <=8-exercise
+        // start/restart, leaving room for A1's authority checks.
+        && (size <= 8 || (
+           (size <= 8 || !('sets' in exercises[8]) || (exercises[8].sets is list && exercises[8].sets.size() <= 15))
+        && (size <= 9 || !('sets' in exercises[9]) || (exercises[9].sets is list && exercises[9].sets.size() <= 15))
+        && (size <= 10 || !('sets' in exercises[10]) || (exercises[10].sets is list && exercises[10].sets.size() <= 15))
+        && (size <= 11 || !('sets' in exercises[11]) || (exercises[11].sets is list && exercises[11].sets.size() <= 15))
+        && (size <= 12 || !('sets' in exercises[12]) || (exercises[12].sets is list && exercises[12].sets.size() <= 15))
+        && (size <= 13 || !('sets' in exercises[13]) || (exercises[13].sets is list && exercises[13].sets.size() <= 15))
+        && (size <= 14 || !('sets' in exercises[14]) || (exercises[14].sets is list && exercises[14].sets.size() <= 15))
+        && (size <= 15 || !('sets' in exercises[15]) || (exercises[15].sets is list && exercises[15].sets.size() <= 15))
+        && (size <= 16 || !('sets' in exercises[16]) || (exercises[16].sets is list && exercises[16].sets.size() <= 15))
+        && (size <= 17 || !('sets' in exercises[17]) || (exercises[17].sets is list && exercises[17].sets.size() <= 15))
+        && (size <= 18 || !('sets' in exercises[18]) || (exercises[18].sets is list && exercises[18].sets.size() <= 15))
+        && (size <= 19 || !('sets' in exercises[19]) || (exercises[19].sets is list && exercises[19].sets.size() <= 15))));
     }
 
     // Exercise-substitution architecture audit, Fase 7 (security hardening),
@@ -712,6 +716,45 @@ service cloud.firestore {
         )
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function executionMutableEnvelopeValid(data) {
+      return data.keys().hasAll([
+        'programId', 'templateId', 'sessionIndex', 'sessionName', 'scheduledLocalDate',
+        'status', 'startedAt', 'finishedAt', 'exercises', 'executionSchemaVersion', 'createdAt', 'updatedAt'
+      ]) && data.keys().hasOnly([
+        'programId', 'templateId', 'sessionIndex', 'sessionName', 'scheduledLocalDate',
+        'status', 'startedAt', 'finishedAt', 'exercises', 'executionSchemaVersion', 'createdAt', 'updatedAt',
+        'programInstanceId', 'mutexProtocolVersion', 'cardio', 'performedLocalDate', 'occurrence',
+        'substitutionPolicySnapshot', 'startedFromSuggestionVersion'
+      ]) && data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 20
+        && data.startedAt is timestamp
+        && (data.finishedAt == null || data.finishedAt is timestamp)
+        && data.executionSchemaVersion in [1, 2]
+        && (data.executionSchemaVersion == 1 ? !('programInstanceId' in data) : data.programInstanceId is string)
+        && (!('mutexProtocolVersion' in data) || data.mutexProtocolVersion == 1)
+        && (!('startedFromSuggestionVersion' in data) || (data.startedFromSuggestionVersion is int
+          && data.startedFromSuggestionVersion >= 0 && data.startedFromSuggestionVersion <= 1000000000))
+        && (!('occurrence' in data) || (data.occurrence is int && data.occurrence >= 1));
+    }
+
+    // A1: only NEW attempts are gated. Recording, resuming, abandoning and
+    // finalizing an existing session keep their original contracts. A legacy
+    // ADAPT/ACTIVATE grant reserves the transition until consumed/expired,
+    // including for clients that do not know the mutex protocol.
+    function workoutExecutionStartAllowed(userId, data) {
+      let lifecyclePath = /databases/$(database)/documents/users/$(userId)/workoutLifecycleState/current;
+      let activePath = /databases/$(database)/documents/users/$(userId)/workoutProgramState/active;
+      let grantPath = /databases/$(database)/documents/users/$(userId)/workoutLifecycleAuthorityGrants/current;
+      let grant = get(grantPath);
+      return get(/databases/$(database)/documents/users/$(userId)/workoutPrograms/$(data.programId)).data.get('status', 'active') == 'active'
+        && (exists(lifecyclePath)
+          ? (get(lifecyclePath).data.activeContentIdentity == data.programId
+            && data.executionSchemaVersion == 2
+            && get(lifecyclePath).data.activeProgramInstanceId == data.programInstanceId)
+          : (!exists(activePath) || get(activePath).data.programId == data.programId))
+        && (!exists(grantPath) || !(grant.data.operation in ['ADAPT', 'ACTIVATE']
+          && grant.data.expiresAt >= request.time));
     }
 
     function strictLocalDate(value) {
@@ -2399,6 +2442,8 @@ service cloud.firestore {
         allow update: if isOwner(userId)
           && accountActive(userId)
           && consumesLifecycleAuthorityGrant(userId, ['ADAPT', 'ACTIVATE', 'RECOVER'])
+          && (request.resource.data.activeProgramInstanceId == resource.data.activeProgramInstanceId
+            || !existsAfter(/databases/$(database)/documents/users/$(userId)/workoutExecutionState/current))
           && grantSourceMatches(userId, resource.data.currentCycleId, resource.data.activeProgramInstanceId)
           && lifecycleAuthorityGrant(userId).targetProgramInstanceId == request.resource.data.activeProgramInstanceId
           && lifecycleAuthorityGrant(userId).targetTrainingLevel == request.resource.data.currentTrainingLevel
@@ -2829,6 +2874,7 @@ service cloud.firestore {
         allow create: if !request.resource.data.keys().hasAny(['substitutionPolicySnapshot'])
           && isOwner(userId)
           && accountActive(userId)
+          && workoutExecutionStartAllowed(userId, request.resource.data)
           && workoutExecutionCommonValid(userId, request.resource.data)
           && executionExerciseSetsWithinBound(request.resource.data.exercises)
           && request.resource.data.status == 'IN_PROGRESS'
@@ -2942,13 +2988,25 @@ service cloud.firestore {
           && (
             (
               request.resource.data.status in ['IN_PROGRESS', 'ABANDONED']
-              && workoutExecutionCommonValid(userId, request.resource.data)
+              && (resource.data.status == 'IN_PROGRESS' || request.resource.data.status == 'ABANDONED'
+                || workoutExecutionStartAllowed(userId, request.resource.data))
+              // Immutable identity was validated on create. Revalidating its
+              // program/date referents on every set write wastes Rule budget
+              // and can strand a legitimate historical session.
+              && executionMutableEnvelopeValid(request.resource.data)
               && resource.data.status in ['IN_PROGRESS', 'ABANDONED']
               && request.resource.data.programId == resource.data.programId
+              && request.resource.data.get('programInstanceId', null) == resource.data.get('programInstanceId', null)
+              && request.resource.data.executionSchemaVersion == resource.data.executionSchemaVersion
+              && request.resource.data.templateId == resource.data.templateId
               && request.resource.data.sessionIndex == resource.data.sessionIndex
+              && request.resource.data.sessionName == resource.data.sessionName
               && request.resource.data.scheduledLocalDate == resource.data.scheduledLocalDate
               && ('performedLocalDate' in request.resource.data) == ('performedLocalDate' in resource.data)
               && request.resource.data.get('performedLocalDate', null) == resource.data.get('performedLocalDate', null)
+              && request.resource.data.get('occurrence', 1) == resource.data.get('occurrence', 1)
+              && ((resource.data.status == 'ABANDONED' && request.resource.data.status == 'IN_PROGRESS')
+                || request.resource.data.get('startedFromSuggestionVersion', null) == resource.data.get('startedFromSuggestionVersion', null))
           // Fase 7 security hardening: a client update may never change which
           // exercise a slot identifies as (`exerciseId`/`prescribedExerciseId`/
           // `substitution`) — record/skip/finish never do. EXCEPT

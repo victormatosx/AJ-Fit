@@ -20,6 +20,8 @@
  * through `resolveGenerationVersion`.
  */
 
+import { PRESCRIPTION_VERSIONS_V127 } from './types';
+
 export type PrescriptionGenerationVersion = 'v2' | 'v1.27';
 
 /**
@@ -37,4 +39,28 @@ export function resolveGenerationVersion(override?: PrescriptionGenerationVersio
 
 export function isLegacyGenerationVersion(version: PrescriptionGenerationVersion): boolean {
   return version === 'v2';
+}
+
+/**
+ * Etapa 2A (A4) — the pipeline a SPECIFIC active program was actually
+ * generated with, from its own sealed `templateSourceVersion`. Deliberately
+ * NOT `resolveGenerationVersion()`: that answers "what do we generate
+ * BRAND-NEW content with today", a question about the present default, and
+ * must never silently decide which pipeline governs an EXISTING program's
+ * adaptation — doing so would be an implicit version migration (docs Etapa
+ * 2A §8: "a adaptação não migre silenciosamente a versão do programa").
+ *
+ * Mirrors the backend's own `authoritativeGenerationVersionForActiveProgram`
+ * (functions/src/workoutLifecycle/authoritativePrescription.ts) exactly —
+ * same comparison, against the same sealed marker
+ * (`PRESCRIPTION_VERSIONS_V127.templateLibrary`) — so a client-side PREVIEW
+ * of "which pipeline should prepare this" and the backend's own, final
+ * decision can never disagree about what a given `templateSourceVersion`
+ * means. This file is synced verbatim to Cloud Functions
+ * (`scripts/syncPrescriptionEngineToFunctions.cjs`), but the backend's
+ * hand-written copy is left as-is (not refactored to import this) — both
+ * independently express the identical one-line rule, and only EVER do.
+ */
+export function generationVersionForActiveProgram(templateSourceVersion: unknown): PrescriptionGenerationVersion {
+  return templateSourceVersion === PRESCRIPTION_VERSIONS_V127.templateLibrary ? 'v1.27' : 'v2';
 }

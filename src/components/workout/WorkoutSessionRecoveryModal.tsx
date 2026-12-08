@@ -76,32 +76,38 @@ export function WorkoutSessionRecoveryModal({
   finishing,
   discarding,
   finishError,
+  evidenceRequired = false,
   discardError,
   onResume,
   onFinish,
   onDiscard,
   onAcknowledgeMissing,
+  onChooseLegacy,
 }: {
   state: WorkoutSessionRecoveryState;
-  /** False when the pending execution's program no longer matches the account's active program — resume would render the wrong session. */
+  /** The action must load this execution's own prescription before rendering it. */
   canResume: boolean;
-  /** Requires a real, finishable execution whose program still matches the active account program. */
+  /** Requires a real finishable execution; the server validates its original prescription. */
   canFinalize: boolean;
   resuming: boolean;
   finishing: boolean;
   discarding: boolean;
   finishError: boolean;
+  evidenceRequired?: boolean;
   discardError: boolean;
   onResume: () => void;
   onFinish: () => void;
   onDiscard: () => void;
   /** Defensive escape only for an orphan pointer whose execution document does not exist; never rendered for a pending execution. */
   onAcknowledgeMissing: () => void;
+  onChooseLegacy?: (executionId: string) => void;
 }) {
   const { t } = useTranslation('workout');
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
-  const visible = state.status === 'pending' || state.status === 'inconsistent';
+  const visible = state.status === 'pending' || state.status === 'inconsistent' || state.status === 'legacy_multiple';
   const busy = resuming || finishing || discarding;
+  const recoveryIdentity = state.status === 'pending' || state.status === 'inconsistent' ? state.pointer.executionId : state.status;
+  useEffect(() => { setConfirmingDiscard(false); }, [recoveryIdentity]);
 
   // Reset the confirm sub-step whenever the modal closes (e.g. resumed
   // successfully) so it never reopens already mid-confirmation.
@@ -176,9 +182,16 @@ export function WorkoutSessionRecoveryModal({
     : null;
 
   const lines = [...(identityLine ? [identityLine] : []), body, question];
+  if (state.status === 'legacy_multiple') lines.splice(0, lines.length, t('sessionRecovery.multipleLegacyBody'));
 
   const options: AjMomentOption[] = [];
-  if (confirmingDiscard) {
+  if (state.status === 'legacy_multiple') {
+    for (const item of state.executions) options.push({
+      key: item.executionId,
+      label: `${item.sessionName} · ${item.performedLocalDate ?? item.scheduledLocalDate}`,
+      onPress: () => onChooseLegacy?.(item.executionId), disabled: busy,
+    });
+  } else if (confirmingDiscard) {
     options.push({
       key: 'discardYes',
       label: discarding ? t('sessionRecovery.discarding') : t('sessionRecovery.discardConfirmYes'),
@@ -233,7 +246,7 @@ export function WorkoutSessionRecoveryModal({
   // Both failures can be live at once (a failed finish, then a failed
   // discard); neither is dropped.
   const errorText = [
-    finishError ? t('sessionRecovery.finishError') : null,
+    finishError ? (evidenceRequired ? t('sessionRecovery.finishEvidenceRequired') : t('sessionRecovery.finishError')) : null,
     discardError ? t('sessionRecovery.discardError') : null,
   ].filter(Boolean).join('\n') || null;
 

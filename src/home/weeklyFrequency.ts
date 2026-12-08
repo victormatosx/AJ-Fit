@@ -112,6 +112,21 @@ export function computeWeeklyFrequency(input: WeeklyFrequencyInput): WeeklyFrequ
  * activation, which is the one the user was actually looking at by week's end.
  * The current week deliberately uses the goal in force NOW — raising the goal
  * mid-week makes today's ring harder, it does not rewrite the week.
+ *
+ * "Most recent activation" is resolved from the REAL activation instant —
+ * `activatedAtSeconds`/`activatedAtNanoseconds`, the exact `seconds`/
+ * `nanoseconds` pair Firestore's `Timestamp` already carries — never from
+ * `activatedAtLocalDate` alone (day-granularity, indistinguishable for two
+ * instances activated the same day) and never from a derived millisecond
+ * number: `Timestamp.toMillis()` loses precision (confirmed: two real,
+ * distinct Firestore instants as little as ~1ns apart can map to the exact
+ * same `double`, worse the further in the future the timestamp is), so
+ * comparing the raw integer pair is what actually avoids an artificial tie
+ * (Etapa 1B validação técnica, achado 1). An exact tie — the SAME
+ * `(seconds, nanoseconds)` pair — is broken using `previousProgramInstanceId`,
+ * never by input order; when the tied instances disagree AND no reliable
+ * link exists, the result is reported as ambiguous rather than guessed
+ * (docs Etapa 1B / A2, validação técnica achado 4).
  */
 export interface ProgramInstanceGoalWindow {
   goal: number;
@@ -119,14 +134,139 @@ export interface ProgramInstanceGoalWindow {
   activatedAtLocalDate: LocalDate;
   /** Local date it was superseded (inclusive); `null` while still active. */
   supersededAtLocalDate: LocalDate | null;
+  /**
+   * Full activation instant, as persisted by Firestore: whole seconds since
+   * epoch. THE primary chronology key, paired with `activatedAtNanoseconds`
+   * below — together they preserve the instant exactly, with no precision
+   * loss (never derive or compare a millisecond number from these).
+   */
+  activatedAtSeconds: number;
+  /** The sub-second remainder (0..999,999,999), completing the instant above. */
+  activatedAtNanoseconds: number;
+  programInstanceId: string;
+  /** `previousProgramInstanceId` as persisted on the instance; `null` for the first instance of a cycle. */
+  previousProgramInstanceId: string | null;
 }
+
+/**
+ * Exact, lossless comparison of two activation instants: `seconds` first,
+ * `nanoseconds` only to break a tie on `seconds`. Both components are plain
+ * integers in a range far below `Number.MAX_SAFE_INTEGER`, so this can never
+ * misorder or artificially equate two distinct instants the way comparing
+ * derived millisecond doubles can (Etapa 1B validação técnica, achado 1).
+ */
+export function compareActivationInstant(
+  a: { activatedAtSeconds: number; activatedAtNanoseconds: number },
+  b: { activatedAtSeconds: number; activatedAtNanoseconds: number },
+): number {
+  if (a.activatedAtSeconds !== b.activatedAtSeconds) return a.activatedAtSeconds - b.activatedAtSeconds;
+  return a.activatedAtNanoseconds - b.activatedAtNanoseconds;
+}
+
+/**
+ * Why a tied group of instances could not be reduced to one reliable winner.
+ * Diagnostic only — every reason is handled identically by callers (treat as
+ * "no reliable answer"), but distinguishing them matters for understanding
+ * which situation actually occurred (docs Etapa 1B / A2, validação técnica
+ * achado 4): `EXACT_TIE_NO_LINEAGE` is the ordinary case (two or more
+ * instances share an instant and nothing links them, or the links that exist
+ * don't cover them all); `LINEAGE_BRANCHING` and `LINEAGE_CYCLE` mean the
+ * persisted `previousProgramInstanceId` data is itself inconsistent
+ * (two instances claiming the same predecessor, or a circular reference) —
+ * a data-integrity signal distinct from a plain unresolved tie.
+ */
+export type ChronologyAmbiguityReason = 'EXACT_TIE_NO_LINEAGE' | 'LINEAGE_BRANCHING' | 'LINEAGE_CYCLE';
+
+export type ChronologyChainResolution =
+  | { status: 'RESOLVED'; order: readonly string[] }
+  | { status: 'AMBIGUOUS'; reason: ChronologyAmbiguityReason };
+
+/**
+ * Resolves which of several windows that are tied on every other criterion
+ * activated LAST, using only the `previousProgramInstanceId` links the
+ * instances themselves persisted — never input order, never a device clock.
+ *
+ * Returns the tied ids in chronological order (oldest → newest) when, and
+ * only when, the tied set forms exactly one unbranched, acyclic chain
+ * reconstructable from those links: every member but one has a predecessor
+ * INSIDE the tied set, that predecessor relation has no branching (no two
+ * members claim the same predecessor), and following it from the single
+ * member with no predecessor visits every other member exactly once.
+ *
+ * Returns `AMBIGUOUS` (with a reason, see `ChronologyAmbiguityReason`) when
+ * the tied set does not form such a chain — two unrelated instances that
+ * happen to share an activation instant, a malformed/circular
+ * `previousProgramInstanceId`, or more than one candidate chain. That is a
+ * genuine structural ambiguity: the caller must treat it as "no reliable
+ * answer", never guess an order (docs Etapa 1B §10).
+ */
+export function resolveTiedActivationOrder(
+  tied: readonly { programInstanceId: string; previousProgramInstanceId: string | null }[],
+): ChronologyChainResolution {
+  if (tied.length <= 1) return { status: 'RESOLVED', order: tied.map((item) => item.programInstanceId) };
+  const ids = new Set(tied.map((item) => item.programInstanceId));
+  const successorOf = new Map<string, string>();
+  for (const item of tied) {
+    const previous = item.previousProgramInstanceId;
+    if (previous === null || !ids.has(previous)) continue;
+    // Two tied instances both claiming the same predecessor is branching,
+    // not a chain — the data cannot distinguish which one is "next".
+    if (successorOf.has(previous)) return { status: 'AMBIGUOUS', reason: 'LINEAGE_BRANCHING' };
+    successorOf.set(previous, item.programInstanceId);
+  }
+  const roots = tied.filter((item) =>
+    item.previousProgramInstanceId === null || !ids.has(item.previousProgramInstanceId));
+  // Zero roots means every member points to another member inside the tied
+  // set — only possible via a cycle.
+  if (roots.length === 0) return { status: 'AMBIGUOUS', reason: 'LINEAGE_CYCLE' };
+  // More than one root means at least two independent chains (or two
+  // completely unlinked instances) that this data cannot order relative to
+  // each other.
+  if (roots.length > 1) return { status: 'AMBIGUOUS', reason: 'EXACT_TIE_NO_LINEAGE' };
+  const order: string[] = [];
+  const seen = new Set<string>();
+  let current: string | undefined = roots[0].programInstanceId;
+  while (current !== undefined) {
+    if (seen.has(current)) return { status: 'AMBIGUOUS', reason: 'LINEAGE_CYCLE' };
+    seen.add(current);
+    order.push(current);
+    current = successorOf.get(current);
+  }
+  return order.length === ids.size
+    ? { status: 'RESOLVED', order }
+    : { status: 'AMBIGUOUS', reason: 'EXACT_TIE_NO_LINEAGE' };
+}
+
+/**
+ * Explicit contract for "what governs this week", replacing a plain
+ * `number | null` so a legitimate absence of prescription can never be
+ * confused with a window that exists but whose chronological identity could
+ * not be determined (Etapa 1B / A2, validação técnica achado 4/5):
+ *
+ *  - `NO_WINDOW`: no instance covers this week at all — nothing was ever
+ *    prescribed; the week is neither expected nor creditable (unchanged,
+ *    pre-existing policy).
+ *  - `RESOLVED`: the goal in force this week, determined reliably — either
+ *    there was no tie, or a tie was broken by instant/lineage, or every tied
+ *    candidate prescribed the SAME goal (the tie cannot change the answer,
+ *    so it is not reported as ambiguous — docs Etapa 1B, achado 6).
+ *  - `AMBIGUOUS`: a window DOES cover this week, but which of several tied
+ *    instances governs it cannot be determined, AND they disagree on the
+ *    goal — a materially unresolved week. Callers must never treat this the
+ *    same as `NO_WINDOW`.
+ */
+export type WeeklyGoalOutcome =
+  | { status: 'NO_WINDOW' }
+  | { status: 'RESOLVED'; goal: number }
+  | { status: 'AMBIGUOUS'; reason: ChronologyAmbiguityReason };
 
 export function weeklyGoalForWeek(
   weekStartLocalDate: LocalDate,
   windows: readonly ProgramInstanceGoalWindow[],
-): number | null {
+): WeeklyGoalOutcome {
   const week = weekDates(weekStartLocalDate);
-  let best: { goal: number; days: number; activatedAt: LocalDate } | null = null;
+  let bestDays = 0;
+  let candidates: ProgramInstanceGoalWindow[] = [];
 
   for (const window of windows) {
     if (!isValidWeeklyGoal(window.goal)) continue;
@@ -135,11 +275,33 @@ export function weeklyGoalForWeek(
       && (window.supersededAtLocalDate === null
         || compareLocalDates(localDate, window.supersededAtLocalDate) <= 0)).length;
     if (days === 0) continue;
-    const better = best === null
-      || days > best.days
-      || (days === best.days && compareLocalDates(window.activatedAtLocalDate, best.activatedAt) > 0);
-    if (better) best = { goal: window.goal, days, activatedAt: window.activatedAtLocalDate };
+    if (days > bestDays) {
+      bestDays = days;
+      candidates = [window];
+    } else if (days === bestDays) {
+      candidates.push(window);
+    }
   }
 
-  return best?.goal ?? null;
+  if (candidates.length === 0) return { status: 'NO_WINDOW' };
+  if (candidates.length === 1) return { status: 'RESOLVED', goal: candidates[0].goal };
+
+  // Several instances covered the week equally well: the one activated most
+  // recently wins, resolved from the real instant — never from input order.
+  const latest = candidates.reduce((best, item) => compareActivationInstant(item, best) > 0 ? item : best);
+  const mostRecent = candidates.filter((item) => compareActivationInstant(item, latest) === 0);
+  if (mostRecent.length === 1) return { status: 'RESOLVED', goal: mostRecent[0].goal };
+
+  // Materiality (docs Etapa 1B, achado 6): if every exactly-tied candidate
+  // prescribes the SAME goal, which one "wins" cannot change this week's
+  // target — resolve normally instead of inventing an unnecessary ambiguity.
+  const firstGoal = mostRecent[0].goal;
+  if (mostRecent.every((item) => item.goal === firstGoal)) {
+    return { status: 'RESOLVED', goal: firstGoal };
+  }
+
+  const chain = resolveTiedActivationOrder(mostRecent);
+  if (chain.status === 'AMBIGUOUS') return chain;
+  const winnerId = chain.order[chain.order.length - 1];
+  return { status: 'RESOLVED', goal: mostRecent.find((item) => item.programInstanceId === winnerId)!.goal };
 }

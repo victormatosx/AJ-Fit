@@ -12,7 +12,7 @@ import { errorCode } from '../lib/logger';
  * would just resend the same incomplete payload and fail again.
  */
 export type WorkoutFinalizationErrorCategory =
-  | 'OFFLINE' | 'TIMEOUT' | 'CARDIO_COMPLETION_REQUIRED' | 'VALIDATION' | 'UNKNOWN';
+  | 'OFFLINE' | 'TIMEOUT' | 'CARDIO_COMPLETION_REQUIRED' | 'EVIDENCE_REQUIRED' | 'VALIDATION' | 'UNKNOWN';
 
 const OFFLINE_CODES = new Set(['functions/unavailable', 'unavailable']);
 const TIMEOUT_CODES = new Set(['functions/deadline-exceeded', 'deadline-exceeded']);
@@ -43,6 +43,7 @@ export function classifyWorkoutFinalizationError(error: unknown): WorkoutFinaliz
   if (!code) return 'UNKNOWN';
   if (OFFLINE_CODES.has(code)) return 'OFFLINE';
   if (TIMEOUT_CODES.has(code)) return 'TIMEOUT';
+  if (FAILED_PRECONDITION_CODES.has(code) && errorMessage(error) === 'historical_completion_evidence_required') return 'EVIDENCE_REQUIRED';
   if (FAILED_PRECONDITION_CODES.has(code) && errorMessage(error) === CARDIO_COMPLETION_REQUIRED_MESSAGE) {
     return 'CARDIO_COMPLETION_REQUIRED';
   }

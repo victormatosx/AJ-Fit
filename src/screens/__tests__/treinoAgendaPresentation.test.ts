@@ -192,8 +192,10 @@ describe('Agenda sheet surface', () => {
   it('keeps every visible string in i18n', () => {
     // Every `<Text>` renders an expression, never bare copy. (`npm run
     // i18n:audit` is the project-wide guard; this keeps the sheet honest on
-    // its own.)
-    const textChildren = [...sheet.matchAll(/<Text[^>]*>\s*([^<]*)/g)].map(([, child]) => child.trim());
+    // its own.) The lookahead requires a real JSX tag boundary right after
+    // `Text` — without it, a TS generic like `StyleProp<TextStyle>` is
+    // itself misread as a `<Text ...>` element opening.
+    const textChildren = [...sheet.matchAll(/<Text(?=[\s>/])[^>]*>\s*([^<]*)/g)].map(([, child]) => child.trim());
     expect(textChildren.length).toBeGreaterThan(0);
     for (const child of textChildren) {
       expect(child, `literal <Text> copy: ${child}`).toMatch(/^\{/);

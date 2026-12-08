@@ -103,6 +103,27 @@ describe('buildWeekOverview', () => {
     expect(monday.status).toBe('BEFORE_PROGRAM');
   });
 
+  /**
+   * A7 — an ADAPT (frequency change) activates a NEW ProgramInstance, which
+   * moves `activatedAtLocalDate` to today even though the account has been
+   * training all week. Real, already-credited completions from earlier in
+   * the week must never be relabelled BEFORE_PROGRAM.
+   */
+  it('a real completion earlier this week survives an adaptation that activates a new instance today', () => {
+    const overview = buildWeekOverview({
+      todayLocalDate: '2026-09-10', // Thursday — the adaptation happened today
+      trainingDays,
+      activeRecoveryDays: [],
+      activatedAtLocalDate: '2026-09-10', // the NEW instance's own activation date
+      completedDates: new Set(['2026-09-07', '2026-09-09']), // Monday, Wednesday — under the OLD instance
+    });
+    expect(overview.days.find((d) => d.weekday === 'MON')?.status).toBe('COMPLETED');
+    expect(overview.days.find((d) => d.weekday === 'WED')?.status).toBe('COMPLETED');
+    // A genuinely untrained day before the new instance's activation is
+    // still BEFORE_PROGRAM — only real activity overrides it.
+    expect(overview.days.find((d) => d.weekday === 'TUE')?.status).toBe('BEFORE_PROGRAM');
+  });
+
   it('never claims BEFORE_PROGRAM when activation date is unknown', () => {
     const overview = buildWeekOverview({
       todayLocalDate: '2026-09-09',

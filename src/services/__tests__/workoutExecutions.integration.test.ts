@@ -215,7 +215,7 @@ async function seedV2Lifecycle(input: {
         activatedAt: Timestamp.fromDate(new Date(`${input.activatedAtLocalDate}T00:00:00Z`)),
       }),
       setDoc(doc(rawDb, 'users', UID, 'workoutProgramState', 'active'), { programId: 'wpg_test1' }),
-      setDoc(doc(rawDb, 'users', UID, 'workoutLifecycleState', 'current'), { activeProgramInstanceId: PROGRAM_INSTANCE_ID }),
+      setDoc(doc(rawDb, 'users', UID, 'workoutLifecycleState', 'current'), { activeProgramInstanceId: PROGRAM_INSTANCE_ID, activeContentIdentity: 'wpg_test1' }),
       setDoc(doc(rawDb, 'users', UID, 'workoutProgramState', 'scheduleConfig'), {
         trainingDays: input.trainingDays, timezone: 'UTC',
       }),
@@ -1191,10 +1191,13 @@ describe.skipIf(!enabled)('Workout Execution & History — real Firestore Emulat
 
   it('§92/§93 history spans superseded programs and lists newest-scheduled-date first', async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), 'users', UID, 'workoutPrograms', 'wpg_old'), { programId: 'wpg_old', status: 'superseded' });
+      await setDoc(doc(ctx.firestore(), 'users', UID, 'workoutPrograms', 'wpg_old'), { programId: 'wpg_old', status: 'active' });
     });
     const oldExec = await startOrResumeWorkoutExecution({ uid: UID, program: program({ programId: 'wpg_old' }), sessionIndex: 0, scheduledLocalDate: '2026-08-01' });
     await finishWorkoutExecution(UID, oldExec.executionId);
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), 'users', UID, 'workoutPrograms', 'wpg_old'), { status: 'superseded' });
+    });
     const newExec = await startOrResumeWorkoutExecution({ uid: UID, program: program(), sessionIndex: 0, scheduledLocalDate: '2026-08-25' });
     await finishWorkoutExecution(UID, newExec.executionId);
 

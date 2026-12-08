@@ -39,16 +39,19 @@ function DayGlyph({ day }: { day: TreinoWeekStripDayViewModel }) {
  * `Pressable` that opens the agenda editor — the week-summary count that
  * used to live in `WeeklyOverview`'s header is preserved in
  * `accessibilityLabel` only; the clean layout has no visual slot for it.
+ *
+ * Always tappable, even while a workout is in progress: whether that tap
+ * opens the agenda or surfaces a "finish your workout first" notice is the
+ * CALLER's decision (`TreinoScreen`'s `onPress`), not this component's — the
+ * strip itself is never truly inert, so it is never marked
+ * `accessibilityState.disabled` either.
  */
 export function TreinoWeekStrip({
   days,
-  disabled,
   weekSummaryLabel,
   onPress,
 }: {
   days: TreinoWeekStripDayViewModel[];
-  /** Workout in progress — the strip never opens the agenda while a session is running. */
-  disabled: boolean;
   /** "{completed} de {scheduled} treinos esta semana" — folded into a11y only, see spec §9.3. */
   weekSummaryLabel: string;
   onPress: () => void;
@@ -60,8 +63,6 @@ export function TreinoWeekStrip({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${t('agenda.edit')} · ${weekSummaryLabel}`}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
       onPress={onPress}
       style={{
         paddingHorizontal: 22,

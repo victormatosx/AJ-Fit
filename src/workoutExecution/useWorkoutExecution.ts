@@ -79,6 +79,8 @@ export type WorkoutExecutionStartError =
    * accounts only — free selection resolves this case by allocating one.
    */
   | { code: 'SESSION_ALREADY_FINISHED' }
+  | { code: 'STALE_PROGRAM' }
+  | { code: 'PROGRAM_CHANGE_PENDING' }
   | { code: 'UNKNOWN' };
 
 export type WorkoutExecutionStartResult =
@@ -383,7 +385,11 @@ export function useWorkoutExecution(
               ? { code: 'DAILY_LIMIT' }
               : message === 'SESSION_ALREADY_FINISHED'
                 ? { code: 'SESSION_ALREADY_FINISHED' }
-                : { code: 'UNKNOWN' };
+                : message === 'WORKOUT_PROGRAM_STALE'
+                  ? { code: 'STALE_PROGRAM' }
+                  : message === 'WORKOUT_PROGRAM_CHANGE_PENDING'
+                    ? { code: 'PROGRAM_CHANGE_PENDING' }
+                    : { code: 'UNKNOWN' };
         setStartError(startError);
         return { execution: null, error: startError };
       } finally {
@@ -678,7 +684,7 @@ export function useWorkoutExecution(
           completion: result.completion,
           // Mirrors exactly what the server just persisted (`data.mode` on
           // the request this call made) — never inferred from `status`.
-          finalizationMode: mode,
+          ...(prev.status === 'IN_PROGRESS' ? { finalizationMode: mode } : {}),
           timestampAuthority: 'LOCAL_UI_PROJECTION',
         };
       });

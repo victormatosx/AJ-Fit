@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -8,6 +8,8 @@ import {
   Text,
   View,
   useWindowDimensions,
+  type StyleProp,
+  type TextStyle,
 } from 'react-native';
 import Animated, {
   Easing,
@@ -25,9 +27,10 @@ import { useReducedMotionPreference } from '../lib/reducedMotion';
 import { buildTreinoWeekStrip } from '../home/treinoWeekStrip';
 import { completedTodayNextLabel } from './completedTodayNote';
 import {
+  frequenciesWithin,
   isWeeklyScheduleComplete,
-  selectFixedSchedule,
-  selectFlexibleSchedule,
+  selectFixedFrequency,
+  selectFlexibleFrequency,
   toggleFixedTrainingDay,
   type WeeklyScheduleValue,
 } from '../onboarding/weeklyScheduleSelection';
@@ -57,9 +60,6 @@ const SHEET_ENTRANCE_MS = 300;
 const NEW_SPLIT_ENTRANCE_MS = 250;
 /** Selected/unselected circle cross-fade. */
 const CIRCLE_TRANSITION_MS = 150;
-/** Day grid dim while the flexible mode is on. */
-const GRID_DIM_MS = 200;
-const GRID_DIM_OPACITY = 0.3;
 /** Short phones (iPhone SE class) shrink the circles and the frequency numerals. */
 const SMALL_SCREEN_MAX_HEIGHT = 667;
 
@@ -134,10 +134,43 @@ export function TreinoAgendaSheet({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(false);
 
+  // A3/A11 (Etapa 4) — each mode keeps its own draft, so switching away and
+  // back restores exactly what the user left it at instead of discarding it.
+  // Seeded from whatever the sheet actually opened with; the OTHER mode's
+  // draft starts empty/unset — there is nothing to restore for it yet.
+  const fixedDraftRef = useRef<Weekday[]>(initialScheduleMode === 'fixed' ? initialTrainingDays : []);
+  const flexibleDraftRef = useRef<number | null>(initialScheduleMode === 'flexible' ? currentFrequency : null);
+
   const flexible = value.scheduleMode === 'flexible';
   const selectedDays = value.scheduleMode === 'fixed' ? value.trainingDays ?? [] : [];
   const newCount = flexible ? value.days ?? currentFrequency : selectedDays.length;
   const complete = isWeeklyScheduleComplete(value, maxDays);
+
+  useEffect(() => {
+    if (value.scheduleMode === 'fixed') fixedDraftRef.current = value.trainingDays ?? [];
+    else if (value.days != null) flexibleDraftRef.current = value.days;
+  }, [value]);
+
+  /** The segmented toggle's handler — restores the target mode's own draft, never resets it. */
+  const switchMode = (nextMode: ScheduleMode) => {
+    if (value.scheduleMode === nextMode) return;
+    if (nextMode === 'fixed') {
+      const trainingDays = fixedDraftRef.current;
+      setValue({ scheduleMode: 'fixed', trainingDays, days: trainingDays.length || null });
+    } else {
+      // First-ever switch to flexible (no flexible draft yet): carries the
+      // current fixed day count over, same default the sheet always used.
+      const days = flexibleDraftRef.current ?? (selectedDays.length || currentFrequency);
+      setValue(selectFlexibleFrequency(days, maxDays));
+    }
+  };
+
+  /** The explicit frequency selector's tap target — same handler in both modes (A3/A11). */
+  const selectFrequency = (count: number) => {
+    setValue((current) => current.scheduleMode === 'flexible'
+      ? selectFlexibleFrequency(count, maxDays)
+      : selectFixedFrequency(current, count, maxDays));
+  };
   const frequencyChanged = agendaChangeRequiresAdaptation(value, currentFrequency);
   const canSave = complete && !submitting;
   // Design §3.5: a selection identical to what is saved keeps the button
@@ -219,6 +252,11 @@ export function TreinoAgendaSheet({
     sessions, resolution, nextSessionIndex, lettersVisible,
   ]);
 
+  // A3/A11 — Etapa 2C's own `maxDays` (level + population + program version)
+  // is the single source for which frequencies the explicit selector may
+  // ever show; never a second range.
+  const frequencyOptions = useMemo(() => frequenciesWithin(maxDays), [maxDays]);
+
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const nextWorkoutTarget = agendaNextWorkoutTarget(resolution);
   const nextWorkoutDate = nextWorkoutTarget === null
@@ -238,12 +276,14 @@ export function TreinoAgendaSheet({
   // already-real state (`complete`/`frequencyChanged`/`newCount`), never a
   // second validation rule.
   const summaryKind = agendaSummaryKind({ flexible, complete, frequencyChanged });
-  // At the level's own ceiling the status line explains why the next day does
-  // not latch — same Text, same slot, same style, only the message differs.
-  // Reported for every level (3 for beginners, 6 for the rest). Deliberately
+  // At the account's own ceiling the status line explains why the selector's
+  // last circle is the end of the line — same Text, same slot, same style,
+  // only the message differs. Reported for every level/population/version
+  // combination (Etapa 2C's `maxDays` already accounts for all three) in
+  // EITHER mode now that both offer the same explicit selector. Deliberately
   // the LAST branch: an invalid range still blocks Salvar and a frequency
   // change still has to announce itself, so neither is displaced by a hint.
-  const atMaximum = !flexible && complete && selectedDays.length >= maxDays;
+  const atMaximum = complete && newCount >= maxDays;
   const summaryText =
     summaryKind === 'INVALID' ? t('agenda.liveInvalidRange', { min: AGENDA_MIN_DAYS, max: maxDays }) :
     summaryKind === 'FLEXIBLE' ? t('agenda.liveFlexible', { sequence: sessionSequenceLabel(sessions.length) }) :
@@ -262,7 +302,6 @@ export function TreinoAgendaSheet({
   const backdropOpacity = useSharedValue(0);
   const sheetEntrance = useSharedValue(0);
   const newSplitEntrance = useSharedValue(0);
-  const gridOpacity = useSharedValue(flexible ? GRID_DIM_OPACITY : 1);
 
   useEffect(() => {
     backdropOpacity.value = withTiming(1, { duration: BACKDROP_FADE_MS });
@@ -283,12 +322,6 @@ export function TreinoAgendaSheet({
     });
   }, [step, newSplitEntrance, reducedMotion]);
 
-  useEffect(() => {
-    gridOpacity.value = withTiming(flexible ? GRID_DIM_OPACITY : 1, {
-      duration: reducedMotion ? 0 : GRID_DIM_MS,
-    });
-  }, [flexible, gridOpacity, reducedMotion]);
-
   const backdropStyle = useAnimatedStyle(() => ({ opacity: backdropOpacity.value }));
   const sheetStyle = useAnimatedStyle(() => ({
     opacity: sheetEntrance.value,
@@ -298,7 +331,6 @@ export function TreinoAgendaSheet({
     opacity: newSplitEntrance.value,
     transform: [{ translateY: (1 - newSplitEntrance.value) * (reducedMotion ? 0 : ENTRANCE_TRAVEL_Y) }],
   }));
-  const gridStyle = useAnimatedStyle(() => ({ opacity: gridOpacity.value }));
 
   const primaryButtonStyle = {
     width: '100%' as const,
@@ -374,29 +406,61 @@ export function TreinoAgendaSheet({
                 // remaining space under the title.
                 fontSize: 13.5, lineHeight: 20, marginTop: 2,
               }}>
-                {t('agenda.sheetInstruction')}
+                {flexible ? t('agenda.sheetInstructionFlexible') : t('agenda.sheetInstruction')}
               </Text>
 
-              <Animated.View style={[{ flexDirection: 'row', marginTop: 28 }, gridStyle]}>
-                {weekDays.map((day) => (
-                  <AgendaDayCircle
-                    key={day.localDate}
-                    day={day}
+              <ModeSwitch
+                mode={value.scheduleMode ?? 'fixed'}
+                disabled={submitting}
+                theme={theme}
+                accessibilityLabel={t('agenda.modeSwitchLabel')}
+                fixedLabel={t('agenda.modeFixed')}
+                flexibleLabel={t('agenda.modeFlexible')}
+                onSelect={switchMode}
+              />
+
+              <CapLabel theme={theme} style={{ marginTop: 22 }}>{t('agenda.frequencyLabel')}</CapLabel>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10 }}>
+                {frequencyOptions.map((count) => (
+                  <FrequencyCircle
+                    key={count}
+                    count={count}
                     size={circleSize}
-                    selected={selectedDays.includes(day.weekday)}
-                    disabled={flexible || submitting}
+                    selected={newCount === count}
+                    disabled={submitting}
                     reducedMotion={reducedMotion}
                     theme={theme}
-                    weekdayLabel={t(`agenda.weekday.${day.weekday}`)}
-                    accessibilityLabel={t('agenda.dayAccessibilityLabel', {
-                      weekday: new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' })
-                        .format(new Date(`${day.localDate}T12:00:00Z`)),
-                      day: day.dayNumber,
-                    })}
-                    onPress={() => setValue(toggleFixedTrainingDay(value, day.weekday, maxDays))}
+                    accessibilityLabel={t('agenda.frequencyAccessibilityLabel', { count })}
+                    onPress={() => selectFrequency(count)}
                   />
                 ))}
-              </Animated.View>
+              </View>
+
+              {!flexible && (
+                <>
+                  <CapLabel theme={theme} style={{ marginTop: 22 }}>{t('agenda.daysLabel')}</CapLabel>
+                  <View style={{ flexDirection: 'row', marginTop: 10 }}>
+                    {weekDays.map((day) => (
+                      <AgendaDayCircle
+                        key={day.localDate}
+                        day={day}
+                        size={circleSize}
+                        selected={selectedDays.includes(day.weekday)}
+                        disabled={submitting}
+                        reducedMotion={reducedMotion}
+                        theme={theme}
+                        weekdayLabel={t(`agenda.weekday.${day.weekday}`)}
+                        accessibilityLabel={t('agenda.dayAccessibilityLabel', {
+                          weekday: new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' })
+                            .format(new Date(`${day.localDate}T12:00:00Z`)),
+                          day: day.dayNumber,
+                        })}
+                        onPress={() => setValue(toggleFixedTrainingDay(value, day.weekday, maxDays))}
+                      />
+                    ))}
+                  </View>
+                </>
+              )}
 
               <Text
                 accessibilityLiveRegion="polite"
@@ -407,18 +471,6 @@ export function TreinoAgendaSheet({
               >
                 {summaryText}
               </Text>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: flexible }}
-                disabled={submitting}
-                onPress={() => setValue(flexible ? selectFixedSchedule() : selectFlexibleSchedule(value, maxDays))}
-                style={{ alignSelf: 'center', paddingVertical: 4, marginTop: 14 }}
-              >
-                <Text style={{ color: theme.colors.textSecondary, fontFamily: theme.fonts.uiSemi, fontSize: 13 }}>
-                  {flexible ? t('agenda.fixedModeLink') : t('agenda.freeModeLink')}
-                </Text>
-              </Pressable>
 
               {error && (
                 <Text style={{
@@ -577,14 +629,149 @@ export function TreinoAgendaSheet({
 }
 
 /** Mono all-caps section label (`cap`), shared by every block of "Nova divisão". */
-function CapLabel({ theme, children }: { theme: AppTheme; children: ReactNode }) {
+function CapLabel({
+  theme, children, style,
+}: { theme: AppTheme; children: ReactNode; style?: StyleProp<TextStyle> }) {
   return (
-    <Text style={{
+    <Text style={[{
       fontFamily: theme.fonts.mono, fontSize: 10, letterSpacing: 1.6,
       textTransform: 'uppercase', color: theme.colors.textFaint,
-    }}>
+    }, style]}>
       {children}
     </Text>
+  );
+}
+
+/**
+ * Fixed/flexible segmented toggle (A3/A11) — restyled locally like the rest
+ * of this sheet's controls, mirroring onboarding's own
+ * `ScheduleModeLink` (`components/onboarding/WeeklySchedulePicker.tsx`)
+ * token choices so the identity stays consistent without sharing the
+ * component (same reasoning as this file's own `AgendaDayCircle`).
+ */
+function ModeSwitch({
+  mode, disabled, theme, accessibilityLabel, fixedLabel, flexibleLabel, onSelect,
+}: {
+  mode: ScheduleMode;
+  disabled: boolean;
+  theme: AppTheme;
+  accessibilityLabel: string;
+  fixedLabel: string;
+  flexibleLabel: string;
+  onSelect: (mode: ScheduleMode) => void;
+}) {
+  const options: { mode: ScheduleMode; label: string }[] = [
+    { mode: 'fixed', label: fixedLabel },
+    { mode: 'flexible', label: flexibleLabel },
+  ];
+  return (
+    <View
+      accessibilityRole="radiogroup"
+      accessibilityLabel={accessibilityLabel}
+      style={{
+        flexDirection: 'row', marginTop: 20, padding: 4, gap: 4,
+        borderRadius: 14, borderWidth: 1, borderColor: theme.colors.divider,
+        backgroundColor: theme.colors.background,
+      }}
+    >
+      {options.map((option) => {
+        const selected = mode === option.mode;
+        return (
+          <Pressable
+            key={option.mode}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: selected, disabled }}
+            disabled={disabled}
+            onPress={() => onSelect(option.mode)}
+            style={{
+              flex: 1, minHeight: 42, borderRadius: 10,
+              alignItems: 'center', justifyContent: 'center',
+              backgroundColor: selected ? theme.colors.inverseSurface : 'transparent',
+            }}
+          >
+            <Text style={{
+              color: selected ? theme.colors.inverseForeground : theme.colors.textSecondary,
+              fontFamily: theme.fonts.uiSemi, fontSize: 14,
+            }}>
+              {option.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/**
+ * One circle of the explicit weekly-frequency selector (A3/A11) — the exact
+ * same visual primitive as `AgendaDayCircle` below, simplified to a plain
+ * number (no weekday label, no letter slot): same size, same border/fill
+ * cross-fade, same tokens, available in both modes.
+ */
+function FrequencyCircle({
+  count, selected, size, disabled, reducedMotion, theme, accessibilityLabel, onPress,
+}: {
+  count: number;
+  selected: boolean;
+  size: number;
+  disabled: boolean;
+  reducedMotion: boolean;
+  theme: AppTheme;
+  accessibilityLabel: string;
+  onPress: () => void;
+}) {
+  const progress = useSharedValue(selected ? 1 : 0);
+
+  useEffect(() => {
+    progress.value = withTiming(selected ? 1 : 0, {
+      duration: reducedMotion ? 0 : CIRCLE_TRANSITION_MS,
+    });
+  }, [selected, progress, reducedMotion]);
+
+  const fillStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
+  const borderStyle = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(
+      progress.value,
+      [0, 1],
+      [theme.colors.borderStrong, theme.colors.inverseSurface],
+    ),
+  }));
+
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ checked: selected, disabled }}
+      disabled={disabled}
+      hitSlop={8}
+      onPress={onPress}
+      style={{ flex: 1, alignItems: 'center' }}
+    >
+      <Animated.View
+        style={[
+          {
+            width: size, height: size, borderRadius: size / 2,
+            alignItems: 'center', justifyContent: 'center',
+            borderWidth: 1, overflow: 'hidden',
+          },
+          borderStyle,
+        ]}
+      >
+        <Animated.View
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: theme.colors.inverseSurface },
+            fillStyle,
+          ]}
+        />
+        <Text style={{
+          fontFamily: theme.fonts.uiSemi, fontSize: 14,
+          color: selected ? theme.colors.inverseForeground : theme.colors.textFaint,
+        }}>
+          {count}
+        </Text>
+      </Animated.View>
+    </Pressable>
   );
 }
 

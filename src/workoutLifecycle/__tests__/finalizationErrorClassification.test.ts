@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { classifyWorkoutFinalizationError } from '../finalizationErrorClassification';
 
 describe('classifyWorkoutFinalizationError', () => {
+  it('distinguishes missing historical evidence from a transient validation failure', () => {
+    expect(classifyWorkoutFinalizationError({ code: 'functions/failed-precondition', message: 'historical_completion_evidence_required' }))
+      .toBe('EVIDENCE_REQUIRED');
+  });
   it('buckets offline/unavailable callable errors as OFFLINE', () => {
     expect(classifyWorkoutFinalizationError({ code: 'functions/unavailable' })).toBe('OFFLINE');
     expect(classifyWorkoutFinalizationError({ code: 'unavailable' })).toBe('OFFLINE');

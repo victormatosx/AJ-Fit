@@ -123,7 +123,10 @@
     "titleLine2": "seu plano",
     "swap": {
       "title": "Trocando treino",
-      "back": "Voltar ao treino"
+      "back": "Voltar ao treino",
+      "activeSessionBody": "Existe um treino em andamento. Conclua ou retome essa sessão antes de trocar o programa.",
+      "completionEvidenceBody": "Uma conclusão antiga precisa de verificação. Seus dados foram preservados. Sincronize o aplicativo e, se o problema continuar, entre em contato com o suporte.",
+      "completionRecoveryBody": "Estamos recuperando a conclusão de um treino. Volte ao treino para concluir a sincronização e tente novamente."
     },
     "steps": {
       "profile": "Lendo seu perfil físico",

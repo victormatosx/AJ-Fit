@@ -106,7 +106,20 @@ export async function hasScheduledSessionCompletion(input: {
     scheduleEventsCollection(input.uid, input.programId),
     eventId,
   ));
-  return snapshot.exists();
+  const matches = (item: { id: string; exists: () => boolean; data: () => Record<string, unknown> | undefined }) => {
+    if (!item.exists()) return false;
+    const fact = item.data()!;
+    const suffix = item.id.startsWith(`${baseId}_o`) ? /_o([1-9][0-9]*)$/.exec(item.id) : null;
+    return fact.type === 'COMPLETED' && (fact.programInstanceId ?? null) === (input.programInstanceId ?? null)
+      && fact.sessionIndex === input.sessionIndex && fact.scheduledDate === input.scheduledLocalDate
+      && (fact.occurrence ?? (suffix ? Number(suffix[1]) : 1)) === (input.occurrence ?? 1);
+  };
+  if (matches(snapshot)) return true;
+  // Historical event IDs and collision-safe recovery receipts are valid by
+  // content. Mere existence under the expected ID is never completion.
+  const ledger = await getDocs(query(scheduleEventsCollection(input.uid, input.programId),
+    input.programInstanceId ? where('programInstanceId', '==', input.programInstanceId) : where('type', '==', 'COMPLETED')));
+  return ledger.docs.some(matches);
 }
 
 export async function loadScheduleConfig(uid: string): Promise<ScheduleConfig | null> {

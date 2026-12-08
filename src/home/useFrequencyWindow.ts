@@ -106,12 +106,21 @@ export function useFrequencyWindow(timezone: string): FrequencyWindowState {
       }
     } catch (error) {
       logWarn('home_frequency', 'load_failed', { error });
-      // A failed first read is a terminal ERROR presentation, not an
-      // infinite loading state. Mark the requested range as covered with the
-      // already-known empty/previous set so the normal synchronous promotion
-      // below builds and commits the final fallback grid before Home reveals.
-      coveredFromRef.current = mergeCoveredFrom(coveredFromRef.current, neededFromLocalDate);
-      setCompletedDates((previous) => new Set(previous));
+      // A10 — a failed fetch, including the very first one, must never be
+      // presented as "this window has no activity": marking an unread
+      // range as covered commits an empty heatmap for days that were
+      // simply never read, not verified empty. `coveredFromRef` is
+      // deliberately left untouched here (never advanced, on the first
+      // read or any later one) — the render-time promotion check below
+      // requires `isCovered` before displaying anything for a window, so
+      // `viewModel` either stays `null` (first read — HomeScreen already
+      // has its own `snapshotFrequencyWindow`/empty-section fallback for
+      // that, same as `activityStatus`/`frequencyStatus` turning `ERROR`
+      // is already a terminal, non-blocking outcome for Home's overall
+      // reveal gate — `homeInitialReadiness.ts`) or keeps the
+      // previously-displayed window (stale-but-stable, `loading` stays
+      // true) instead of silently promoting a confidently-wrong empty
+      // result for the window that actually failed to load.
       setInitialStatus((previous) => previous === 'PENDING' ? 'ERROR' : previous);
       if (!settledMarkFiredRef.current) {
         settledMarkFiredRef.current = true;

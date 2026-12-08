@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { prescribedSessionCount, resolveEffectiveCalendarAuthority } from '../calendarAuthority';
+import { isValidSessionIndex, suggestionAfter } from '../sessionSuggestion';
 
 const fixedProgram = {
   scheduleMode: 'fixed',
@@ -17,6 +18,29 @@ const fixedProgram = {
 describe('resolveEffectiveCalendarAuthority', () => {
   it('counts the actual sessions for rotation, independently of weekly frequency', () => {
     expect(prescribedSessionCount({ prescribedTrainingFrequency: 4, sessions: [{}, {}, {}, {}, {}] })).toBe(5);
+  });
+
+  it('Etapa 2B (A5): a five-session split with a four-day frequency never invalidates session E', () => {
+    const sessionCount = prescribedSessionCount({ prescribedTrainingFrequency: 4, sessions: [{}, {}, {}, {}, {}] });
+    expect(sessionCount).toBe(5);
+    // Index 4 is session E. Under the old `prescribedTrainingFrequency ??
+    // sessions.length` formula sessionCount was 4, so `isValidSessionIndex`
+    // rejected E outright.
+    expect(isValidSessionIndex(4, sessionCount)).toBe(true);
+    // Full circular walk A(0)->B->C->D->E(4)->A(0): E must be visited, and
+    // the rotation must wrap back to A afterwards, never skip or stall.
+    const visited = [0];
+    let cursor = 0;
+    for (let i = 0; i < 5; i += 1) {
+      cursor = suggestionAfter(cursor, sessionCount);
+      visited.push(cursor);
+    }
+    expect(visited).toEqual([0, 1, 2, 3, 4, 0]);
+  });
+
+  it('a legacy program with no sessions[] still falls back to the prescribed frequency', () => {
+    expect(prescribedSessionCount({ prescribedTrainingFrequency: 3, sessions: [] })).toBe(3);
+    expect(prescribedSessionCount({ prescribedStructuredDays: 4, sessions: undefined })).toBe(4);
   });
   it('uses a complete ScheduleConfig instead of the sealed weeklySchedule', () => {
     expect(resolveEffectiveCalendarAuthority({

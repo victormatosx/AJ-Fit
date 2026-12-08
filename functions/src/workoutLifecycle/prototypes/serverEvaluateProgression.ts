@@ -171,6 +171,10 @@ export async function buildProgressionSnapshotV2FromFirestore(
       programInstanceId: activeProgramInstanceId,
       activatedAtLocalDate: progressionWindowStartLocalDate,
       supersededAtLocalDate: null,
+      activatedAtSeconds: instance.activatedAt.seconds,
+      activatedAtNanoseconds: instance.activatedAt.nanoseconds,
+      previousProgramInstanceId: typeof instance.previousProgramInstanceId === 'string'
+        ? instance.previousProgramInstanceId : null,
       prescribedTrainingFrequency: Number.isInteger(program.prescribedTrainingFrequency)
         ? program.prescribedTrainingFrequency as number
         : Number.isInteger(program.prescribedStructuredDays)

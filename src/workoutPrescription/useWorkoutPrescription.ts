@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { logInfo, logWarn } from '../lib/logger';
 import { recordPerfMark } from '../lib/perf';
 import {
@@ -253,6 +254,26 @@ export function useWorkoutPrescription(): WorkoutPrescriptionController {
   }, [identity, questionnaire, user]);
 
   useEffect(() => { void reload(); }, [reload]);
+
+  // A9 — a mutation on another device (e.g. an ADAPT frequency change)
+  // never pushes to this one; without a foreground re-check, a stale
+  // `prescription.plan` could sit in memory for the entire session. Reuses
+  // the EXACT foreground-transition pattern `useWorkoutSchedule.ts`'s own
+  // `reloadAfterCompletion` already uses for the same cross-device-staleness
+  // reason — no new listener kind, no polling, one bounded
+  // `loadActiveWorkoutProgram` read per real foreground transition. Because
+  // `activeProgram` (AppShell) is `useWorkoutSchedule`'s own reload
+  // dependency, a plan that changed here cascades into a schedule reload
+  // too, without a second foreground listener.
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const previousState = appStateRef.current;
+      appStateRef.current = nextState;
+      if (nextState === 'active' && previousState !== 'active') void reload();
+    });
+    return () => subscription.remove();
+  }, [reload]);
 
   const generate = useCallback(async (): Promise<PrescriptionResult> => {
     if (!user || !questionnaire) {
