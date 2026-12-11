@@ -30,6 +30,12 @@ vi.mock('react-native', () => ({
 vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle' }));
 vi.mock('../../ui/Icon', () => ({ Icon: 'Icon' }));
+// Etapa 10 (B4.2) — `NuPanel`/`NuSheetHeader` now resolve their "Fechar"
+// accessibility label via i18n instead of a hardcoded string; this test
+// strips React down to bare hooks (see the `react` mock above) with no
+// real provider tree, so `useTranslation` needs its own lightweight stub,
+// same as every other external dependency already mocked in this file.
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 type Node = React.ReactElement<Record<string, unknown>>;
 function nodes(tree: unknown): Node[] {

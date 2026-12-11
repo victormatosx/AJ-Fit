@@ -5,15 +5,15 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import { nutrientsForGrams, roundNutritionValues } from '../nutrition/catalog/math';
+import { nutrientsForGrams, rescaleLoggedNutrition, roundNutritionValues } from '../nutrition/catalog/math';
 import { deviceTimeZone, todayLocalDate } from '../nutrition/ui/localDate';
 import { emptyTotals, sumItemTotals } from '../nutrition/ui/diaryModel';
 import { loadCatalogFood, loadCustomFood } from './nutritionFoods';
 import { loadFoodLogEntry } from './foodLogCatalog';
 import { loadNutritionRecipe, calculateStoredRecipeBreakdown } from './nutritionRecipes';
 import type {
-  NutritionDailyLog, NutritionFoodNutritionValues, NutritionLoggedFoodItem, NutritionLoggedFoodSource,
-  NutritionLoggedMeal, NutritionMealSlot, NutritionTotals,
+  NutritionCatalogLoggedFoodItem, NutritionDailyLog, NutritionFoodNutritionValues, NutritionLoggedFoodItem,
+  NutritionLoggedFoodSource, NutritionLoggedMeal, NutritionMealSlot, NutritionTotals,
 } from '../types/nutrition';
 
 export type NutritionDailyLogDoc = NutritionDailyLog<Timestamp>;
@@ -222,6 +222,7 @@ export async function resolveAuthoritativeFoodNutrition(
   return { name: recipe.name, nutritionPer100g: per100g };
 }
 
+/** Used only to CREATE a new item — resolves the live, authoritative source. Editing an existing item's quantity must never call this; see `rescaleExistingItem` below. */
 async function buildLoggedItem(
   uid: string, source: Exclude<NutritionLoggedFoodSource, 'plan_snapshot'>, foodId: string, grams: number, id?: string,
 ): Promise<LoggedItemDoc> {
@@ -231,7 +232,30 @@ async function buildLoggedItem(
     id: id ?? newItemId(), foodId, grams, source,
     snapshot: { name, kcal: rounded.kcal, proteinG: rounded.proteinG, carbsG: rounded.carbsG, fatG: rounded.fatG,
       ...(rounded.fiberG != null ? { fiberG: rounded.fiberG } : {}) },
+    snapshotPer100g: { kcal: nutritionPer100g.kcal, proteinG: nutritionPer100g.proteinG, carbsG: nutritionPer100g.carbsG, fatG: nutritionPer100g.fatG,
+      ...(nutritionPer100g.fiberG != null ? { fiberG: nutritionPer100g.fiberG } : {}) },
     loggedAt: Timestamp.now(),
+  };
+}
+
+/**
+ * Used only to EDIT an existing item's quantity — rescales from the item's
+ * OWN frozen `snapshot`/`snapshotPer100g`, never from `foodId`'s current
+ * document. Pure and synchronous (no Firestore read), so it is safe to call
+ * from inside `replaceMealItemsOnMeal`'s retry loop. A legacy item (logged
+ * before `snapshotPer100g` existed) is upgraded in place: its basis is
+ * derived once from the stored amount and persisted on the returned item,
+ * so no separate migration is ever required.
+ */
+function rescaleExistingItem(existing: NutritionCatalogLoggedFoodItem<Timestamp>, grams: number): LoggedItemDoc {
+  const { name, ...amount } = existing.snapshot;
+  const { amount: rescaled, per100g } = rescaleLoggedNutrition({ amount, grams: existing.grams, per100g: existing.snapshotPer100g }, grams);
+  return {
+    ...existing, grams,
+    snapshot: { name, kcal: rescaled.kcal, proteinG: rescaled.proteinG, carbsG: rescaled.carbsG, fatG: rescaled.fatG,
+      ...(rescaled.fiberG != null ? { fiberG: rescaled.fiberG } : {}) },
+    snapshotPer100g: { kcal: per100g.kcal, proteinG: per100g.proteinG, carbsG: per100g.carbsG, fatG: per100g.fatG,
+      ...(per100g.fiberG != null ? { fiberG: per100g.fiberG } : {}) },
   };
 }
 
@@ -378,17 +402,22 @@ export async function updateDiaryEntryGrams(
       return sendDiaryCommand(uid, { action: 'edit', localDate, timezone: deviceTimeZone(), slot, itemId, quantity: grams, expectedRevision: snap.data().revision ?? 0 });
     }
     if (source === 'plan_snapshot') throw new Error('DIARY_PROTOCOL_REQUIRED');
-    const item = await buildLoggedItem(uid, source, foodId, grams, itemId);
     let originalIdentity: string | undefined;
     await replaceMealItemsOnMeal(uid, localDate, slot, (oldItems) => {
       const existing = oldItems.find((entry) => entry.id === itemId);
       if (!existing) throw new Error('DIARY_ITEM_NOT_FOUND');
+      if (existing.source === 'plan_snapshot') throw new Error('DIARY_PROTOCOL_REQUIRED');
       const identity = entryEditIdentity(existing);
       if (existing.source !== source || existing.foodId !== foodId
         || (originalIdentity !== undefined && originalIdentity !== identity)) {
         throw new Error('DIARY_ITEM_CHANGED');
       }
       originalIdentity = identity;
+      // Rescaled from `existing`'s OWN frozen basis — never re-resolves `foodId`'s
+      // current document, so this can never retroactively change a past log and
+      // never fails merely because the source was edited/deleted since (diary
+      // integrity audit §1/§2/§5).
+      const item = rescaleExistingItem(existing, grams);
       return oldItems.map((entry) => entry.id === itemId ? item : entry);
     });
   });

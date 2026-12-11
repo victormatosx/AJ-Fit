@@ -8,7 +8,7 @@ import { NUTRITION_MEAL_SLOTS, type NutritionLoggedFoodItem, type NutritionLogge
   type NutritionMealOption, type NutritionMealSlot, type NutritionPlanSnapshotBase,
   type NutritionPlanSnapshotReference, type NutritionTotals, type NutritionFoodNutritionValues,
   type NutritionRecipe } from '../shared/types/nutrition';
-import { calculateRecipeBreakdown, nutrientsForGrams, roundNutrition, roundNutritionValues, validateNutritionValues } from '../shared/nutrition/catalog/math';
+import { calculateRecipeBreakdown, MAX_RECIPE_INGREDIENTS, nutrientsForGrams, rescaleLoggedNutrition, roundNutrition, roundNutritionValues, validateNutritionValues } from '../shared/nutrition/catalog/math';
 import { DIARY_MAX_ITEMS_PER_DAY, DIARY_MAX_ITEMS_PER_MEAL, DIARY_NUTRIENTS,
   planSnapshotNutrition, validatePlanSnapshotBase } from '../shared/nutrition/diary/snapshot';
 import { NUTRITION_ACTIVITY_SCHEMA_VERSION, STREAK_NUTRITION_DAYS_COLLECTION,
@@ -80,8 +80,15 @@ function validateStored(item: Item): void {
       const n = planSnapshotNutrition(item.base, item.quantity);
       if (item.unit !== item.base.unit || item.snapshot.name !== item.base.name || item.preparationNote !== item.base.preparationNote || !sameTotals(item.snapshot, n)) fail('DIARY_INCONSISTENT');
     } catch { fail('DIARY_INCONSISTENT'); }
-  } else if (!['catalog_food', 'food_log_catalog', 'custom_food', 'recipe'].includes(item.source)
-    || !id(item.foodId) || !Number.isFinite(item.grams) || item.grams <= 0) fail('DIARY_INCONSISTENT');
+  } else {
+    if (!['catalog_food', 'food_log_catalog', 'custom_food', 'recipe'].includes(item.source)
+      || !id(item.foodId) || !Number.isFinite(item.grams) || item.grams <= 0) fail('DIARY_INCONSISTENT');
+    // Absent on every item logged before this field existed (legacy) — only
+    // validated, never required, so a legacy item stays a valid stored record.
+    if (item.snapshotPer100g !== undefined) {
+      try { validateNutritionValues(item.snapshotPer100g); } catch { fail('DIARY_INCONSISTENT'); }
+    }
+  }
 }
 async function manualNutrition(tx: Transaction, db: Firestore, uid: string,
   source: Exclude<NutritionLoggedFoodSource, 'plan_snapshot'>, foodId: string): Promise<{ name: string; nutritionPer100g: NutritionFoodNutritionValues }> {
@@ -94,7 +101,7 @@ async function manualNutrition(tx: Transaction, db: Firestore, uid: string,
   if (source === 'food_log_catalog' && food!.status !== 'active') fail('DIARY_FOOD_NOT_FOUND');
   if (source !== 'recipe') { validateNutritionValues(food!.nutritionPer100g); return { name: food!.name, nutritionPer100g: food!.nutritionPer100g }; }
   const recipe = food as NutritionRecipe;
-  if (!Array.isArray(recipe.ingredients) || recipe.ingredients.length < 1 || recipe.ingredients.length > 6) fail('DIARY_INVALID_RECIPE');
+  if (!Array.isArray(recipe.ingredients) || recipe.ingredients.length < 1 || recipe.ingredients.length > MAX_RECIPE_INGREDIENTS) fail('DIARY_INVALID_RECIPE');
   const values = new Map<string, NutritionFoodNutritionValues>();
   for (const ingredient of recipe.ingredients) {
     if (typeof ingredient.foodId !== 'string' || !/^(nf_|flc_|custom_)/.test(ingredient.foodId)) fail('DIARY_INVALID_RECIPE');
@@ -198,7 +205,13 @@ export async function mutateNutritionDiaryV1Handler(request: CallableRequest, db
       const n = roundNutritionValues(nutrientsForGrams(food.nutritionPer100g, d.quantity!));
       const itemId = `di_${hash(d.requestId).slice(0, 40)}`; itemIds = [itemId];
       current.push({ id: itemId, source: d.source!, foodId: d.foodId!, grams: d.quantity!,
-        snapshot: { name: food.name, kcal: n.kcal, proteinG: n.proteinG, carbsG: n.carbsG, fatG: n.fatG, ...(n.fiberG != null ? { fiberG: n.fiberG } : {}) }, loggedAt: now, revision: 0, activityLocalDate });
+        snapshot: { name: food.name, kcal: n.kcal, proteinG: n.proteinG, carbsG: n.carbsG, fatG: n.fatG, ...(n.fiberG != null ? { fiberG: n.fiberG } : {}) },
+        // Frozen basis for any FUTURE edit of this item (see the `edit` branch
+        // below) — never re-read here, this IS the authoritative value this
+        // add just resolved.
+        snapshotPer100g: { kcal: food.nutritionPer100g.kcal, proteinG: food.nutritionPer100g.proteinG, carbsG: food.nutritionPer100g.carbsG,
+          fatG: food.nutritionPer100g.fatG, ...(food.nutritionPer100g.fiberG != null ? { fiberG: food.nutritionPer100g.fiberG } : {}) },
+        loggedAt: now, revision: 0, activityLocalDate });
     } else {
       const index = current.findIndex(x => x.id === d.itemId);
       if (index < 0) fail('DIARY_ITEM_NOT_FOUND');
@@ -214,10 +227,25 @@ export async function mutateNutritionDiaryV1Handler(request: CallableRequest, db
           try { nutrition = planSnapshotNutrition(item.base, d.quantity!); } catch { fail('DIARY_INVALID_QUANTITY'); }
           current[index] = { ...item, quantity: d.quantity!, snapshot: { name: item.base.name, ...nutrition! }, revision: (item.revision ?? 0) + 1 };
         } else {
-          const food = await manualNutrition(tx, db, uid, item.source, item.foodId);
-          const n = roundNutritionValues(nutrientsForGrams(food.nutritionPer100g, d.quantity!));
-          current[index] = { ...item, grams: d.quantity!, snapshot: { name: food.name, kcal: n.kcal, proteinG: n.proteinG,
-            carbsG: n.carbsG, fatG: n.fatG, ...(n.fiberG != null ? { fiberG: n.fiberG } : {}) }, revision: (item.revision ?? 0) + 1 };
+          // Rescaled from THIS item's own frozen `snapshot`/`snapshotPer100g` —
+          // never re-reads `nutritionFoods`/`nutritionRecipes`/`foodLogCatalog`.
+          // Editing quantity can therefore never retroactively change what a
+          // past log represents, never fails merely because the source was
+          // since edited/deleted, and never compounds rounding drift across
+          // repeated edits (diary integrity audit §1/§2/§5). A legacy item
+          // (logged before `snapshotPer100g` existed) is upgraded in place —
+          // no separate migration is ever needed.
+          const { name, ...amount } = item.snapshot;
+          let rescaled: { amount: NutritionFoodNutritionValues; per100g: NutritionFoodNutritionValues };
+          try { rescaled = rescaleLoggedNutrition({ amount, grams: item.grams, per100g: item.snapshotPer100g }, d.quantity!); }
+          catch { fail('DIARY_INCONSISTENT'); }
+          current[index] = { ...item, grams: d.quantity!, revision: (item.revision ?? 0) + 1,
+            snapshot: { name, kcal: rescaled!.amount.kcal, proteinG: rescaled!.amount.proteinG,
+              carbsG: rescaled!.amount.carbsG, fatG: rescaled!.amount.fatG,
+              ...(rescaled!.amount.fiberG != null ? { fiberG: rescaled!.amount.fiberG } : {}) },
+            snapshotPer100g: { kcal: rescaled!.per100g.kcal, proteinG: rescaled!.per100g.proteinG,
+              carbsG: rescaled!.per100g.carbsG, fatG: rescaled!.per100g.fatG,
+              ...(rescaled!.per100g.fiberG != null ? { fiberG: rescaled!.per100g.fiberG } : {}) } };
         }
       }
     }

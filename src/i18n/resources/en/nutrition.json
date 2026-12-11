@@ -1,4 +1,8 @@
 {
+  "stepper": {
+    "decrease": "Decrease",
+    "increase": "Increase"
+  },
   "mealSlots": {
     "breakfast": "Breakfast",
     "morning_snack": "Morning snack",
@@ -78,10 +82,8 @@
       "customFood": "Create food",
       "recipeDescription": "Save your recipes to use whenever you like.",
       "recipe": "Create recipe",
-      "favoritesDescription": "Access your favorite foods and recipes.",
-      "favorites": "My favorites",
-      "savedMealsDescription": "View meals you saved to use again.",
-      "savedMeals": "Saved meals",
+      "libraryDescription": "View and manage your foods, recipes and saved meals.",
+      "library": "My Library",
       "historyDescription": "Access your previous meal plans.",
       "history": "Plan history"
     },
@@ -460,10 +462,17 @@
     "selectionLimit": "You can select up to {{count}} foods. Remove one to add another.",
     "selectedCount_one": "{{count}} selected",
     "selectedCount_other": "{{count}} selected",
-    "clearAll": "Clear all"
+    "clearAll": "Clear all",
+    "recentAndFrequent": "Recent and frequent",
+    "mine": "My foods",
+    "myRecipes": "My recipes",
+    "favorites": "Favorites",
+    "suggestionUnavailable": "This food is no longer available."
   },
   "customFood": {
     "title": "Create food",
+    "editTitle": "Edit food",
+    "editAffectsRecipesGeneric": "If this food is used in any of your recipes, their nutrition will be recalculated with the new values. Meals you've already logged are not affected.",
     "name": "Food name",
     "namePlaceholder": "E.g.: Homemade tapioca",
     "per100g": "Values per 100 g",
@@ -473,9 +482,11 @@
     "fat": "Fat (g)",
     "fiber": "Fiber (g) — optional",
     "save": "Save food",
+    "saveEdit": "Save changes",
     "errors": {
       "name": "Enter a name.",
-      "number": "Enter a valid number (0 or greater)."
+      "number": "Enter a valid number (0 or greater).",
+      "save": "We couldn't save right now. Please try again."
     }
   },
   "recipe": {
@@ -483,6 +494,8 @@
     "yieldTitle": "Yield",
     "ingredientQuantity": "Quantity",
     "title": "Create recipe",
+    "editTitle": "Edit recipe",
+    "saveEdit": "Save changes",
     "subtitle": "Add a homemade recipe to use in your meal plan.",
     "name": "Recipe name",
     "namePlaceholder": "Recipe name",
@@ -513,9 +526,13 @@
     "portionsHint": "How many servings did you have?",
     "save": "Save recipe",
     "empty": "Add at least one ingredient.",
+    "ingredientUnavailable": "Unavailable",
+    "unavailableIngredientsWarning": "One or more ingredients are no longer available. The values above exclude them — remove or replace them before saving.",
     "errors": {
       "name": "Enter a name.",
-      "ingredients": "Add at least one valid ingredient."
+      "ingredients": "Add at least one valid ingredient.",
+      "changed": "This recipe was changed since you opened it. Close and reopen to edit the latest version.",
+      "ingredientUnavailable": "One of the ingredients is no longer available. Remove or replace it before saving."
     }
   },
   "units": {
@@ -527,7 +544,6 @@
     "planEstimate": "Diet estimate",
     "editQuantity": "Edit quantity",
     "operationFailed": "Unable to save. Check your connection and try again. Update the app if this account uses the new diary.",
-
     "addError": "Could not add the food. Please try again.",
     "remaining": "{{value}} kcal remaining",
     "overGoal": "Over goal: {{value}} kcal",
@@ -584,6 +600,37 @@
     "unavailableName": "Unavailable food",
     "updateErrorTitle": "Couldn't update favorite",
     "updateErrorBody": "Your favorite was restored to its previous state. Try again."
+  },
+  "library": {
+    "title": "My Library",
+    "tabMeals": "Meals",
+    "filterAll": "All",
+    "filterMine": "Created by me",
+    "filterFavorites": "Favorites",
+    "searchEmpty": "No results for your search.",
+    "loadError": "Couldn't load your library right now.",
+    "emptyFoodsAll": "You don't have any foods here yet.",
+    "emptyFoodsAllBody": "Create a custom food or favorite foods in search to see them here.",
+    "emptyFoodsMine": "You haven't created any foods yet.",
+    "emptyFoodsMineBody": "Create a custom food to use it in recipes and meals.",
+    "emptyRecipesMine": "You don't have any recipes here yet.",
+    "emptyRecipesMineBody": "Create your first recipe to calculate its nutrition automatically.",
+    "itemMenu": "More options",
+    "edit": "Edit",
+    "delete": "Delete",
+    "deleteFoodConfirmTitle": "Delete this food?",
+    "deleteFoodConfirmBody": "This cannot be undone. Meals you've already logged are not affected.",
+    "deleteRecipeConfirmTitle": "Delete this recipe?",
+    "deleteRecipeConfirmBody": "This cannot be undone. Meals you've already logged are not affected.",
+    "deleteBlockedTitle": "Can't delete this",
+    "deleteBlockedBody_one": "This food is used in {{count}} recipe. Remove it from the recipe or edit it before deleting.",
+    "deleteBlockedBody_other": "This food is used in {{count}} recipes. Remove it from those recipes or edit them before deleting.",
+    "deleteBlockedOpenRecipe": "Open to edit",
+    "deleteError": "Couldn't delete right now. Try again.",
+    "deleteFoodSuccess": "Food deleted.",
+    "deleteRecipeSuccess": "Recipe deleted.",
+    "partialLoadError": "Part of the list may be incomplete. Tap to retry.",
+    "close": "Close"
   },
   "history": {
     "title": "Plan history",

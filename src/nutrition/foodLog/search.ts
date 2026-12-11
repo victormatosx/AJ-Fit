@@ -1,6 +1,8 @@
-import type { FoodLogEntry } from '../../types/nutrition';
 import { normalizeSearchText } from './normalize';
 import { expandSynonyms } from './aliases';
+
+/** Minimal shape `matchesRefineWords` needs — satisfied by `FoodLogEntry` and `NutritionFood` alike (etapa 8: reused by the generation catalog too). */
+interface LexicalEntry { name: string; aliases: readonly string[] }
 
 /**
  * Portuguese stopwords common in multi-word food queries ("peito DE
@@ -54,7 +56,7 @@ export function buildFoodLogSearchPlan(text: string): FoodLogSearchPlan {
  * C3), so "frango com mussarela" still matches a food whose stored name
  * only contains "muçarela".
  */
-export function matchesRefineWords<TTimestamp>(food: FoodLogEntry<TTimestamp>, refineWords: readonly string[]): boolean {
+export function matchesRefineWords(food: LexicalEntry, refineWords: readonly string[]): boolean {
   if (refineWords.length === 0) return true;
   const haystacks = [normalizeSearchText(food.name), ...food.aliases.map((alias) => normalizeSearchText(alias))];
   return refineWords.every((word) => expandSynonyms(word).some((variant) => haystacks.some((haystack) => haystack.includes(variant))));

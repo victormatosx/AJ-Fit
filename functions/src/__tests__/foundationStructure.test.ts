@@ -122,8 +122,11 @@ describe('Photo Vault backend foundation — Phase 3 structural guarantees', () 
       'cleanupSupportV2',
       'completeWorkoutCardio',
       'confirmCommercialGate',
+      'createNutritionRecipeV1',
       'createSupportCase',
       'createVault',
+      'deleteCustomFoodV1',
+      'deleteNutritionRecipeV1',
       'dispatchTestNotification',
       'evaluateDailyWorkoutNotifications',
       'externalWorkoutAction',
@@ -162,6 +165,7 @@ describe('Photo Vault backend foundation — Phase 3 structural guarantees', () 
       'searchExternalFoodFatSecret',
       'sendSupportChatMessage',
       'syncPushDevice',
+      'updateNutritionRecipeV1',
       'validatePromoCode',
     ]);
   });

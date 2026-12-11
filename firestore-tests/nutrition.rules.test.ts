@@ -129,23 +129,92 @@ describe('Nutrition Rules', () => {
     await assertFails(deleteDoc(item('alice', '2026-10-08', 'lunch', 'item1', 'mallory')));
     await assertSucceeds(deleteDoc(item('alice', '2026-10-08', 'breakfast', 'breakfast-item')));
     await assertSucceeds(deleteDoc(meal('alice', '2026-10-08', 'breakfast')));
+    // Auditoria de integridade referencial (2026-12): `nutritionRecipes` nega
+    // TODA escrita direta do cliente, inclusive do próprio proprietário —
+    // criar/editar/excluir uma receita só acontece via Cloud Function
+    // (`createNutritionRecipeV1`/`updateNutritionRecipeV1`/
+    // `deleteNutritionRecipeV1`), que usa o Admin SDK e ignora estas Rules.
     const recipe = doc(db('alice'), path('alice', 'nutritionRecipes', 'r1'));
-    await assertSucceeds(setDoc(recipe, { id: 'r1', name: 'Rice', ingredients: [{ foodId: 'rice', grams: 100 }], createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
-    const longId = 'r'.repeat(121);
-    await assertFails(setDoc(doc(db('alice'), path('alice', 'nutritionRecipes', longId)), { id: longId, name: 'Rice', ingredients: [{ foodId: 'rice', grams: 100 }], createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
-    await assertSucceeds(updateDoc(recipe, { name: 'Cooked rice', updatedAt: serverTimestamp() }));
-    await assertFails(updateDoc(recipe, { calculatedNutrition: totals(), updatedAt: serverTimestamp() }));
-    const food = doc(db('alice'), path('alice', 'nutritionFoods', 'f1'));
-    await assertSucceeds(setDoc(food, { id: 'f1', name: 'Rice', nutritionPer100g: { kcal: 100, proteinG: 2, carbsG: 20, fatG: 1 }, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
-    await assertSucceeds(updateDoc(food, { name: 'White rice', updatedAt: serverTimestamp() }));
-    await assertFails(updateDoc(food, { generationStatus: 'approved', updatedAt: serverTimestamp() }));
+    await assertFails(setDoc(recipe, { id: 'r1', name: 'Rice', ingredients: [{ foodId: 'rice', grams: 100 }], createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), path('alice', 'nutritionRecipes', 'r1')),
+      { id: 'r1', name: 'Rice', ingredients: [{ foodId: 'rice', grams: 100 }], createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(recipe, { name: 'Cooked rice', updatedAt: serverTimestamp() }));
+    await assertFails(deleteDoc(recipe));
+    // Even a non-owner's attempt is denied the same way (read remains owner-only too).
     await assertFails(getDoc(doc(db('mallory'), path('alice', 'nutritionFoods', 'f1'))));
     await assertFails(getDoc(doc(db('mallory'), path('alice', 'nutritionDailyLogs', '2026-10-08'))));
     await assertFails(setDoc(doc(db('mallory'), path('alice', 'nutritionRecipes', 'r2')), { id: 'r2' }));
     await assertFails(updateDoc(doc(db('mallory'), path('alice', 'nutritionRecipes', 'r1')), { name: 'Tampered' }));
     await assertFails(deleteDoc(doc(db('mallory'), path('alice', 'nutritionRecipes', 'r1'))));
-    await assertSucceeds(deleteDoc(recipe));
-    await assertSucceeds(deleteDoc(food));
+    // `nutritionFoods` create/update stay direct (no cross-document integrity
+    // implication) — only `delete` moved to `deleteCustomFoodV1`.
+    const food = doc(db('alice'), path('alice', 'nutritionFoods', 'f1'));
+    await assertSucceeds(setDoc(food, { id: 'f1', name: 'Rice', nutritionPer100g: { kcal: 100, proteinG: 2, carbsG: 20, fatG: 1 }, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(food, { name: 'White rice', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(food, { generationStatus: 'approved', updatedAt: serverTimestamp() }));
+    await assertFails(deleteDoc(food));
+  });
+
+  it('etapa 6 (auditoria 2026-12) — nutritionFoods never accepts a client-written recipeReferenceCount; the field no longer exists in the schema', async () => {
+    const food = doc(db('alice'), path('alice', 'nutritionFoods', 'f-count'));
+    await assertSucceeds(setDoc(food, { id: 'f-count', name: 'Rice', nutritionPer100g: { kcal: 100, proteinG: 2, carbsG: 20, fatG: 1 }, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(food, { recipeReferenceCount: 1 }));
+    await assertFails(updateDoc(food, { recipeReferenceCount: 0, name: 'Rice (white)', updatedAt: serverTimestamp() }));
+    // A normal food-info edit continues to work exactly as before.
+    await assertSucceeds(updateDoc(food, { name: 'Rice (white)', updatedAt: serverTimestamp() }));
+    // Deletion is denied unconditionally now — `deleteCustomFoodV1` (Admin SDK) is the only path,
+    // whether or not the food is actually referenced by any recipe.
+    await assertFails(deleteDoc(food));
+  });
+
+  it('etapa 6 (auditoria 2026-12) — nutritionRecipes denies create/update/delete unconditionally, even for a document the owner just wrote via withSecurityRulesDisabled (simulating the Cloud Function)', async () => {
+    const recipe = doc(db('alice'), path('alice', 'nutritionRecipes', 'r-server-written'));
+    await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), path('alice', 'nutritionRecipes', 'r-server-written')),
+      { id: 'r-server-written', name: 'Receita', ingredients: [{ foodId: 'rice', grams: 100 }], createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+    // The owner can still READ it (the UI's listing/detail views are unaffected)...
+    await assertSucceeds(getDoc(recipe));
+    // ...but can never write to it directly, by any shape — old client, new client, or a forged
+    // `countersApplied`/`calculatedNutrition` field. The ONLY legitimate path is the Cloud Function.
+    await assertFails(updateDoc(recipe, { name: 'Tampered', updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(recipe, { countersApplied: true, updatedAt: serverTimestamp() }));
+    await assertFails(updateDoc(recipe, { calculatedNutrition: totals(), updatedAt: serverTimestamp() }));
+    await assertFails(deleteDoc(recipe));
+    await assertFails(setDoc(doc(db('alice'), path('alice', 'nutritionRecipes', 'r-new')),
+      { id: 'r-new', name: 'Receita nova', ingredients: [{ foodId: 'rice', grams: 100 }], createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));
+  });
+
+  it('validates the optional snapshotPer100g basis — shape, bounds, and consistency with snapshot/grams', async () => {
+    const item = (itemId: string) => doc(db('alice'), `users/alice/nutritionDailyLogs/2026-10-08/meals/lunch/items/${itemId}`);
+    const basis = { kcal: 100, proteinG: 2, carbsG: 20, fatG: 1 }; // matches loggedItem()'s default snapshot exactly at grams:100
+    // Absent remains valid — every pre-existing item (written before this field existed) stays untouched.
+    await assertSucceeds(setDoc(item('no-basis'), loggedItem({ id: 'no-basis' })));
+    // Present and exactly consistent (snapshot == per100g * grams/100) succeeds.
+    await assertSucceeds(setDoc(item('consistent'), loggedItem({ id: 'consistent', snapshotPer100g: basis })));
+    // Present and consistent at a different grams/scale also succeeds.
+    await assertSucceeds(setDoc(item('scaled'), loggedItem({ id: 'scaled', grams: 50,
+      snapshot: { name: 'Rice', kcal: 50, proteinG: 1, carbsG: 10, fatG: 0.5 }, snapshotPer100g: basis })));
+    // Within normal rounding tolerance (+-0.05, a 10x margin over roundNutrition's 0.01 quantum) still succeeds.
+    await assertSucceeds(setDoc(item('rounded'), loggedItem({ id: 'rounded', snapshotPer100g: { ...basis, kcal: 100.04 } })));
+    // Malformed basis shape/bounds rejected, same checks as the existing snapshot validator.
+    await assertFails(setDoc(item('bad-shape'), loggedItem({ id: 'bad-shape', snapshotPer100g: { ...basis, extra: 1 } })));
+    await assertFails(setDoc(item('bad-range'), loggedItem({ id: 'bad-range', snapshotPer100g: { ...basis, kcal: -1 } })));
+    // Just outside the rounding tolerance is rejected...
+    await assertFails(setDoc(item('just-outside-tolerance'), loggedItem({ id: 'just-outside-tolerance', snapshotPer100g: { ...basis, kcal: 100.2 } })));
+    // ...and a grossly inconsistent (tampered or corrupted) basis is rejected too — this is a
+    // MATHEMATICAL consistency check, never a nutritional-authority one: Rules cannot know
+    // whether 100 kcal/100g is true for "Rice", only that this snapshot does not match this
+    // basis times these grams by any plausible rounding.
+    await assertFails(setDoc(item('tampered'), loggedItem({ id: 'tampered', snapshotPer100g: { kcal: 99999, proteinG: 2, carbsG: 20, fatG: 1 } })));
+    // fiberG presence must agree between snapshot and basis (both present or both absent).
+    await assertFails(setDoc(item('fiber-mismatch'), loggedItem({ id: 'fiber-mismatch',
+      snapshot: { name: 'Rice', kcal: 100, proteinG: 2, carbsG: 20, fatG: 1, fiberG: 2 }, snapshotPer100g: basis })));
+    await assertSucceeds(setDoc(item('fiber-match'), loggedItem({ id: 'fiber-match',
+      snapshot: { name: 'Rice', kcal: 100, proteinG: 2, carbsG: 20, fatG: 1, fiberG: 2 }, snapshotPer100g: { ...basis, fiberG: 2 } })));
+    // Overwriting (the real edit pattern — items are always `.set()`, never `.update()`) is
+    // governed by the exact same validator, both ways.
+    await assertSucceeds(setDoc(item('consistent'), loggedItem({ id: 'consistent', grams: 25,
+      snapshot: { name: 'Rice', kcal: 25, proteinG: 0.5, carbsG: 5, fatG: 0.25 }, snapshotPer100g: basis })));
+    await assertFails(setDoc(item('consistent'), loggedItem({ id: 'consistent', snapshotPer100g: { kcal: 1, proteinG: 1, carbsG: 1, fatG: 1 } })));
   });
 
   it('enforces the itemsRevision optimistic-concurrency counter on meal docs (production audit P2-01 fix)', async () => {
@@ -183,46 +252,13 @@ describe('Nutrition Rules', () => {
     await assertSucceeds(setDoc(meal('supper'), { slot: 'supper', totals: totals(), itemsRevision: 1000000000 }));
   });
 
-  it('accepts a recipe\'s optional finalWeightG/servings within range and rejects invalid ones', async () => {
-    const recipeRef = (id: string) => doc(db('alice'), path('alice', 'nutritionRecipes', id));
-    await assertSucceeds(setDoc(recipeRef('r-fw1'), {
-      id: 'r-fw1', name: 'Soup', ingredients: [{ foodId: 'rice', grams: 300 }],
-      finalWeightG: 250, servings: 2, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-    await assertSucceeds(updateDoc(recipeRef('r-fw1'), { finalWeightG: 260, servings: 3, updatedAt: serverTimestamp() }));
-    // Clearing both back out (recipe with no finalWeightG/servings) must still be a valid shape.
-    await assertSucceeds(updateDoc(recipeRef('r-fw1'), {
-      finalWeightG: deleteField(), servings: deleteField(), updatedAt: serverTimestamp(),
-    }));
-
-    await assertFails(setDoc(recipeRef('r-fw2'), {
-      id: 'r-fw2', name: 'Soup', ingredients: [{ foodId: 'rice', grams: 300 }],
-      finalWeightG: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-    await assertFails(setDoc(recipeRef('r-fw3'), {
-      id: 'r-fw3', name: 'Soup', ingredients: [{ foodId: 'rice', grams: 300 }],
-      finalWeightG: 10001, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-    await assertFails(setDoc(recipeRef('r-fw4'), {
-      id: 'r-fw4', name: 'Soup', ingredients: [{ foodId: 'rice', grams: 300 }],
-      servings: 0, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-    await assertFails(setDoc(recipeRef('r-fw5'), {
-      id: 'r-fw5', name: 'Soup', ingredients: [{ foodId: 'rice', grams: 300 }],
-      servings: 2.5, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-    await assertFails(setDoc(recipeRef('r-fw6'), {
-      id: 'r-fw6', name: 'Soup', ingredients: [{ foodId: 'rice', grams: 300 }],
-      servings: 101, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-    // Not an allow-listed field at all.
-    await assertFails(setDoc(recipeRef('r-fw7'), {
-      id: 'r-fw7', name: 'Soup', ingredients: [{ foodId: 'rice', grams: 300 }],
-      caloriesPerGram: 1, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-    }));
-
-    await assertSucceeds(deleteDoc(recipeRef('r-fw1')));
-  });
+  // Etapa 6 (auditoria 2026-12): `finalWeightG`/`servings` bounds validation
+  // moved from these Rules into `createNutritionRecipeV1Handler`'s
+  // `parseRecipeInput` (`functions/src/nutrition/library/recipes.ts`) —
+  // Rules now deny EVERY direct client write to `nutritionRecipes`
+  // regardless of shape, so there is nothing left to validate here. See
+  // `functions/src/nutrition/library/__tests__/recipesAndFoods.integration.test.ts`
+  // for the equivalent coverage against the real handler.
 
   it('writes a full day (6 meals x 6 items each) one item doc at a time without exceeding the Rules expression budget', async () => {
     const allSlots = ['breakfast', 'morning_snack', 'lunch', 'afternoon_snack', 'dinner', 'supper'] as const;
@@ -366,7 +402,7 @@ describe('Nutrition Rules', () => {
     await assertFails(setDoc(doc(db('alice'), 'nutritionRateLimits/limit'), {}));
   });
 
-  it('searches approved global foods by PT-BR name/alias with bounded cursor pages', async () => {
+  it('searches approved global foods by PT-BR name/alias, ranked (etapa 8 reuses the logging catalog\'s anchor+refine+rank search, never generationStatus)', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       for (const [id, status] of [['a', 'approved'], ['b', 'approved'], ['c', 'pending_review']] as const) {
         await setDoc(doc(ctx.firestore(), 'nutritionFoods', id), {
@@ -375,19 +411,51 @@ describe('Nutrition Rules', () => {
         });
       }
     });
-    const first = await searchNutritionCatalog('aíp', { pageSize: 1, firestore: db('alice') as unknown as Firestore });
-    expect(first.foods.map((food) => food.name)).toEqual(['Mandioca']);
-    expect(first.nextCursor).toBe('a');
-    const second = await searchNutritionCatalog('aíp', { pageSize: 1, cursor: first.nextCursor!, firestore: db('alice') as unknown as Firestore });
-    expect(second.foods.map((food) => food.id)).toEqual(['b']);
-    expect(second.nextCursor).toBe('b');
-    const third = await searchNutritionCatalog('aíp', { pageSize: 1, cursor: second.nextCursor!, firestore: db('alice') as unknown as Firestore });
-    expect(third.foods).toHaveLength(0);
+    // Etapa 8 — `searchNutritionCatalog` now fetches a candidate POOL (same
+    // shape `searchFoodLogCatalog` already uses) instead of a single
+    // Firestore-level page, then ranks/slices client-side. With both
+    // matching docs ('a','b', 'c' excluded by generationStatus) fitting
+    // inside that one pool fetch, `nextCursor` is `null` — there is no
+    // further RAW candidate to fetch — even though `pageSize: 1` only
+    // returns one of the two ranked results. This is the SAME accepted
+    // tradeoff already documented for the logging catalog's own cursor
+    // (walks the raw query, not the ranked/refined view); the dedicated
+    // "pool boundary" test below proves cursor continuation DOES work once
+    // the pool limit is actually hit.
+    const page = await searchNutritionCatalog('aíp', { pageSize: 1, firestore: db('alice') as unknown as Firestore });
+    expect(page.foods.map((food) => food.name)).toEqual(['Mandioca']);
+    expect(page.foods.map((food) => food.id)).toEqual(['a']);
+    expect(page.nextCursor).toBeNull();
+    // A pageSize large enough to cover the whole pool sees every approved match, never the pending_review one.
+    const full = await searchNutritionCatalog('aíp', { pageSize: 20, firestore: db('alice') as unknown as Firestore });
+    expect(full.foods.map((food) => food.id).sort()).toEqual(['a', 'b']);
     await assertFails(setDoc(doc(db('alice'), 'nutritionFoods/a'), { generationStatus: 'approved' }));
     await env.withSecurityRulesDisabled(async (ctx) => setDoc(doc(ctx.firestore(), 'accountDeletionLocks/alice'), { status: 'REQUESTED' }));
     await assertFails(getDoc(doc(db('alice'), 'nutritionFoods/a')));
     await assertFails(getDoc(doc(db('alice'), 'nutritionCatalogMeta/current')));
     await assertFails(getDoc(doc(db('alice'), 'nutritionRolloutConfig/active')));
+  });
+
+  it('etapa 8 — searchNutritionCatalog cursor pagination correctly continues once the candidate pool limit is actually hit', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      // 41 approved docs sharing the same anchor term ('aip') — one more than
+      // the candidate pool size (40) — forces a real second Firestore fetch.
+      for (let i = 0; i < 41; i += 1) {
+        const id = `pool-${String(i).padStart(2, '0')}`;
+        await setDoc(doc(ctx.firestore(), 'nutritionFoods', id), {
+          id, name: `Aipim ${String(i).padStart(2, '0')}`, aliases: [], generationStatus: 'approved',
+          searchPrefixes: ['ai', 'aip', 'aipi', 'aipim'],
+        });
+      }
+    });
+    const first = await searchNutritionCatalog('aip', { pageSize: 20, firestore: db('alice') as unknown as Firestore });
+    expect(first.foods).toHaveLength(20);
+    expect(first.nextCursor).not.toBeNull();
+    const second = await searchNutritionCatalog('aip', { pageSize: 20, cursor: first.nextCursor!, firestore: db('alice') as unknown as Firestore });
+    expect(second.foods.length).toBeGreaterThan(0);
+    // No id appears on both pages — real pagination progress, not a repeated first page.
+    const firstIds = new Set(first.foods.map((food) => food.id));
+    expect(second.foods.every((food) => !firstIds.has(food.id))).toBe(true);
   });
 
   // Fase C2 — amplo catálogo de registro alimentar (`foodLogCatalog`),

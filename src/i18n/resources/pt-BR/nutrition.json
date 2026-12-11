@@ -1,4 +1,8 @@
 {
+  "stepper": {
+    "decrease": "Diminuir",
+    "increase": "Aumentar"
+  },
   "mealSlots": {
     "breakfast": "Café da manhã",
     "morning_snack": "Lanche da manhã",
@@ -78,10 +82,8 @@
       "customFood": "Criar alimento",
       "recipeDescription": "Salve suas receitas para usar sempre que quiser.",
       "recipe": "Criar receita",
-      "favoritesDescription": "Acesse seus alimentos e receitas favoritos.",
-      "favorites": "Meus favoritos",
-      "savedMealsDescription": "Veja as refeições que você salvou para usar novamente.",
-      "savedMeals": "Refeições salvas",
+      "libraryDescription": "Veja e gerencie seus alimentos, receitas e refeições salvas.",
+      "library": "Minha Biblioteca",
       "historyDescription": "Acesse seus planos de alimentação anteriores.",
       "history": "Histórico de planos"
     },
@@ -460,10 +462,17 @@
     "selectionLimit": "Você pode selecionar até {{count}} alimentos. Remova um para adicionar outro.",
     "selectedCount_one": "{{count}} selecionado",
     "selectedCount_other": "{{count}} selecionados",
-    "clearAll": "Limpar tudo"
+    "clearAll": "Limpar tudo",
+    "recentAndFrequent": "Recentes e frequentes",
+    "mine": "Meus alimentos",
+    "myRecipes": "Minhas receitas",
+    "favorites": "Favoritos",
+    "suggestionUnavailable": "Este alimento não está mais disponível."
   },
   "customFood": {
     "title": "Criar alimento",
+    "editTitle": "Editar alimento",
+    "editAffectsRecipesGeneric": "Se este alimento for usado em alguma das suas receitas, os valores nutricionais delas serão recalculados com os novos dados. Refeições já registradas no diário não são afetadas.",
     "name": "Nome do alimento",
     "namePlaceholder": "Ex.: Tapioca caseira",
     "per100g": "Valores por 100 g",
@@ -473,9 +482,11 @@
     "fat": "Gordura (g)",
     "fiber": "Fibra (g) — opcional",
     "save": "Salvar alimento",
+    "saveEdit": "Salvar alterações",
     "errors": {
       "name": "Informe um nome.",
-      "number": "Informe um número válido (0 ou maior)."
+      "number": "Informe um número válido (0 ou maior).",
+      "save": "Não foi possível salvar agora. Tente novamente."
     }
   },
   "recipe": {
@@ -483,6 +494,8 @@
     "yieldTitle": "Rendimento",
     "ingredientQuantity": "Quantidade",
     "title": "Criar receita",
+    "editTitle": "Editar receita",
+    "saveEdit": "Salvar alterações",
     "subtitle": "Adicione uma receita caseira para usar no seu plano alimentar.",
     "name": "Nome da receita",
     "namePlaceholder": "Nome da receita",
@@ -513,9 +526,13 @@
     "portionsHint": "Quantas porções você consumiu?",
     "save": "Salvar receita",
     "empty": "Adicione ao menos um ingrediente.",
+    "ingredientUnavailable": "Indisponível",
+    "unavailableIngredientsWarning": "Um ou mais ingredientes não estão mais disponíveis. Os valores acima não os incluem — remova-os ou substitua-os antes de salvar.",
     "errors": {
       "name": "Informe um nome.",
-      "ingredients": "Adicione ao menos um ingrediente válido."
+      "ingredients": "Adicione ao menos um ingrediente válido.",
+      "changed": "Esta receita foi alterada desde que você a abriu. Feche e abra novamente para editar a versão mais recente.",
+      "ingredientUnavailable": "Um dos ingredientes não está mais disponível. Remova-o ou substitua-o antes de salvar."
     }
   },
   "units": {
@@ -527,7 +544,6 @@
     "planEstimate": "Estimativa da dieta",
     "editQuantity": "Editar quantidade",
     "operationFailed": "Não foi possível salvar. Confira sua conexão e tente novamente. Se esta conta usa o novo diário, atualize o aplicativo.",
-
     "addError": "Não foi possível adicionar o alimento. Tente novamente.",
     "remaining": "Faltam {{value}} kcal",
     "overGoal": "Acima da meta: {{value}} kcal",
@@ -584,6 +600,37 @@
     "unavailableName": "Alimento indisponível",
     "updateErrorTitle": "Não foi possível atualizar",
     "updateErrorBody": "Seu favorito voltou ao estado anterior. Tente novamente."
+  },
+  "library": {
+    "title": "Minha Biblioteca",
+    "tabMeals": "Refeições",
+    "filterAll": "Todos",
+    "filterMine": "Criados por mim",
+    "filterFavorites": "Favoritos",
+    "searchEmpty": "Nenhum resultado para a busca.",
+    "loadError": "Não foi possível carregar sua biblioteca agora.",
+    "emptyFoodsAll": "Você ainda não tem alimentos aqui.",
+    "emptyFoodsAllBody": "Crie um alimento personalizado ou favorite alimentos na busca para vê-los aqui.",
+    "emptyFoodsMine": "Você ainda não criou nenhum alimento.",
+    "emptyFoodsMineBody": "Crie um alimento personalizado para usá-lo em receitas e refeições.",
+    "emptyRecipesMine": "Você ainda não tem receitas aqui.",
+    "emptyRecipesMineBody": "Crie sua primeira receita para calcular o valor nutricional automaticamente.",
+    "itemMenu": "Mais opções",
+    "edit": "Editar",
+    "delete": "Excluir",
+    "deleteFoodConfirmTitle": "Excluir este alimento?",
+    "deleteFoodConfirmBody": "Essa ação não pode ser desfeita. O histórico de refeições já registradas não será afetado.",
+    "deleteRecipeConfirmTitle": "Excluir esta receita?",
+    "deleteRecipeConfirmBody": "Essa ação não pode ser desfeita. O histórico de refeições já registradas não será afetado.",
+    "deleteBlockedTitle": "Não é possível excluir",
+    "deleteBlockedBody_one": "Este alimento é usado em {{count}} receita. Remova-o da receita ou edite-a antes de excluir.",
+    "deleteBlockedBody_other": "Este alimento é usado em {{count}} receitas. Remova-o das receitas ou edite-as antes de excluir.",
+    "deleteBlockedOpenRecipe": "Abrir para editar",
+    "deleteError": "Não foi possível excluir agora. Tente novamente.",
+    "deleteFoodSuccess": "Alimento excluído.",
+    "deleteRecipeSuccess": "Receita excluída.",
+    "partialLoadError": "Parte da lista pode estar incompleta. Toque para tentar de novo.",
+    "close": "Fechar"
   },
   "history": {
     "title": "Histórico de planos",

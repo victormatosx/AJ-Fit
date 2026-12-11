@@ -90,6 +90,7 @@ export function FoodQuantityModal({
             sub={preview ? `${Math.round(preview.kcal)} ${t('units.kcal')}` : null}
             onMinus={() => setGramsText(String(Math.max(0, Number(gramsText.replace(',', '.')) - 10)))}
             onPlus={() => setGramsText(String(Number(gramsText.replace(',', '.')) + 10))}
+            minusLabel={t('stepper.decrease')} plusLabel={t('stepper.increase')}
           />
           <TextInput
             value={gramsText} onChangeText={setGramsText} keyboardType="decimal-pad"

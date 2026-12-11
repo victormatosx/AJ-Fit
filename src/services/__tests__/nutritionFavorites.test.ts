@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  invalidateFavoriteRecipesCache,
+  loadFavoriteRecipes,
+  loadFavoriteRecipesCached,
   loadNutritionPreferences,
   toggleFavoriteFoodId,
   toggleFavoriteRecipeId,
 } from '../nutritionFavorites';
+import { calculateStoredRecipeBreakdown, loadNutritionRecipe } from '../nutritionRecipes';
 
 const fake = vi.hoisted(() => ({
   preferences: null as Record<string, unknown> | null,
@@ -97,5 +101,91 @@ describe('nutrition favorite ids', () => {
     expect(loaded?.favoriteFoodIds).toEqual(['custom_1']);
     expect(loaded?.favoriteRecipeIds).toEqual([]);
     expect(loaded?.favoriteMealOptions?.map((favorite) => favorite.id)).toEqual(['meal-favorite-1']);
+  });
+});
+
+describe('loadFavoriteRecipes — never silently hides an unavailable favorite recipe', () => {
+  const mockedLoadRecipe = vi.mocked(loadNutritionRecipe);
+  const mockedBreakdown = vi.mocked(calculateStoredRecipeBreakdown);
+
+  beforeEach(() => {
+    mockedLoadRecipe.mockReset();
+    mockedBreakdown.mockReset();
+  });
+
+  it('a recipe that resolves normally is returned available, with its breakdown', async () => {
+    mockedLoadRecipe.mockResolvedValue({ id: 'recipe_ok', name: 'Sopa', ingredients: [] } as never);
+    mockedBreakdown.mockResolvedValue({ total: {}, per100g: {} } as never);
+    const result = await loadFavoriteRecipes('user-1', ['recipe_ok']);
+    expect(result).toEqual([{ recipeId: 'recipe_ok', name: 'Sopa', breakdown: { total: {}, per100g: {} }, available: true }]);
+  });
+
+  it('a recipe document that no longer exists (deleted) is still returned — unavailable, with an empty name, never dropped', async () => {
+    mockedLoadRecipe.mockResolvedValue(null);
+    const result = await loadFavoriteRecipes('user-1', ['recipe_deleted']);
+    expect(result).toEqual([{ recipeId: 'recipe_deleted', name: '', breakdown: null, available: false }]);
+    expect(mockedBreakdown).not.toHaveBeenCalled();
+  });
+
+  it('a recipe whose breakdown fails to resolve (e.g. a deprecated catalog ingredient) is still returned — unavailable, but keeps its real name, never dropped', async () => {
+    mockedLoadRecipe.mockResolvedValue({ id: 'recipe_broken', name: 'Receita antiga', ingredients: [] } as never);
+    mockedBreakdown.mockRejectedValue(new Error('UNKNOWN_RECIPE_FOOD_NAMESPACE:flc_gone'));
+    const result = await loadFavoriteRecipes('user-1', ['recipe_broken']);
+    expect(result).toEqual([{ recipeId: 'recipe_broken', name: 'Receita antiga', breakdown: null, available: false }]);
+  });
+
+  it('a mix of available and unavailable favorites preserves every id, in order, none dropped', async () => {
+    mockedLoadRecipe.mockImplementation(async (_uid, recipeId) => (recipeId === 'recipe_gone' ? null : { id: recipeId, name: recipeId, ingredients: [] } as never));
+    mockedBreakdown.mockImplementation(async (_uid, recipeId) => (recipeId === 'recipe_broken' ? Promise.reject(new Error('x')) : { total: {}, per100g: {} } as never));
+    const result = await loadFavoriteRecipes('user-1', ['recipe_ok', 'recipe_gone', 'recipe_broken']);
+    expect(result.map((item) => item.recipeId)).toEqual(['recipe_ok', 'recipe_gone', 'recipe_broken']);
+    expect(result.map((item) => item.available)).toEqual([true, false, false]);
+  });
+});
+
+/** Etapa 10 (Bloco 3) — the cache sitting in front of `loadFavoriteRecipes`/`loadFavoriteFoods`. */
+describe('loadFavoriteRecipesCached — reuses a resolved result, invalidates on mutation, never serves a stale value', () => {
+  const mockedLoadRecipe = vi.mocked(loadNutritionRecipe);
+  const mockedBreakdown = vi.mocked(calculateStoredRecipeBreakdown);
+
+  beforeEach(() => {
+    mockedLoadRecipe.mockReset();
+    mockedBreakdown.mockReset();
+    invalidateFavoriteRecipesCache('user-cache-1');
+  });
+
+  it('reuses the cached result across repeated calls for the same uid+id list instead of re-resolving every time', async () => {
+    mockedLoadRecipe.mockResolvedValue({ id: 'recipe_ok', name: 'Sopa', ingredients: [] } as never);
+    mockedBreakdown.mockResolvedValue({ total: {}, per100g: {} } as never);
+    await loadFavoriteRecipesCached('user-cache-1', ['recipe_ok']);
+    await loadFavoriteRecipesCached('user-cache-1', ['recipe_ok']);
+    expect(mockedLoadRecipe).toHaveBeenCalledOnce();
+  });
+
+  it('re-resolves after toggling a favorite (the id list changing is itself a cache miss)', async () => {
+    mockedLoadRecipe.mockResolvedValue({ id: 'recipe_ok', name: 'Sopa', ingredients: [] } as never);
+    mockedBreakdown.mockResolvedValue({ total: {}, per100g: {} } as never);
+    await loadFavoriteRecipesCached('user-cache-1', ['recipe_ok']);
+    await toggleFavoriteRecipeId('user-cache-1', 'recipe_ok'); // unfavorite
+    await toggleFavoriteRecipeId('user-cache-1', 'recipe_ok'); // re-favorite — same final id list, but invalidated along the way
+    await loadFavoriteRecipesCached('user-cache-1', ['recipe_ok']);
+    expect(mockedLoadRecipe).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-resolves after an explicit invalidation (e.g. the favorited recipe itself was edited/deleted)', async () => {
+    mockedLoadRecipe.mockResolvedValue({ id: 'recipe_ok', name: 'Sopa', ingredients: [] } as never);
+    mockedBreakdown.mockResolvedValue({ total: {}, per100g: {} } as never);
+    await loadFavoriteRecipesCached('user-cache-1', ['recipe_ok']);
+    invalidateFavoriteRecipesCache('user-cache-1');
+    await loadFavoriteRecipesCached('user-cache-1', ['recipe_ok']);
+    expect(mockedLoadRecipe).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps different uids independently cached', async () => {
+    mockedLoadRecipe.mockResolvedValue({ id: 'recipe_ok', name: 'Sopa', ingredients: [] } as never);
+    mockedBreakdown.mockResolvedValue({ total: {}, per100g: {} } as never);
+    await loadFavoriteRecipesCached('user-cache-1', ['recipe_ok']);
+    await loadFavoriteRecipesCached('user-cache-2', ['recipe_ok']);
+    expect(mockedLoadRecipe).toHaveBeenCalledTimes(2);
   });
 });

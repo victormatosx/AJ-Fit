@@ -1220,8 +1220,43 @@ service cloud.firestore {
              || d.lastSelectedSessionIndex == null
              || (d.lastSelectedSessionIndex is int && d.lastSelectedSessionIndex >= 0 && d.lastSelectedSessionIndex < 32));
     }
+    // The per-100g basis `item.snapshot` was computed from — frozen at
+    // create, or upgraded in place on the first edit of a legacy item that
+    // predates this field (`nutritionDiary.ts`'s `rescaleExistingItem`).
+    // Optional so every pre-existing item document remains valid as-is.
+    function nutritionLogItemBasisValid(value) {
+      return value is map && value.keys().hasOnly(['kcal', 'proteinG', 'carbsG', 'fatG', 'fiberG'])
+        && nutritionBoundedNumber(value.kcal) && nutritionBoundedNumber(value.proteinG)
+        && nutritionBoundedNumber(value.carbsG) && nutritionBoundedNumber(value.fatG)
+        && nutritionBoundedNumber(value.get('fiberG', 0));
+    }
+    // Light MATHEMATICAL sanity check, not a nutritional-authority check:
+    // Rules cannot know whether a food's declared macros are true, only
+    // whether the stored AMOUNT is the arithmetic result of the stored
+    // PER-100G BASIS times the stored GRAMS (within normal rounding
+    // tolerance — `roundNutrition` quantizes to 0.01, so +-0.05 leaves a
+    // 10x margin against legitimate float noise while still catching an
+    // amount that doesn't match its own declared basis by any plausible
+    // rounding). Closes the gap where the legacy write path could persist
+    // a `snapshotPer100g` inconsistent with its own `snapshot`/`grams,`
+    // which `rescaleLoggedNutrition` would then trust verbatim on the next
+    // edit (round-trip diary-integrity review, finding A).
+    function nutritionLogItemNutrientConsistent(snapshotValue, per100gValue, scale) {
+      return snapshotValue >= per100gValue * scale - 0.05 && snapshotValue <= per100gValue * scale + 0.05;
+    }
+    function nutritionLogItemBasisConsistent(item) {
+      let per100g = item.snapshotPer100g;
+      let scale = item.grams / 100.0;
+      return nutritionLogItemNutrientConsistent(item.snapshot.kcal, per100g.kcal, scale)
+        && nutritionLogItemNutrientConsistent(item.snapshot.proteinG, per100g.proteinG, scale)
+        && nutritionLogItemNutrientConsistent(item.snapshot.carbsG, per100g.carbsG, scale)
+        && nutritionLogItemNutrientConsistent(item.snapshot.fatG, per100g.fatG, scale)
+        && (item.snapshot.get('fiberG', null) == null) == (per100g.get('fiberG', null) == null)
+        && (item.snapshot.get('fiberG', null) == null
+          || nutritionLogItemNutrientConsistent(item.snapshot.fiberG, per100g.fiberG, scale));
+    }
     function nutritionLogItemValid(item) {
-      return item.keys().hasOnly(['id', 'foodId', 'grams', 'source', 'snapshot', 'loggedAt'])
+      return item.keys().hasOnly(['id', 'foodId', 'grams', 'source', 'snapshot', 'snapshotPer100g', 'loggedAt'])
         && nutritionBoundedId(item.id) && item.loggedAt is timestamp
         && nutritionBoundedId(item.foodId) && item.grams > 0 && item.grams <= 10000
         && item.source in ['catalog_food', 'custom_food', 'recipe', 'food_log_catalog']
@@ -1229,32 +1264,11 @@ service cloud.firestore {
         && item.snapshot.name is string && item.snapshot.name.size() <= 200
         && nutritionBoundedNumber(item.snapshot.kcal) && nutritionBoundedNumber(item.snapshot.proteinG)
         && nutritionBoundedNumber(item.snapshot.carbsG) && nutritionBoundedNumber(item.snapshot.fatG)
-        && nutritionBoundedNumber(item.snapshot.get('fiberG', 0));
-    }
-    function nutritionIngredientValid(ingredient) {
-      return ingredient is map && ingredient.keys().hasOnly(['foodId', 'grams'])
-        && ingredient.keys().hasAll(['foodId', 'grams'])
-        && nutritionId(ingredient.foodId)
-        && ingredient.grams is number && ingredient.grams > 0 && ingredient.grams <= 10000;
-    }
-    function nutritionIngredientsValid(ingredients) {
-      return ingredients is list && ingredients.size() >= 1 && ingredients.size() <= 6
-        && (ingredients.size() < 1 || nutritionIngredientValid(ingredients[0]))
-        && (ingredients.size() < 2 || nutritionIngredientValid(ingredients[1]))
-        && (ingredients.size() < 3 || nutritionIngredientValid(ingredients[2]))
-        && (ingredients.size() < 4 || nutritionIngredientValid(ingredients[3]))
-        && (ingredients.size() < 5 || nutritionIngredientValid(ingredients[4]))
-        && (ingredients.size() < 6 || nutritionIngredientValid(ingredients[5]));
-    }
-    // Finished-recipe weight (grams) — may differ from the ingredient sum
-    // due to water loss/gain during preparation; absent means "use the
-    // ingredient sum as an estimate" (client/`calculateRecipeBreakdown`).
-    function nutritionRecipeFinalWeightValid(value) {
-      return value == null || (value is number && value > 0 && value <= 10000);
-    }
-    // How many servings the finished recipe yields; absent means "per serving" is never shown/loggable.
-    function nutritionRecipeServingsValid(value) {
-      return value == null || (value is int && value > 0 && value <= 100);
+        && nutritionBoundedNumber(item.snapshot.get('fiberG', 0))
+        // Absent on every pre-existing item — only checked when present, never required,
+        // so no existing record and no item write that omits it is ever affected.
+        && (!('snapshotPer100g' in item)
+          || (nutritionLogItemBasisValid(item.snapshotPer100g) && nutritionLogItemBasisConsistent(item)));
     }
     // Favorites copy a plan/alternative food item verbatim (same shape the
     // client already read from a backend-authoritative document) — Rules
@@ -1613,37 +1627,34 @@ service cloud.firestore {
           }
         }
       }
+      // Etapa 6 (auditoria de integridade referencial, 2026-12): a counter
+      // maintained across two independent documents by whichever client
+      // happens to be writing can NEVER be trusted to stay correct —
+      // Firestore Rules validate one document at a time and cannot verify
+      // "this write was accompanied by that other write", and an old app
+      // build that never learned about the counter can silently desync it
+      // (confirmed by reproducible Emulator tests: an old client creating,
+      // editing, or an any client directly patching the counter all break
+      // the guarantee without Rules ever detecting it). Every write that
+      // can create or break the food<->recipe link is therefore moved
+      // EXCLUSIVELY server-side: `createNutritionRecipeV1`/
+      // `updateNutritionRecipeV1`/`deleteNutritionRecipeV1`/
+      // `deleteCustomFoodV1` (Cloud Functions, Admin SDK, bypass these
+      // Rules). No client — old or new — can write to `nutritionRecipes` at
+      // all, or delete a `nutritionFoods` document, directly. There is
+      // therefore no longer a `recipeReferenceCount`/`countersApplied`
+      // counter to maintain: the backend re-derives "is this food used by
+      // any recipe" on demand, straight from `ingredients`, inside the same
+      // transaction that performs the deletion.
       match /nutritionRecipes/{recipeId} {
         allow read: if isOwner(userId) && accountActive(userId);
-        allow create: if isOwner(userId) && accountActive(userId)
-          && request.resource.data.keys().hasAll(['id', 'name', 'ingredients', 'createdAt', 'updatedAt'])
-          && request.resource.data.keys().hasOnly(['id', 'name', 'description', 'ingredients', 'finalWeightG', 'servings', 'createdAt', 'updatedAt'])
-          && request.resource.data.id == recipeId
-          && nutritionId(recipeId)
-          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200
-          && request.resource.data.get('description', '') is string && request.resource.data.get('description', '').size() <= 1000
-          && nutritionIngredientsValid(request.resource.data.ingredients)
-          && nutritionRecipeFinalWeightValid(request.resource.data.get('finalWeightG', null))
-          && nutritionRecipeServingsValid(request.resource.data.get('servings', null))
-          && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
-        allow update: if isOwner(userId) && accountActive(userId)
-          && request.resource.data.keys().hasAll(['id', 'name', 'ingredients', 'createdAt', 'updatedAt'])
-          && request.resource.data.keys().hasOnly(['id', 'name', 'description', 'ingredients', 'finalWeightG', 'servings', 'createdAt', 'updatedAt'])
-          && request.resource.data.id == recipeId
-          && nutritionId(recipeId)
-          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200
-          && request.resource.data.get('description', '') is string && request.resource.data.get('description', '').size() <= 1000
-          && nutritionIngredientsValid(request.resource.data.ingredients)
-          && nutritionRecipeFinalWeightValid(request.resource.data.get('finalWeightG', null))
-          && nutritionRecipeServingsValid(request.resource.data.get('servings', null))
-          && request.resource.data.createdAt == resource.data.createdAt
-          && request.resource.data.updatedAt == request.time
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-            ['name', 'description', 'ingredients', 'finalWeightG', 'servings', 'calculatedNutrition', 'updatedAt']);
-        allow delete: if isOwner(userId) && accountActive(userId);
+        allow create, update, delete: if false;
       }
       match /nutritionFoods/{foodId} {
         allow read: if isOwner(userId) && accountActive(userId);
+        // Creating/editing a food's own name/nutrition has no cross-document
+        // integrity implication (nothing yet references it) — unlike
+        // deletion, this stays a direct client write.
         allow create: if isOwner(userId) && accountActive(userId)
           && request.resource.data.keys().hasOnly(['id', 'name', 'nutritionPer100g', 'createdAt', 'updatedAt'])
           && request.resource.data.keys().hasAll(['id', 'name', 'nutritionPer100g', 'createdAt', 'updatedAt'])
@@ -1662,7 +1673,12 @@ service cloud.firestore {
           && request.resource.data.createdAt == resource.data.createdAt
           && request.resource.data.updatedAt == request.time
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'nutritionPer100g', 'updatedAt']);
-        allow delete: if isOwner(userId) && accountActive(userId);
+        // Deletion is the one operation that can break referential
+        // integrity (a recipe left pointing at a food that no longer
+        // exists) — denied for every direct client write, old or new.
+        // `deleteCustomFoodV1` is the only path, and it re-checks for
+        // dependent recipes server-side before deleting.
+        allow delete: if false;
       }
       match /nutritionPreferences/{preferenceId} {
         allow read: if preferenceId == 'current' && isOwner(userId) && accountActive(userId);

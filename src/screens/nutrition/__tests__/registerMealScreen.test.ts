@@ -19,16 +19,52 @@ describe('RegisterMealScreen — single screen, no wizard', () => {
     expect(source).toMatch(/onRemove: \(slot: NutritionMealSlot, itemId: string\) => Promise<void>/);
   });
 
-  it('never opens FoodSearchScreen as a separate page — search is embedded inline', () => {
-    expect(source).not.toContain('FoodSearchScreen');
-    // Fase C2: logging searches the amplo food-log catalog (TACO + Open
-    // Food Facts), not the curated generation catalog — same inline
-    // pattern as before, different catalog service.
-    expect(source).toMatch(/import \{ listCustomFoods \} from '\.\.\/\.\.\/services\/nutritionFoods'/);
-    expect(source).toMatch(/import \{ createLocalFoodLogSearchProvider, ensureFoodLogEntryMaterialized \} from '\.\.\/\.\.\/services\/foodLogCatalog'/);
-    expect(source).toMatch(/localFoodLogSearchProvider\.search\(query/);
-    expect(source).toMatch(/recentIds: recentIdSet/);
-    expect(source).toMatch(/cursor, favoriteIds: favoriteIdSet, recentIds: recentIdSet/);
+  it('etapa 4 — embeds the SAME shared FoodSearchScreen the Diary uses (presentation="inline"), never a second search/select implementation', () => {
+    // Round brief etapa 4: "centralizar a lógica de busca... eliminar
+    // duplicações desnecessárias". There must be exactly one import of the
+    // shared component, rendered inline (no navigation, no second native
+    // Modal — `presentation="inline"` never renders one, see FoodSearchScreen
+    // itself and `stackedModalAuditRegression.test.ts`).
+    expect(source).toMatch(/import \{ FoodSearchScreen, type NutritionFoodPick \} from '\.\/FoodSearchScreen'/);
+    expect(source.match(/<FoodSearchScreen/g)).toHaveLength(1);
+    const searchStart = source.indexOf('<FoodSearchScreen');
+    const searchEnd = source.indexOf('<NuCap', searchStart);
+    const searchCall = source.slice(searchStart, searchEnd);
+    expect(searchCall).toMatch(/presentation="inline"/);
+    expect(searchCall).toMatch(/catalog="logging"/);
+    expect(searchCall).toMatch(/includeRecipes/);
+    expect(searchCall).toMatch(/favoriteFoodIds=\{favoriteFoodIds\}/);
+    expect(searchCall).toMatch(/favoriteRecipeIds=\{favoriteRecipeIds\}/);
+    expect(searchCall).toMatch(/onToggleFavoriteFood=\{onToggleFavoriteFood\}/);
+    expect(searchCall).toMatch(/onToggleFavoriteRecipe=\{onToggleFavoriteRecipe\}/);
+    // No separate search-provider wiring left in this file — that now lives
+    // exclusively inside FoodSearchScreen.
+    expect(source).not.toMatch(/createLocalFoodLogSearchProvider|createFatSecretSearchProvider|createFederatedFoodLogSearchProvider|\blistCustomFoods\b|\blistNutritionRecipes\b/);
+  });
+
+  it('etapa 4 — a recipe picked from the shared search opens RecipeQuantityModal (grams or portions), never the plain grams-only step', () => {
+    expect(source).toMatch(/import \{ RecipeQuantityModal \} from '\.\/RecipeQuantityModal'/);
+    expect(source.match(/<RecipeQuantityModal/g)).toHaveLength(1);
+    const onSelectStart = source.indexOf('onSelect={(food) =>');
+    const onSelectEnd = source.indexOf('}}', onSelectStart);
+    const onSelectBody = source.slice(onSelectStart, onSelectEnd);
+    expect(onSelectBody).toMatch(/if \(food\.origin === 'recipe'\) \{ openRecipeQuantity\(food\); return; \}/);
+    expect(onSelectBody).toMatch(/openAddGrams\(\{/);
+    const confirmRecipeStart = source.indexOf('const confirmRecipeQuantity');
+    const confirmRecipeEnd = source.indexOf('};', confirmRecipeStart);
+    const confirmRecipeBody = source.slice(confirmRecipeStart, confirmRecipeEnd);
+    expect(confirmRecipeBody).toMatch(/await onAddFood\(slot, 'recipe', recipeQuantityPick\.foodId, grams\);/);
+  });
+
+  it('etapa 4 — the barcode-scan button rides alongside the shared search field via fieldAccessory, never a separate field', () => {
+    const searchStart = source.indexOf('<FoodSearchScreen');
+    const nextSiblingStart = source.indexOf('<NuCap', searchStart);
+    const accessoryStart = source.indexOf('fieldAccessory={(', searchStart);
+    expect(accessoryStart).toBeGreaterThan(searchStart);
+    expect(accessoryStart).toBeLessThan(nextSiblingStart);
+    const accessoryBody = source.slice(accessoryStart, nextSiblingStart);
+    expect(accessoryBody).toMatch(/onPress=\{\(\) => setScannerOpen\(true\)\}/);
+    expect(accessoryBody).toMatch(/name="barcode"/);
   });
 
   it('has no separate "pick a slot first" step — the dropdown and the rest of the screen render together', () => {
@@ -116,13 +152,16 @@ describe('RegisterMealScreen — single screen, no wizard', () => {
     expect(referenceBlock).toMatch(/\$\{food\.name\} — \$\{food\.quantity\} \$\{food\.unit\}/);
   });
 
-  it('clears the search field automatically after a food is added', () => {
+  it('etapa 4 — no longer owns search text (delegated to FoodSearchScreen, which self-clears on selection)', () => {
+    // FoodSearchScreen's own `presentation === 'inline'` branch clears its
+    // internal `text`/`results` state as part of `trackedSelect` on every
+    // selection — this screen has no search state left to clear itself.
+    expect(source).not.toMatch(/\bsearchText\b|\bsetSearchText\b/);
     const confirmStart = source.indexOf('const confirmGrams');
     const confirmEnd = source.indexOf('};', confirmStart);
     const confirmBody = source.slice(confirmStart, confirmEnd);
-    expect(confirmBody).toMatch(/await onAddFood\(slot, foodPickOriginToDiarySource\(gramsStep\.food\.origin\), gramsStep\.food\.foodId, gramsValue\);\s*setSearchText\(''\);/);
-    // Only the add branch clears it — editing an existing item's grams has nothing to do with search.
-    expect(confirmBody).not.toMatch(/await onEditGrams\(slot, gramsStep\.item, gramsValue\);\s*setSearchText\(''\);/);
+    expect(confirmBody).toMatch(/await onAddFood\(slot, foodPickOriginToDiarySource\(gramsStep\.food\.origin\), gramsStep\.food\.foodId, gramsValue\);/);
+    expect(confirmBody).toMatch(/await onEditGrams\(slot, gramsStep\.item, gramsValue\);/);
   });
 
   it('shows the full accumulated meal summary (kcal, protein, carbs, fat, fiber)', () => {

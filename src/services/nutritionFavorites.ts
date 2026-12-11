@@ -9,6 +9,7 @@ import { loadCatalogFood, loadCustomFood } from './nutritionFoods';
 import { loadFoodLogEntry } from './foodLogCatalog';
 import { calculateStoredRecipeBreakdown, loadNutritionRecipe } from './nutritionRecipes';
 import type { RecipeNutritionBreakdown } from '../nutrition/catalog/math';
+import { InvalidatableCache } from './nutritionCacheUtils';
 
 export type NutritionPreferencesDoc = NutritionPreferences<Timestamp>;
 const MAX_FAVORITE_MEAL_OPTIONS = 10;
@@ -80,10 +81,12 @@ async function toggleFavoriteId(
 
 export async function toggleFavoriteFoodId(uid: string, foodId: string): Promise<void> {
   await toggleFavoriteId(uid, 'favoriteFoodIds', foodId);
+  invalidateFavoriteFoodsCache(uid);
 }
 
 export async function toggleFavoriteRecipeId(uid: string, recipeId: string): Promise<void> {
   await toggleFavoriteId(uid, 'favoriteRecipeIds', recipeId);
+  invalidateFavoriteRecipesCache(uid);
 }
 
 export type NewFavoriteMealOption = Omit<NutritionFavoriteMealOption<unknown>, 'id' | 'createdAt'>;
@@ -138,19 +141,95 @@ export async function loadFavoriteFoods(uid: string, foodIds: readonly string[])
   }));
 }
 
-export interface FavoriteRecipeView { recipeId: string; name: string; breakdown: RecipeNutritionBreakdown }
+/**
+ * `available: false` covers BOTH ways a favorited recipe can go stale: the
+ * recipe document itself no longer exists (deleted on another device
+ * before this account's own atomic favorite cleanup ran, or legacy data
+ * from before that cleanup existed), or it still exists but its nutrition
+ * can no longer be resolved (e.g. an `nf_`/`flc_` ingredient that was
+ * itself removed/deprecated — `custom_` ingredients can never cause this,
+ * since a custom food cannot be deleted while any recipe still uses it).
+ * `name` is `''` only in the first case (nothing to read a name from).
+ */
+export interface FavoriteRecipeView { recipeId: string; name: string; breakdown: RecipeNutritionBreakdown | null; available: boolean }
 
-/** Resolves `favoriteRecipeIds` into the SAME live-recalculated breakdown `CreateRecipeScreen` previews — never a stored macro. */
+/**
+ * Resolves `favoriteRecipeIds` into the SAME live-recalculated breakdown
+ * `CreateRecipeScreen` previews — never a stored macro. Mirrors
+ * `loadFavoriteFoods`'s contract exactly: NEVER drops an id from the
+ * result, even when it no longer resolves to anything — round brief
+ * "nunca ocultar silenciosamente um favorito indisponível; exibi-lo,
+ * permitir removê-lo" applies identically to recipe favorites.
+ */
 export async function loadFavoriteRecipes(uid: string, recipeIds: readonly string[]): Promise<FavoriteRecipeView[]> {
-  const resolved = await Promise.all(recipeIds.map(async (recipeId): Promise<FavoriteRecipeView | null> => {
+  return Promise.all(recipeIds.map(async (recipeId): Promise<FavoriteRecipeView> => {
     const recipe = await loadNutritionRecipe(uid, recipeId);
-    if (!recipe) return null;
+    if (!recipe) return { recipeId, name: '', breakdown: null, available: false };
     try {
       const breakdown = await calculateStoredRecipeBreakdown(uid, recipeId);
-      return { recipeId, name: recipe.name, breakdown };
+      return { recipeId, name: recipe.name, breakdown, available: true };
     } catch {
-      return null;
+      return { recipeId, name: recipe.name, breakdown: null, available: false };
     }
   }));
-  return resolved.filter((item): item is FavoriteRecipeView => item != null);
+}
+
+/**
+ * Etapa 10 (auditoria final, Bloco 3) — `loadFavoriteFoods`/`loadFavoriteRecipes`
+ * resolve every favorited id with its own read (up to `MAX_NUTRITION_FAVORITE_IDS`
+ * = 20 total, and a recipe favorite additionally reads every one of its
+ * ingredients — up to `MAX_RECIPE_INGREDIENTS` per recipe). That cost was
+ * paid again on every single open of the Library's Favoritos tab, the
+ * Biblioteca's Alimentos/Receitas tabs (under the "Favoritos" filter), and
+ * `FoodSearchScreen`'s own empty-query "Favoritos" section (etapa 9) — the
+ * SAME favorite, re-resolved from scratch each time, with no cache.
+ *
+ * The cache key includes the exact (sorted) id list, not just the uid:
+ * `favoriteFoodIds`/`favoriteRecipeIds` themselves change over time (a
+ * toggle), and a changed id list is naturally a cache miss without any
+ * extra invalidation logic — only the CONTENT of an already-favorited item
+ * changing (its name/nutrition edited, or the item deleted) needs an
+ * explicit invalidation, which is what `invalidateFavoriteFoodsCache`/
+ * `invalidateFavoriteRecipesCache` are for (called from `toggleFavorite*Id`
+ * above, and from `nutritionFoods.ts`/`nutritionRecipes.ts`'s own
+ * create/update/delete — see those files). Built on `InvalidatableCache`
+ * (etapa 10) — a fetch already in flight when an invalidation happens
+ * never repopulates the cache with the stale result it was fetching.
+ *
+ * Mesma consistência eventual entre dispositivos documentada em
+ * `nutritionOwnItemsCache.ts` — cache em memória por processo, nunca
+ * compartilhado pela rede; uma mudança feita em outro dispositivo da MESMA
+ * conta só aparece aqui quando o TTL (5 min) expirar nesse processo, ou
+ * quando este processo escrever algo e invalidar o próprio cache local.
+ */
+const favoriteFoodsCache = new InvalidatableCache<FavoriteFoodView[]>();
+const favoriteRecipesCache = new InvalidatableCache<FavoriteRecipeView[]>();
+
+function idsCacheKey(uid: string, ids: readonly string[]): string {
+  return `${uid}:${[...ids].sort().join(',')}`;
+}
+
+export async function loadFavoriteFoodsCached(uid: string, foodIds: readonly string[]): Promise<FavoriteFoodView[]> {
+  if (foodIds.length === 0) return [];
+  return favoriteFoodsCache.get(idsCacheKey(uid, foodIds), () => loadFavoriteFoods(uid, foodIds));
+}
+
+export async function loadFavoriteRecipesCached(uid: string, recipeIds: readonly string[]): Promise<FavoriteRecipeView[]> {
+  if (recipeIds.length === 0) return [];
+  return favoriteRecipesCache.get(idsCacheKey(uid, recipeIds), () => loadFavoriteRecipes(uid, recipeIds));
+}
+
+/** Invalidates every id-list variant cached for this uid — the caller never knows which exact list is currently cached. */
+export function invalidateFavoriteFoodsCache(uid: string): void {
+  favoriteFoodsCache.invalidateByPrefix(`${uid}:`);
+}
+
+export function invalidateFavoriteRecipesCache(uid: string): void {
+  favoriteRecipesCache.invalidateByPrefix(`${uid}:`);
+}
+
+/** Etapa 10 (B3.3) — called on sign-out so a shared device never keeps a signed-out user's favorites in memory. */
+export function clearNutritionFavoritesCache(): void {
+  favoriteFoodsCache.clear();
+  favoriteRecipesCache.clear();
 }

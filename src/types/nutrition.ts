@@ -909,6 +909,18 @@ interface NutritionDiaryItemCommon<TTimestamp> {
 }
 export interface NutritionCatalogLoggedFoodItem<TTimestamp = unknown> extends NutritionDiaryItemCommon<TTimestamp>, NutritionFoodReference {
   source: Exclude<NutritionLoggedFoodSource, 'plan_snapshot'>;
+  /**
+   * The per-100g basis `snapshot` was computed from, frozen at creation (or
+   * upgraded in place on the first edit of a legacy item that predates this
+   * field — `rescaleLoggedNutrition` in `nutrition/catalog/math.ts`).
+   * Editing quantity always rescales from THIS field, never by re-reading
+   * `foodId`'s current document — so a later edit or deletion of the
+   * source food/recipe can never retroactively change what a past log
+   * represents (diary integrity audit §1/§2/§5), and repeated edits never
+   * compound rounding error (always scaled from the same fixed anchor,
+   * never chained from the previous rounded `snapshot`).
+   */
+  snapshotPer100g?: NutritionFoodNutritionValues;
 }
 export interface NutritionPlanLoggedFoodItem<TTimestamp = unknown> extends NutritionDiaryItemCommon<TTimestamp> {
   source: 'plan_snapshot';
@@ -979,6 +991,16 @@ export interface NutritionRecipeIngredient {
  * calculados da receita"). This type does not enforce that at the type
  * level. The write path excludes this field; on-demand calculation resolves
  * current ingredient records and ignores client-supplied derived values.
+ *
+ * Etapa 6 (auditoria de integridade referencial): create/update/delete are
+ * EXCLUSIVELY performed by `createNutritionRecipeV1`/`updateNutritionRecipeV1`/
+ * `deleteNutritionRecipeV1` (Cloud Functions) — Firestore Rules deny every
+ * direct client write to this collection (`allow create, update, delete: if
+ * false`). A food-deletion dependency check (and the matching
+ * `nutritionFoods` counter the earlier etapa-6 draft relied on) is therefore
+ * unnecessary: the backend re-derives "is this food used by any recipe"
+ * on demand, straight from `ingredients`, inside the same transaction that
+ * performs the deletion — see `functions/src/nutrition/library/foods.ts`.
  */
 export interface NutritionRecipe<TTimestamp = unknown> {
   id: string;

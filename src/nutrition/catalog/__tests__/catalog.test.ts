@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { calculateRecipeBreakdown, calculateRecipeNutrition, divideNutritionValues, nutrientsForGrams,
-  recipePortionToGrams, roundNutritionValues, sumNutritionValues, totalIngredientWeightG, validateNutritionValues } from '../math';
+import { calculateRecipeBreakdown, calculateRecipeNutrition, divideNutritionValues, MAX_RECIPE_INGREDIENTS, nutrientsForGrams,
+  per100gFromLoggedAmount, recipePortionToGrams, rescaleLoggedNutrition, roundNutritionValues, sumNutritionValues,
+  totalIngredientWeightG, validateNutritionValues } from '../math';
 import { normalizeAliases, normalizeFoodCategory, normalizeFoodRecord, normalizeNutrientNumber,
   normalizeSearchText, nutritionFoodId, searchPrefixes, type RawFoodRecord } from '../normalize';
 import { parseCatalogImportFile, prepareCatalogImport } from '../import';
@@ -33,6 +34,69 @@ describe('nutrition math', () => {
     expect(() => validateNutritionValues({ ...rice, fatG: Infinity })).toThrow();
     expect(() => validateNutritionValues({ ...rice, proteinG: -1 })).toThrow();
     expect(() => calculateRecipeNutrition([{ foodId: 'missing', grams: 100 }], new Map())).toThrow();
+  });
+  it('etapa 7 — accepts up to MAX_RECIPE_INGREDIENTS (raised from 6) and rejects one past it', () => {
+    expect(MAX_RECIPE_INGREDIENTS).toBe(12);
+    const foods = new Map<string, NutritionFoodNutritionValues>([['rice', rice]]);
+    const atCap = Array.from({ length: MAX_RECIPE_INGREDIENTS }, (_, i) => ({ foodId: 'rice', grams: 1 }));
+    expect(() => calculateRecipeNutrition(atCap, foods)).not.toThrow();
+    const overCap = Array.from({ length: MAX_RECIPE_INGREDIENTS + 1 }, (_, i) => ({ foodId: 'rice', grams: 1 }));
+    expect(() => calculateRecipeNutrition(overCap, foods)).toThrow('INVALID_RECIPE_INGREDIENTS');
+  });
+});
+
+describe('per100gFromLoggedAmount — inverse of nutrientsForGrams, used to upgrade legacy diary items', () => {
+  it('recovers the exact per-100g basis for a round amount', () => {
+    expect(per100gFromLoggedAmount({ kcal: 260, proteinG: 5.4, carbsG: 56, fatG: 0.6, fiberG: null }, 200)).toEqual(rice);
+  });
+  it('round-trips through nutrientsForGrams for an arbitrary amount', () => {
+    const amount = nutrientsForGrams(rice, 73);
+    const recovered = per100gFromLoggedAmount(amount, 73);
+    expect(recovered.kcal).toBeCloseTo(rice.kcal, 10);
+    expect(recovered.proteinG).toBeCloseTo(rice.proteinG, 10);
+    expect(recovered.carbsG).toBeCloseTo(rice.carbsG, 10);
+    expect(recovered.fatG).toBeCloseTo(rice.fatG, 10);
+    expect(recovered.fiberG).toBeNull();
+  });
+  it('rejects non-positive or absurd grams, and invalid nutrient values', () => {
+    expect(() => per100gFromLoggedAmount(rice, 0)).toThrow();
+    expect(() => per100gFromLoggedAmount(rice, -5)).toThrow();
+    expect(() => per100gFromLoggedAmount(rice, 10001)).toThrow();
+    expect(() => per100gFromLoggedAmount({ ...rice, kcal: NaN }, 100)).toThrow();
+  });
+});
+
+describe('rescaleLoggedNutrition — edits an already-logged item without re-resolving its source (diary integrity fix)', () => {
+  it('new-format item: rescales straight from the stored per100g basis, ignoring the amount entirely', () => {
+    const basis = { amount: { kcal: 9999, proteinG: 9999, carbsG: 9999, fatG: 9999, fiberG: 9999 }, grams: 100, per100g: rice };
+    const result = rescaleLoggedNutrition(basis, 150);
+    expect(result.per100g).toEqual(rice);
+    expect(result.amount).toEqual(roundNutritionValues(nutrientsForGrams(rice, 150)));
+  });
+  it('legacy item (no stored per100g): derives it once from the amount/grams pair, then rescales — equivalent to having always had it', () => {
+    const loggedAt100g = nutrientsForGrams(rice, 100);
+    const legacy = { amount: loggedAt100g, grams: 100 };
+    const result = rescaleLoggedNutrition(legacy, 250);
+    expect(result.per100g.kcal).toBeCloseTo(rice.kcal, 10);
+    expect(result.amount).toEqual(roundNutritionValues(nutrientsForGrams(rice, 250)));
+  });
+  it('never compounds rounding error across successive edits — chaining through 5 edits matches one direct computation', () => {
+    const odd = { kcal: 83.333, proteinG: 7.777, carbsG: 11.111, fatG: 2.222, fiberG: 1.111 };
+    let basis: { amount: NutritionFoodNutritionValues; grams: number; per100g?: NutritionFoodNutritionValues | null } = { amount: nutrientsForGrams(odd, 37), grams: 37 };
+    const targets = [91, 203, 48, 177, 62];
+    for (const grams of targets) {
+      const { amount, per100g } = rescaleLoggedNutrition(basis, grams);
+      basis = { amount, grams, per100g };
+    }
+    const direct = roundNutritionValues(nutrientsForGrams(odd, targets[targets.length - 1]));
+    expect(basis.amount.kcal).toBeCloseTo(direct.kcal, 2);
+    expect(basis.amount.proteinG).toBeCloseTo(direct.proteinG, 2);
+    expect(basis.amount.carbsG).toBeCloseTo(direct.carbsG, 2);
+    expect(basis.amount.fatG).toBeCloseTo(direct.fatG, 2);
+  });
+  it('propagates INVALID_GRAMS for the new target amount', () => {
+    expect(() => rescaleLoggedNutrition({ amount: rice, grams: 100, per100g: rice }, 0)).toThrow();
+    expect(() => rescaleLoggedNutrition({ amount: rice, grams: 100, per100g: rice }, 20000)).toThrow();
   });
 });
 

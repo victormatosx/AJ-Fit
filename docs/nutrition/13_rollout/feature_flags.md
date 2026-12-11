@@ -1,5 +1,12 @@
 # AJ Fit Nutrition — Feature Flags
 
+> **Nota (etapa 10, auditoria final) — este documento é um PLANEJAMENTO, não o que foi implementado.**
+> `nutritionCustomFoodsEnabled` e `nutritionRecipesEnabled` (seção 3) — os dois flags mais diretamente relevantes para Minha Biblioteca (alimentos próprios/receitas) — **nunca foram implementados** como um rollout percentual determinístico por uid (o padrão descrito na seção 0, clonado de `workoutLifecycle/rollout.ts`).
+>
+> O que foi efetivamente construído para Minha Biblioteca (etapas 6-10) é um mecanismo DIFERENTE e mais simples: `nutritionRolloutConfig/libraryIntegrityLock` (`functions/src/nutrition/library/rolloutLock.ts`) — um **kill switch booleano global** (liga/desliga para todos os usuários, fail-closed desde a etapa 10), não um flag de produto com percentual/targeting. Ele não controla visibilidade de feature para o usuário final; controla só se as 4 Cloud Functions de escrita (criar/editar/excluir receita, excluir alimento) estão autorizadas a prosseguir — existe para a janela de rollout/rollback descrita em `library_integrity_rollout.md`, não para um lançamento gradual por percentual.
+>
+> Se um rollout percentual real para Alimentos/Receitas vier a ser necessário no futuro, a seção 0 abaixo continua sendo o padrão correto a clonar — mas isso é trabalho NOVO, não algo já implementado e esquecido. Consulte sempre `library_integrity_rollout.md` para o mecanismo real em produção.
+
 ## 0. Mecanismo real a reaproveitar
 
 O AJ Fit já possui um mecanismo de rollout gradual determinístico, usado hoje para a migração V1→V2 do ciclo de vida de treino:

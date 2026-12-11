@@ -9,15 +9,19 @@ import { CtaButton } from '../../components/ui/CtaButton';
 import { Icon } from '../../components/ui/Icon';
 import { FoodRow } from '../../components/nutrition/FoodRow';
 import { SkeletonBlock } from '../../components/nutrition/NutritionPrimitives';
-import { NU, NuButton, NuPanel, NuSheetHeader } from '../../components/nutrition/NuKit';
+import { NU, NuButton, NuPanel, NuSheetHeader, NuToast, useNuToast } from '../../components/nutrition/NuKit';
 import { useTheme } from '../../theme';
 import { useAuth } from '../../state/AuthContext';
-import { searchNutritionCatalog, listCustomFoods } from '../../services/nutritionFoods';
-import { createLocalFoodLogSearchProvider, ensureFoodLogEntryMaterialized } from '../../services/foodLogCatalog';
+import { searchNutritionCatalog } from '../../services/nutritionFoods';
+import { createLocalFoodLogSearchProvider, ensureFoodLogEntryMaterialized, loadFoodLogEntry } from '../../services/foodLogCatalog';
 import { createFatSecretSearchProvider } from '../../nutrition/foodLog/fatsecretProvider';
 import { createFederatedFoodLogSearchProvider } from '../../nutrition/foodLog/federatedSearchProvider';
 import { resolveDefaultServingUnit, nutrientsForServing } from '../../nutrition/catalog/servings';
-import { listNutritionRecipes, calculateStoredRecipeNutrition } from '../../services/nutritionRecipes';
+import { calculateStoredRecipeBreakdown } from '../../services/nutritionRecipes';
+import { getAllCustomFoodsCached, getAllRecipesCached } from '../../services/nutritionOwnItemsCache';
+import { loadFavoriteFoodsCached, loadFavoriteRecipesCached, type FavoriteFoodView, type FavoriteRecipeView } from '../../services/nutritionFavorites';
+import { matchesAllQueryWords, sortFavoritesFirst } from '../../nutrition/ui/searchMatch';
+import type { FoodLogSuggestion } from '../../nutrition/foodLog/recent';
 import type {
   FoodLogEntry, FoodLogServingUnit, FoodLogSourceType, NutritionCustomFood, NutritionFood, NutritionFoodNutritionValues, NutritionFoodSourceType,
   NutritionRecipe,
@@ -141,7 +145,7 @@ function OnboardingSearchField({
 export function FoodSearchScreen({
   visible, onClose, onSelect, excludeIds = [], includeRecipes = false, catalog = 'generation', variant = 'profile',
   favoriteFoodIds, recentFoodIds, favoriteRecipeIds, onToggleFavoriteFood, onToggleFavoriteRecipe, overlay, presentation = 'modal', onRequestCreateFood, catalogSearch, localFoods,
-  inlineBelowField,
+  inlineBelowField, fieldAccessory, foodLogSuggestions,
 }: {
   catalogSearch?: (text: string, options: { cursor?: string }) => Promise<{
     foods: Pick<NutritionFood<Timestamp>, 'id' | 'name' | 'brand' | 'nutritionPer100g' | 'source'>[];
@@ -160,6 +164,8 @@ export function FoodSearchScreen({
    * its removal handler.
    */
   inlineBelowField?: React.ReactNode;
+  /** Rendered beside the inline search field (e.g. `RegisterMealScreen`'s barcode-scan button) — inline presentation only; ignored otherwise. */
+  fieldAccessory?: React.ReactNode;
   onClose: () => void;
   onSelect: (food: NutritionFoodPick) => void;
   excludeIds?: readonly string[];
@@ -186,6 +192,16 @@ export function FoodSearchScreen({
   favoriteRecipeIds?: readonly string[];
   onToggleFavoriteFood?: (foodId: string) => void;
   onToggleFavoriteRecipe?: (recipeId: string) => void;
+  /**
+   * Etapa 8 — "priorizar alimentos recentes e frequentemente consumidos
+   * quando a busca estiver vazia." Derived by the caller from diary data
+   * it already has subscribed (`buildFoodLogSuggestions`,
+   * `nutrition/foodLog/recent.ts`) — this screen never fetches anything to
+   * produce it, and never shows it for `catalog === 'generation'` (recent
+   * CONSUMPTION has no bearing on the Nutrition Profile's preferred/usual/
+   * excluded pickers).
+   */
+  foodLogSuggestions?: readonly FoodLogSuggestion[];
   /**
    * A caller-owned overlay (e.g. the Diary's `RecipeQuantityModal`) that
    * needs to appear on top of this screen while it stays open — rendered
@@ -220,13 +236,38 @@ export function FoodSearchScreen({
   /** Fase C5 — `results` only keeps the slim render projection; this holds the full `FoodLogEntry` per id so selecting a row can materialize a fresh external result before resolving `foodId`. */
   const foodLogEntriesRef = useRef<Map<string, FoodLogEntry<Timestamp>>>(new Map());
   const [materializingId, setMaterializingId] = useState<string | null>(null);
+  /** Etapa 9 (pendência #5) — a recent/frequent suggestion that failed its fresh-availability check on selection; removed from view instead of risking a stale/unavailable log. */
+  const [unavailableSuggestionIds, setUnavailableSuggestionIds] = useState<Set<string>>(new Set());
+  const [favoriteFoodViews, setFavoriteFoodViews] = useState<FavoriteFoodView[]>([]);
+  const [favoriteRecipeViews, setFavoriteRecipeViews] = useState<FavoriteRecipeView[]>([]);
+  const { toast, show: showToast } = useNuToast();
 
   useEffect(() => {
     if (localFoods) { setCustomFoods([...localFoods]); return; }
     if (!visible || !user) return;
-    listCustomFoods(user.uid).then(setCustomFoods).catch(() => setCustomFoods([]));
-    if (includeRecipes) listNutritionRecipes(user.uid).then(setRecipes).catch(() => setRecipes([]));
+    // Etapa 9 (pendência #6) — reuses an in-memory, per-uid cache instead of
+    // re-paginating the user's ENTIRE custom-food/recipe collection every
+    // single time this picker opens; still pages through everything (never
+    // a truncated/incomplete list) the first time it's needed in a session,
+    // or after the cache's TTL/an edit invalidates it. See
+    // `nutritionOwnItemsCache.ts`'s doc comment for the full reasoning.
+    getAllCustomFoodsCached(user.uid).then(setCustomFoods).catch(() => setCustomFoods([]));
+    if (includeRecipes) getAllRecipesCached(user.uid).then(setRecipes).catch(() => setRecipes([]));
   }, [visible, user, includeRecipes, localFoods]);
+
+  // Etapa 9 (pendência #1) — resolves the user's favorited foods/recipes so
+  // the empty-query browse can offer them directly, same bounded (≤20 ids
+  // total) resolution `NutritionLibraryScreen` already uses — never a scan,
+  // one `getDoc` per favorited id. Only for the logging catalog (recent
+  // CONSUMPTION/favorites have no bearing on the generation-catalog pickers).
+  useEffect(() => {
+    if (!visible || !user || catalog !== 'logging') { setFavoriteFoodViews([]); setFavoriteRecipeViews([]); return; }
+    if (favoriteFoodIds && favoriteFoodIds.length > 0) loadFavoriteFoodsCached(user.uid, favoriteFoodIds).then(setFavoriteFoodViews).catch(() => setFavoriteFoodViews([]));
+    else setFavoriteFoodViews([]);
+    if (includeRecipes && favoriteRecipeIds && favoriteRecipeIds.length > 0) loadFavoriteRecipesCached(user.uid, favoriteRecipeIds).then(setFavoriteRecipeViews).catch(() => setFavoriteRecipeViews([]));
+    else setFavoriteRecipeViews([]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-resolve whenever the id lists themselves change, not on every render
+  }, [visible, user, catalog, includeRecipes, favoriteFoodIds?.join(','), favoriteRecipeIds?.join(',')]);
 
   useEffect(() => {
     if (presentation === 'sheet') {
@@ -331,20 +372,32 @@ export function FoodSearchScreen({
       .finally(() => { if (requestId === searchRequestRef.current) setLoadingMore(false); });
   };
 
+  // Etapa 8 — multi-word/accent-consistent matching (`matchesAllQueryWords`),
+  // favorites as a complementary (tie-break only) signal — textual
+  // relevance (match or not) stays primary, never overridden.
   const matchingCustom = useMemo(() => {
-    const needle = text.trim().toLocaleLowerCase('pt-BR');
-    if (needle.length < 2) return [];
-    return customFoods.filter((food) => food.name.toLocaleLowerCase('pt-BR').includes(needle));
-  }, [customFoods, text]);
+    if (text.trim().length < 2) return [];
+    const matched = customFoods.filter((food) => matchesAllQueryWords(food.name, text));
+    return sortFavoritesFirst(matched, (food) => favoriteFoodIds?.includes(food.id) ?? false);
+  }, [customFoods, text, favoriteFoodIds]);
   const matchingRecipes = useMemo(() => {
-    const needle = text.trim().toLocaleLowerCase('pt-BR');
-    if (needle.length < 2) return [];
-    return recipes.filter((recipe) => recipe.name.toLocaleLowerCase('pt-BR').includes(needle));
-  }, [recipes, text]);
+    if (text.trim().length < 2) return [];
+    const matched = recipes.filter((recipe) => matchesAllQueryWords(recipe.name, text));
+    return sortFavoritesFirst(matched, (recipe) => favoriteRecipeIds?.includes(recipe.id) ?? false);
+  }, [recipes, text, favoriteRecipeIds]);
 
-  const visibleResults = results.filter((food) => !excluded.has(food.id));
   const visibleCustom = matchingCustom.filter((food) => !excluded.has(food.id));
   const visibleRecipes = matchingRecipes.filter((recipe) => !excluded.has(recipe.id));
+  // Etapa 9 (pendência #4) — etapa 8 used to suppress any catalog/food-log
+  // result sharing the exact normalized NAME of one of the user's own
+  // custom foods, on the assumption a name match meant the same food. It
+  // doesn't: two DIFFERENT foods (different brand, different preparation)
+  // can share a name, and the suppressed catalog entry simply disappeared
+  // with no way to reach it. Both now stay visible, distinguished by the
+  // "Meu alimento" badge `FoodRow` already renders for the custom one —
+  // real identity-level dedup (same source/barcode within the catalog
+  // itself) is unrelated and untouched.
+  const visibleResults = results.filter((food) => !excluded.has(food.id));
   const showEmpty = !loading && text.trim().length >= 2
     && visibleResults.length === 0 && visibleCustom.length === 0 && visibleRecipes.length === 0 && !error;
 
@@ -377,16 +430,62 @@ export function FoodSearchScreen({
     }
   };
 
+  /**
+   * Etapa 10 (auditoria final, achado A5) — `calculateStoredRecipeNutrition`
+   * returns the recipe's TOTAL (sum of every ingredient, at whatever total
+   * weight the recipe happens to have), not a per-100g value. Passing that
+   * total straight through as `nutritionPer100g` made every downstream
+   * grams/portion preview (`RecipeQuantityModal`'s `NuStepper`, etapa 9)
+   * multiply the WHOLE recipe's nutrition by `grams/100` instead of the
+   * correct per-100g slice — for an 850 g recipe, requesting 150 g showed
+   * roughly 8.5× the real calories. `calculateStoredRecipeBreakdown(...)
+   * .per100g` is the value this call site always needed; the eventual
+   * diary write was never affected (the server always re-resolves fresh,
+   * correctly, via the same breakdown function) — this only fixes what the
+   * user sees before confirming.
+   */
   const selectRecipe = async (recipe: NutritionRecipe<Timestamp>) => {
     if (!user) return;
     setSelectingRecipeId(recipe.id);
     try {
-      const nutritionPer100g = await calculateStoredRecipeNutrition(user.uid, recipe.id);
-      trackedSelect({ foodId: recipe.id, name: recipe.name, origin: 'recipe', nutritionPer100g });
+      const { per100g } = await calculateStoredRecipeBreakdown(user.uid, recipe.id);
+      trackedSelect({ foodId: recipe.id, name: recipe.name, origin: 'recipe', nutritionPer100g: per100g });
     } catch {
       setError(true);
     } finally {
       setSelectingRecipeId(null);
+    }
+  };
+
+  /**
+   * Etapa 9 (pendência #5) — `foodLogSuggestions` is built from the diary's
+   * own FROZEN historical snapshot (`buildFoodLogSuggestions`'s doc
+   * comment) — correct for DISPLAYING what was eaten before, wrong for
+   * logging it again: the food may have been corrected in the catalog, or
+   * marked inactive, since. Selecting a suggestion now re-reads the
+   * CURRENT `foodLogCatalog` entry (one cheap `getDoc`, same cost class as
+   * `ensureFoodLogEntryMaterialized`'s own cache-hit path) and logs THAT —
+   * never the frozen value — exactly mirroring what `selectFoodLogResult`
+   * already does for a normal search result. The frozen snapshot itself is
+   * never touched; it keeps backing the diary's own past-day display.
+   */
+  const selectSuggestion = async (suggestion: FoodLogSuggestion) => {
+    setMaterializingId(suggestion.foodId);
+    try {
+      const fresh = await loadFoodLogEntry(suggestion.foodId);
+      if (!fresh || ('status' in fresh && fresh.status !== 'active')) {
+        setUnavailableSuggestionIds((prev) => new Set(prev).add(suggestion.foodId));
+        showToast(t('foodSearch.suggestionUnavailable'));
+        return;
+      }
+      trackedSelect({
+        foodId: fresh.id, name: fresh.name, origin: 'food_log', nutritionPer100g: fresh.nutritionPer100g,
+        sourceType: fresh.source.type, servings: fresh.servings, defaultServingId: fresh.defaultServingId,
+      });
+    } catch {
+      showToast(t('foodSearch.suggestionUnavailable'));
+    } finally {
+      setMaterializingId(null);
     }
   };
 
@@ -437,6 +536,98 @@ export function FoodSearchScreen({
     </View>
   );
 
+  /**
+   * Etapa 8 — empty-query browse: recent/frequent consumption first
+   * (`foodLogSuggestions`, zero extra reads — see its doc comment), then
+   * the user's own custom foods/recipes (already loaded, zero extra
+   * reads) as quick access, capped so this stays a lightweight shortcut
+   * rather than a second full library browser (`NutritionLibraryScreen`
+   * already owns that job). Only for `catalog === 'logging'` — recent
+   * CONSUMPTION has no bearing on the Nutrition Profile's generation-catalog pickers.
+   */
+  const QUICK_ACCESS_CAP = 8;
+  const visibleSuggestions = (foodLogSuggestions ?? []).filter((food) => !excluded.has(food.foodId) && !unavailableSuggestionIds.has(food.foodId));
+  const quickAccessCustom = customFoods.filter((food) => !excluded.has(food.id)).slice(0, QUICK_ACCESS_CAP);
+  const quickAccessRecipes = recipes.filter((recipe) => !excluded.has(recipe.id)).slice(0, QUICK_ACCESS_CAP);
+  // Etapa 9 (pendência #1) — never repeats an item already shown above in
+  // Recentes/Meus/Minhas receitas; favorites fill the gap those sections
+  // leave (a favorited catalog item that was never logged/created by hand).
+  const shownIds = useMemo(() => new Set([
+    ...visibleSuggestions.map((food) => food.foodId), ...quickAccessCustom.map((food) => food.id), ...quickAccessRecipes.map((recipe) => recipe.id),
+  ]), [visibleSuggestions, quickAccessCustom, quickAccessRecipes]);
+  const favoriteFoodsToShow = favoriteFoodViews.filter((food) => !excluded.has(food.foodId) && !shownIds.has(food.foodId));
+  const favoriteRecipesToShow = favoriteRecipeViews.filter((recipe) => !excluded.has(recipe.recipeId) && !shownIds.has(recipe.recipeId));
+  const hasBrowseContent = catalog === 'logging'
+    && (visibleSuggestions.length > 0 || quickAccessCustom.length > 0 || quickAccessRecipes.length > 0
+      || favoriteFoodsToShow.length > 0 || favoriteRecipesToShow.length > 0);
+  const browseSuggestions = (nu: boolean) => (
+    <View style={{ gap: 18 }}>
+      {visibleSuggestions.length > 0 ? (
+        <View style={{ gap: 4 }}>
+          <Text style={{ fontFamily: nu ? 'Archivo_600SemiBold' : theme.fonts.uiSemi, fontSize: 12, color: nu ? NU.faint : theme.colors.textFaint, textTransform: 'uppercase' }}>
+            {t('foodSearch.recentAndFrequent')}
+          </Text>
+          {visibleSuggestions.map((food) => (
+            <FoodRow key={food.foodId} name={food.name} origin="food_log"
+              kcal={food.nutritionPer100g.kcal} proteinG={food.nutritionPer100g.proteinG} per100g
+              favorited={favoriteFoodIds?.includes(food.foodId)}
+              onToggleFavorite={onToggleFavoriteFood ? () => onToggleFavoriteFood(food.foodId) : undefined}
+              trailing={materializingId === food.foodId ? <ActivityIndicator size="small" color={nu ? NU.faint : theme.colors.textFaint} /> : undefined}
+              onPress={() => { void selectSuggestion(food); }} />
+          ))}
+        </View>
+      ) : null}
+      {favoriteFoodsToShow.length > 0 || favoriteRecipesToShow.length > 0 ? (
+        <View style={{ gap: 4 }}>
+          <Text style={{ fontFamily: nu ? 'Archivo_600SemiBold' : theme.fonts.uiSemi, fontSize: 12, color: nu ? NU.faint : theme.colors.textFaint, textTransform: 'uppercase' }}>
+            {t('foodSearch.favorites')}
+          </Text>
+          {favoriteFoodsToShow.filter((food) => food.available && food.nutritionPer100g).map((food) => (
+            <FoodRow key={food.foodId} name={food.name} origin={food.origin}
+              kcal={food.nutritionPer100g!.kcal} proteinG={food.nutritionPer100g!.proteinG} per100g
+              favorited
+              onToggleFavorite={onToggleFavoriteFood ? () => onToggleFavoriteFood(food.foodId) : undefined}
+              onPress={() => trackedSelect({ foodId: food.foodId, name: food.name, origin: food.origin, nutritionPer100g: food.nutritionPer100g! })} />
+          ))}
+          {favoriteRecipesToShow.filter((recipe) => recipe.available && recipe.breakdown).map((recipe) => (
+            <FoodRow key={recipe.recipeId} name={recipe.name} origin="recipe" favorited
+              onToggleFavorite={onToggleFavoriteRecipe ? () => onToggleFavoriteRecipe(recipe.recipeId) : undefined}
+              trailing={selectingRecipeId === recipe.recipeId ? <ActivityIndicator size="small" color={nu ? NU.faint : theme.colors.textFaint} /> : undefined}
+              onPress={() => trackedSelect({ foodId: recipe.recipeId, name: recipe.name, origin: 'recipe', nutritionPer100g: recipe.breakdown!.per100g })} />
+          ))}
+        </View>
+      ) : null}
+      {quickAccessCustom.length > 0 ? (
+        <View style={{ gap: 4 }}>
+          <Text style={{ fontFamily: nu ? 'Archivo_600SemiBold' : theme.fonts.uiSemi, fontSize: 12, color: nu ? NU.faint : theme.colors.textFaint, textTransform: 'uppercase' }}>
+            {t('foodSearch.mine')}
+          </Text>
+          {quickAccessCustom.map((food) => (
+            <FoodRow key={food.id} name={food.name} origin="custom"
+              kcal={food.nutritionPer100g.kcal} proteinG={food.nutritionPer100g.proteinG} per100g
+              favorited={favoriteFoodIds?.includes(food.id)}
+              onToggleFavorite={onToggleFavoriteFood ? () => onToggleFavoriteFood(food.id) : undefined}
+              onPress={() => trackedSelect({ foodId: food.id, name: food.name, origin: 'custom', nutritionPer100g: food.nutritionPer100g })} />
+          ))}
+        </View>
+      ) : null}
+      {quickAccessRecipes.length > 0 ? (
+        <View style={{ gap: 4 }}>
+          <Text style={{ fontFamily: nu ? 'Archivo_600SemiBold' : theme.fonts.uiSemi, fontSize: 12, color: nu ? NU.faint : theme.colors.textFaint, textTransform: 'uppercase' }}>
+            {t('foodSearch.myRecipes')}
+          </Text>
+          {quickAccessRecipes.map((recipe) => (
+            <FoodRow key={recipe.id} name={recipe.name} origin="recipe"
+              favorited={favoriteRecipeIds?.includes(recipe.id)}
+              onToggleFavorite={onToggleFavoriteRecipe ? () => onToggleFavoriteRecipe(recipe.id) : undefined}
+              trailing={selectingRecipeId === recipe.id ? <ActivityIndicator size="small" color={nu ? NU.faint : theme.colors.textFaint} /> : undefined}
+              onPress={() => { void selectRecipe(recipe); }} />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+
   const createCustomFoodOverlay = (
     <CreateCustomFoodScreen
       visible={creatingFood}
@@ -453,70 +644,102 @@ export function FoodSearchScreen({
 
   if (presentation === 'inline') {
     if (!visible) return null;
+    // Dark NU chrome (RegisterMealScreen's embedded search) vs the profile/onboarding
+    // theme-driven look — same search/select/results logic either way, see below.
+    const inlineNu = variant === 'nutrition';
+    const clearSearch = () => {
+      searchRequestRef.current++;
+      setText(''); setResults([]); setCursor(null); setError(false); setLoading(false); setLoadingMore(false);
+      searchInputRef.current?.focus();
+    };
     return (
       <View style={{ gap: 10 }}>
-        {/* The ONLY thing the acquisition design changes down here is the
-            field itself. Results, the empty state and the error state are
-            shared with the profile wizard verbatim — they were reverted to
-            exactly that on request, and keeping one branch is what keeps them
-            from drifting apart again. */}
-        {variant === 'onboarding' ? (
-          <OnboardingSearchField
-            inputRef={searchInputRef}
-            value={text}
-            placeholder={t('foodSearch.placeholder')}
-            onChangeText={(value) => {
-              searchRequestRef.current++;
-              setText(value); setResults([]); setCursor(null); setError(false); setLoading(value.trim().length >= 2); setLoadingMore(false);
-            }}
-            onClear={() => {
-              searchRequestRef.current++;
-              setText(''); setResults([]); setCursor(null); setError(false); setLoading(false); setLoadingMore(false);
-              searchInputRef.current?.focus();
-            }}
-            clearLabel={t('foodSearch.clearSearch')}
-            onSubmit={() => runSearch(text)}
-          />
-        ) : (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14,
-          minHeight: 52, borderRadius: theme.radii.lg, backgroundColor: theme.colors.inputBackground,
-          borderWidth: 1, borderColor: theme.colors.inputBorder }}>
-          <Icon name="search" size={18} color={theme.colors.inputIcon} />
-          <TextInput
-            ref={searchInputRef} value={text}
-            onChangeText={(value) => {
-              searchRequestRef.current++;
-              setText(value); setResults([]); setCursor(null); setError(false); setLoading(value.trim().length >= 2); setLoadingMore(false);
-            }}
-            accessibilityLabel={t('foodSearch.placeholder')}
-            placeholder={t('foodSearch.placeholder')} placeholderTextColor={theme.colors.inputPlaceholder}
-            style={{ flex: 1, minHeight: 50, fontFamily: theme.fonts.ui, fontSize: 15, color: theme.colors.inputText }}
-            autoCorrect={false} returnKeyType="search" onSubmitEditing={() => runSearch(text)}
-          />
-          {text.length > 0 ? <Pressable onPress={() => {
-            searchRequestRef.current++; setText(''); setResults([]); setCursor(null); setError(false); setLoading(false); setLoadingMore(false);
-            searchInputRef.current?.focus();
-          }} accessibilityRole="button" accessibilityLabel={t('foodSearch.clearSearch')} hitSlop={8}>
-            <Icon name="x" size={16} color={theme.colors.textFaint} />
-          </Pressable> : null}
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View style={{ flex: 1 }}>
+            {/* The ONLY thing the acquisition design changes down here is the
+                field itself. Results, the empty state and the error state are
+                shared with the profile wizard verbatim — they were reverted to
+                exactly that on request, and keeping one branch is what keeps them
+                from drifting apart again. `inlineNu` adds a third, dark-palette
+                field for `RegisterMealScreen`'s embedded search, same shape. */}
+            {variant === 'onboarding' ? (
+              <OnboardingSearchField
+                inputRef={searchInputRef}
+                value={text}
+                placeholder={t('foodSearch.placeholder')}
+                onChangeText={(value) => {
+                  searchRequestRef.current++;
+                  setText(value); setResults([]); setCursor(null); setError(false); setLoading(value.trim().length >= 2); setLoadingMore(false);
+                }}
+                onClear={clearSearch}
+                clearLabel={t('foodSearch.clearSearch')}
+                onSubmit={() => runSearch(text)}
+              />
+            ) : inlineNu ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16,
+                height: 50, borderRadius: 12, backgroundColor: NU.surfaceSubtleStrong }}>
+                <Icon name="search" size={16} color={NU.faint} />
+                <TextInput
+                  ref={searchInputRef} value={text}
+                  onChangeText={(value) => {
+                    searchRequestRef.current++;
+                    setText(value); setResults([]); setCursor(null); setError(false); setLoading(value.trim().length >= 2); setLoadingMore(false);
+                  }}
+                  accessibilityLabel={t('foodSearch.placeholder')}
+                  placeholder={t('foodSearch.placeholder')} placeholderTextColor={NU.faint}
+                  style={{ flex: 1, fontFamily: 'Archivo_400Regular', fontSize: 15, color: NU.white }}
+                  autoCorrect={false} returnKeyType="search" onSubmitEditing={() => runSearch(text)}
+                />
+                {text.length > 0 ? (
+                  <Pressable onPress={clearSearch} accessibilityRole="button" accessibilityLabel={t('foodSearch.clearSearch')} hitSlop={8}>
+                    <Icon name="x" size={15} color={NU.faint} />
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14,
+                minHeight: 52, borderRadius: theme.radii.lg, backgroundColor: theme.colors.inputBackground,
+                borderWidth: 1, borderColor: theme.colors.inputBorder }}>
+                <Icon name="search" size={18} color={theme.colors.inputIcon} />
+                <TextInput
+                  ref={searchInputRef} value={text}
+                  onChangeText={(value) => {
+                    searchRequestRef.current++;
+                    setText(value); setResults([]); setCursor(null); setError(false); setLoading(value.trim().length >= 2); setLoadingMore(false);
+                  }}
+                  accessibilityLabel={t('foodSearch.placeholder')}
+                  placeholder={t('foodSearch.placeholder')} placeholderTextColor={theme.colors.inputPlaceholder}
+                  style={{ flex: 1, minHeight: 50, fontFamily: theme.fonts.ui, fontSize: 15, color: theme.colors.inputText }}
+                  autoCorrect={false} returnKeyType="search" onSubmitEditing={() => runSearch(text)}
+                />
+                {text.length > 0 ? <Pressable onPress={clearSearch} accessibilityRole="button" accessibilityLabel={t('foodSearch.clearSearch')} hitSlop={8}>
+                  <Icon name="x" size={16} color={theme.colors.textFaint} />
+                </Pressable> : null}
+              </View>
+            )}
+          </View>
+          {fieldAccessory}
         </View>
-        )}
         {/* Search feedback (typing hint, loading, error, empty state, results)
             renders ABOVE the selected-foods card below, not after it — typing
             should surface matches right under the field, not push them below
             whatever is already picked. */}
         {text.length > 0 && text.trim().length < 2 ? (
-          <Text style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.textFaint }}>{t('foodSearch.typeMore')}</Text>
+          <Text style={{ fontFamily: inlineNu ? 'Archivo_400Regular' : theme.fonts.ui, fontSize: 13, color: inlineNu ? NU.faint : theme.colors.textFaint }}>{t('foodSearch.typeMore')}</Text>
         ) : loading ? (
-          <ActivityIndicator accessibilityLabel={t('foodSearch.title')} color={theme.colors.primaryEmphasis} />
+          <ActivityIndicator accessibilityLabel={t('foodSearch.title')} color={inlineNu ? NU.blueHi : theme.colors.primaryEmphasis} />
         ) : error ? (
           <View style={{ gap: 8 }}>
-            <Text style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.feedbackErrorTextStrong }}>{t('foodSearch.error')}</Text>
-            <CtaButton onPress={() => runSearch(text)}>{t('foodSearch.retry')}</CtaButton>
+            <Text style={{ fontFamily: inlineNu ? 'Archivo_400Regular' : theme.fonts.ui, fontSize: 13, color: inlineNu ? NU.danger : theme.colors.feedbackErrorTextStrong }}>{t('foodSearch.error')}</Text>
+            {inlineNu ? (
+              <NuButton ghost onPress={() => runSearch(text)}>{t('foodSearch.retry')}</NuButton>
+            ) : (
+              <CtaButton onPress={() => runSearch(text)}>{t('foodSearch.retry')}</CtaButton>
+            )}
           </View>
         ) : showEmpty ? (
           <View style={{ gap: 10 }}>
-            <Text style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.textFaint }}>{t('foodSearch.empty')}</Text>
+            <Text style={{ fontFamily: inlineNu ? 'Archivo_400Regular' : theme.fonts.ui, fontSize: 13, color: inlineNu ? NU.faint : theme.colors.textFaint }}>{t('foodSearch.empty')}</Text>
             {onRequestCreateFood ? (
               <Pressable
                 onPress={() => { Keyboard.dismiss(); onRequestCreateFood(); }}
@@ -527,15 +750,15 @@ export function FoodSearchScreen({
                   marginBottom: 8, opacity: pressed ? 0.6 : 1,
                 })}
               >
-                <Text style={{ fontFamily: theme.fonts.uiSemi, fontSize: 14,
-                  lineHeight: 20, color: theme.colors.primaryEmphasis,
+                <Text style={{ fontFamily: inlineNu ? 'Archivo_600SemiBold' : theme.fonts.uiSemi, fontSize: 14,
+                  lineHeight: 20, color: inlineNu ? NU.secondary : theme.colors.primaryEmphasis,
                   textDecorationLine: 'underline', textAlign: 'center' }}>
                   {t('foodSearch.emptyCta')}
                 </Text>
               </Pressable>
             ) : null}
           </View>
-        ) : text.trim().length >= 2 ? resultsList(false) : null}
+        ) : text.trim().length >= 2 ? resultsList(inlineNu) : hasBrowseContent ? browseSuggestions(inlineNu) : null}
         {inlineBelowField}
       </View>
     );
@@ -574,7 +797,7 @@ export function FoodSearchScreen({
         </View>
 
         <ScrollView style={{ flex: 1, marginTop: 12 }} contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
-          {text.trim().length < 2 ? (
+          {text.trim().length === 0 && hasBrowseContent ? browseSuggestions(true) : text.trim().length < 2 ? (
             <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, color: NU.faint, textAlign: 'center', marginTop: 24 }}>
               {t('foodSearch.typeMore')}
             </Text>
@@ -583,9 +806,12 @@ export function FoodSearchScreen({
               <SkeletonBlock height={52} /><SkeletonBlock height={52} /><SkeletonBlock height={52} />
             </View>
           ) : error ? (
-            <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, color: NU.danger, textAlign: 'center', marginTop: 24 }}>
-              {t('foodSearch.error')}
-            </Text>
+            <View style={{ alignItems: 'center', gap: 14, marginTop: 24 }}>
+              <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, color: NU.danger, textAlign: 'center' }}>
+                {t('foodSearch.error')}
+              </Text>
+              <NuButton ghost onPress={() => runSearch(text)} style={{ width: '70%' }}>{t('foodSearch.retry')}</NuButton>
+            </View>
           ) : showEmpty ? (
             <View style={{ alignItems: 'center', gap: 14, marginTop: 24 }}>
               <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, color: NU.faint, textAlign: 'center' }}>
@@ -637,9 +863,12 @@ export function FoodSearchScreen({
               <SkeletonBlock height={52} /><SkeletonBlock height={52} /><SkeletonBlock height={52} />
             </View>
           ) : error ? (
-            <Text style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.feedbackErrorTextStrong, textAlign: 'center', marginTop: 24 }}>
-              {t('foodSearch.error')}
-            </Text>
+            <View style={{ alignItems: 'center', gap: 14, marginTop: 24 }}>
+              <Text style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.feedbackErrorTextStrong, textAlign: 'center' }}>
+                {t('foodSearch.error')}
+              </Text>
+              <CtaButton onPress={() => runSearch(text)} style={{ width: '70%' }}>{t('foodSearch.retry')}</CtaButton>
+            </View>
           ) : showEmpty ? (
             <View style={{ alignItems: 'center', gap: 14, marginTop: 24 }}>
               <Text style={{ fontFamily: theme.fonts.ui, fontSize: 13, color: theme.colors.textFaint, textAlign: 'center' }}>
@@ -665,6 +894,7 @@ export function FoodSearchScreen({
         </NuPanel>
         {visible ? createCustomFoodOverlay : null}
         {visible ? overlay : null}
+        {visible ? <NuToast toast={toast} /> : null}
       </>
     );
   }
@@ -674,6 +904,7 @@ export function FoodSearchScreen({
       {body}
       {createCustomFoodOverlay}
       {overlay}
+      <NuToast toast={toast} />
     </Modal>
   );
 }

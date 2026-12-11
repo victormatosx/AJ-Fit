@@ -45,11 +45,67 @@ export function roundNutritionValues(values: NutritionFoodNutritionValues): Nutr
     fiberG: values.fiberG == null ? null : roundNutrition(values.fiberG) };
 }
 
+/**
+ * Inverse of `nutrientsForGrams` — recovers the per-100g basis an already-
+ * logged amount implies. Used ONLY to upgrade a diary item logged before
+ * `snapshotPer100g` existed (`rescaleLoggedNutrition` below); never to
+ * second-guess a value freshly resolved from the source food/recipe.
+ */
+export function per100gFromLoggedAmount(amount: NutritionFoodNutritionValues, grams: number): NutritionFoodNutritionValues {
+  validateNutritionValues(amount);
+  if (!Number.isFinite(grams) || grams <= 0 || grams > 10000) throw new Error('INVALID_GRAMS');
+  const scale = 100 / grams;
+  return { kcal: amount.kcal * scale, proteinG: amount.proteinG * scale,
+    carbsG: amount.carbsG * scale, fatG: amount.fatG * scale,
+    fiberG: amount.fiberG == null ? null : amount.fiberG * scale };
+}
+
+/**
+ * Rescales an already-logged diary item to new grams from its OWN frozen
+ * per-100g basis — never re-reads the originating catalog food, custom
+ * food or recipe. This is what makes editing a logged item's quantity safe
+ * against the source being edited or deleted later (diary integrity audit
+ * §1/§5), and immune to cumulative rounding drift across repeated edits:
+ * every call rescales from the SAME fixed anchor (`per100g`), never by
+ * chaining off the previous call's already-rounded result.
+ *
+ * `basis.per100g` is `undefined` only for items logged before this field
+ * existed — derived once from the stored `amount`/`grams` pair and
+ * returned alongside the rescaled amount, so the caller can persist it and
+ * upgrade the item in place. No migration pass is ever needed: the first
+ * edit of a legacy item is also the edit that stops it from drifting.
+ */
+export function rescaleLoggedNutrition(
+  basis: { amount: NutritionFoodNutritionValues; grams: number; per100g?: NutritionFoodNutritionValues | null },
+  newGrams: number,
+): { amount: NutritionFoodNutritionValues; per100g: NutritionFoodNutritionValues } {
+  const per100g = basis.per100g ?? per100gFromLoggedAmount(basis.amount, basis.grams);
+  return { amount: roundNutritionValues(nutrientsForGrams(per100g, newGrams)), per100g };
+}
+
+/**
+ * Etapa 7 — raised from 6: real home recipes routinely exceed a 6-item
+ * ingredient list (seasonings, aromatics, etc.), and nothing about the
+ * server-side architecture (etapa 6) actually requires a cap this low —
+ * `createNutritionRecipeV1`/`updateNutritionRecipeV1` read at most one
+ * `nutritionFoods` doc per distinct `custom_` ingredient inside their own
+ * transaction, far under Firestore's 500-document-per-transaction limit
+ * even at several times this value. 12 is chosen as a generous but still
+ * bounded ceiling — single source of truth, mirrored into
+ * `functions/src/nutrition/shared/nutrition/catalog/math.ts` by
+ * `scripts/syncNutritionToFunctions.cjs` and imported by both the client
+ * pre-validation (`src/services/nutritionRecipes.ts`) and the two
+ * authoritative server checks (`functions/src/nutrition/library/recipes.ts`,
+ * `functions/src/nutrition/diary/mutate.ts`) instead of each repeating its
+ * own literal.
+ */
+export const MAX_RECIPE_INGREDIENTS = 12;
+
 export function calculateRecipeNutrition(
   ingredients: readonly NutritionRecipeIngredient[],
   foods: ReadonlyMap<string, NutritionFoodNutritionValues>,
 ): NutritionFoodNutritionValues {
-  if (ingredients.length < 1 || ingredients.length > 6) throw new Error('INVALID_RECIPE_INGREDIENTS');
+  if (ingredients.length < 1 || ingredients.length > MAX_RECIPE_INGREDIENTS) throw new Error('INVALID_RECIPE_INGREDIENTS');
   const portions = ingredients.map(({ foodId, grams }) => {
     const values = foods.get(foodId);
     if (!values) throw new Error(`MISSING_RECIPE_FOOD:${foodId}`);

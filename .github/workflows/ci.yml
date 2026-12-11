@@ -78,6 +78,13 @@ jobs:
       - run: npm run test:integration:preflight
       - run: npm run test:rules
       - run: npm run test:integration
+      # Etapa 10 (auditoria final, achado M6) — as 4 Cloud Functions de Minha
+      # Biblioteca (createNutritionRecipeV1/updateNutritionRecipeV1/
+      # deleteNutritionRecipeV1/deleteCustomFoodV1) tinham sua ÚNICA cobertura
+      # de teste gated por NUTRITION_LIBRARY_INTEGRATION=1, uma env var que
+      # nenhum job de CI definia — o arquivo nunca executava. Este passo o
+      # roda explicitamente contra o Emulador real.
+      - run: npm run test:integration:nutritionLibrary
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

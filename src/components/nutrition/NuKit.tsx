@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useTranslation } from 'react-i18next';
 import Svg, { Circle } from 'react-native-svg';
 import { Icon, type IconName } from '../ui/Icon';
 
@@ -215,6 +216,7 @@ export function NuSelectPill({ on, children, onPress }: { on: boolean; children:
 
 /** `NcPanel` — bottom sheet chrome ONLY (backdrop + sliding panel). Renders as a plain absolute-positioned `View`, never a second native `Modal` — the Nutrition screens already stack secondary sheets this way inside their one real `Modal` (see `NutritionShell.tsx`), and a real nested Modal reintroduces the native-modal-stacking bug those screens' own comments document. */
 export function NuPanel({ visible, onClose, children, avoidKeyboard = false, contentStyle, animatedHeight }:  { visible: boolean; onClose: () => void; children: React.ReactNode; avoidKeyboard?: boolean; contentStyle?: StyleProp<ViewStyle>; animatedHeight?: Animated.WithAnimatedValue<ViewStyle>['height'] }) {
+  const { t } = useTranslation('common');
   // Same slide-up entrance every other full-screen Nutrição flow gets from
   // its native `<Modal animationType="slide">` (CreateCustomFoodScreen,
   // CreateRecipeScreen, RegisterMealScreen itself) — `NuPanel` can't use
@@ -246,7 +248,7 @@ export function NuPanel({ visible, onClose, children, avoidKeyboard = false, con
     // overlay used to guard against with these exact values).
     <KeyboardAvoidingView enabled={avoidKeyboard} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[StyleSheet.absoluteFill, { zIndex: 50, elevation: 50 }]} pointerEvents="box-none">
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(2,0,16,0.65)', opacity: backdropOpacity }]}>
-        <Pressable onPress={onClose} style={StyleSheet.absoluteFill} accessibilityLabel="Fechar" />
+        <Pressable onPress={onClose} style={StyleSheet.absoluteFill} accessibilityLabel={t('actions.close')} />
       </Animated.View>
       {/* Layout stays on a separate JS-driven node. Native entrance transforms
           must never promote the node carrying animated height to the native driver. */}
@@ -272,6 +274,7 @@ export function NuPanel({ visible, onClose, children, avoidKeyboard = false, con
 
 /** `NcSheet` header — left-aligned title / close (×) button, same layout every "Criar Alimento"/"Criar Receita"/`RegisterMealScreen` header already uses, standardized here so every internal Nutrição screen matches instead of some using a centered-title back-chevron. Pairs with each screen's own existing `<Modal>` — it does not render a `Modal` itself. */
 export function NuSheetHeader({ title, onBack }: { title: string; onBack: () => void }) {
+  const { t } = useTranslation('common');
   // Every caller already renders this inside a `<SafeAreaView edges={['top', ...]}>`
   // (RegisterMealScreen, FoodSearchScreen, NutritionDiaryScreen, etc.), which
   // already insets for the status bar/notch — a large fixed `paddingTop` on
@@ -280,7 +283,7 @@ export function NuSheetHeader({ title, onBack }: { title: string; onBack: () => 
   return (
     <View style={{ paddingTop: 8, paddingHorizontal: 22, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
       <Text style={{ flex: 1, fontFamily: 'Archivo_700Bold', fontSize: 18, color: NU.white }} numberOfLines={1}>{title}</Text>
-      <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="Fechar" style={{ padding: 6 }}>
+      <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel={t('actions.close')} style={{ padding: 6 }}>
         <Icon name="x" size={20} color={NU.faint} />
       </Pressable>
     </View>
@@ -339,19 +342,32 @@ export function NuThinBar({ value, max, color = NU.strong, tickPct, dashed }: { 
 }
 
 /** `NcStepper` — circular minus/value/plus control. */
-export function NuStepper({ value, sub, onMinus, onPlus, minusDisabled, plusDisabled }: {
+export function NuStepper({ value, sub, onMinus, onPlus, minusDisabled, plusDisabled, minusLabel, plusLabel }: {
   value: React.ReactNode;
   sub?: string | null;
   onMinus: () => void;
   onPlus: () => void;
   minusDisabled?: boolean;
   plusDisabled?: boolean;
+  /**
+   * Etapa 10 (B4.1) — the minus/plus buttons previously had no
+   * `accessibilityLabel` at all, only the visual icon; a screen reader
+   * announced each as a bare "button", with no indication of which
+   * direction it adjusts. Required (not defaulted inside this file) so
+   * every call site states explicitly what it increments/decrements
+   * (e.g. "Diminuir gramas" vs. a generic "Diminuir") — `t('stepper.decrease')`/
+   * `t('stepper.increase')` are the sensible defaults when nothing more
+   * specific applies.
+   */
+  minusLabel: string;
+  plusLabel: string;
 }) {
-  const btn = (icon: IconName, onPress: () => void, disabled?: boolean) => (
+  const btn = (icon: IconName, onPress: () => void, label: string, disabled?: boolean) => (
     <Pressable
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
+      accessibilityLabel={label}
       style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.3 : 1 }}
     >
       <Icon name={icon} size={18} color={NU.white} />
@@ -359,12 +375,12 @@ export function NuStepper({ value, sub, onMinus, onPlus, minusDisabled, plusDisa
   );
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
-      {btn('minus', onMinus, minusDisabled)}
+      {btn('minus', onMinus, minusLabel, minusDisabled)}
       <View style={{ flex: 1, alignItems: 'center' }}>
         {typeof value === 'string' ? <Text style={{ fontFamily: 'Archivo_700Bold', fontSize: 24, color: NU.white }}>{value}</Text> : value}
         {sub ? <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 12, color: NU.faint, marginTop: 2 }}>{sub}</Text> : null}
       </View>
-      {btn('plus', onPlus, plusDisabled)}
+      {btn('plus', onPlus, plusLabel, plusDisabled)}
     </View>
   );
 }
@@ -445,10 +461,23 @@ export function NuToast({ toast }: { toast: NuToastState }) {
   return (
     <Animated.View
       pointerEvents="none"
+      // Etapa 10 (auditoria final, achado A6) — same reasoning as `NuPanel`'s
+      // own `zIndex`/`elevation` comment: Android resolves sibling stacking
+      // by elevation first. A caller that renders this as a SIBLING of a
+      // `NuPanel` (e.g. `FoodSearchScreen`'s sheet presentation) previously
+      // had no defense against the panel's backdrop painting on top on
+      // Android, silently hiding the toast. Higher than `NuPanel`'s 50 —
+      // this notification must always win against any overlay below it.
       style={{
         position: 'absolute', top: 58, left: 24, right: 24, opacity,
-        alignItems: 'center',
+        alignItems: 'center', zIndex: 100, elevation: 100,
       }}
+      // Etapa 10 (B4.1) — a toast that disappears after ~2s was previously
+      // 100% invisible to screen readers (no live region at all). "polite"
+      // (not "assertive") so it never interrupts whatever VoiceOver/TalkBack
+      // is already announcing — it just gets queued.
+      accessibilityLiveRegion="polite"
+      accessibilityRole="alert"
     >
       <View style={{ paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, backgroundColor: NU.panel, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
         <Text style={{ fontFamily: 'Archivo_600SemiBold', fontSize: 13, color: NU.white }}>{toast.msg}</Text>

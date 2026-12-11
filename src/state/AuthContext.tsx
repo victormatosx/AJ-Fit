@@ -60,6 +60,8 @@ import {
 import { removeEvolutionSummaryPresentationCache } from '../lib/evolutionSummaryPresentationCache';
 import { removeHomePresentationSnapshot } from '../lib/homePresentationSnapshot';
 import { clearWidgetSnapshot } from '../widgets/widgetSnapshotSync';
+import { clearNutritionOwnItemsCache } from '../services/nutritionOwnItemsCache';
+import { clearNutritionFavoritesCache } from '../services/nutritionFavorites';
 import { recordPerfMark } from '../lib/perf';
 import { normalizeWeekdays, trainingDaysValid } from '../lib/questionnaireSchema';
 import {
@@ -736,6 +738,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearUserState();
         await cleanupRestSessionArtifacts();
         await signOutUser();
+        // Etapa 10 (auditoria final, B3.3) — the in-memory nutrition caches
+        // (`nutritionOwnItemsCache.ts`, favorites in `nutritionFavorites.ts`)
+        // are already keyed per-uid, so they never leak one account's data
+        // into another's lookup — but on a SHARED device, a signed-out
+        // user's lists would otherwise sit in memory until their TTL
+        // expires. Wipe both entirely on every logout, regardless of uid.
+        clearNutritionOwnItemsCache();
+        clearNutritionFavoritesCache();
         // `clearWidgetSnapshot` has no `uid` parameter — unlike the
         // uid-keyed presentation caches above, the Home Screen Widgets
         // snapshot is a single shared native slot, not one cache per uid

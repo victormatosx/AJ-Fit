@@ -37,7 +37,7 @@ function flow() {
     recipeQuantityPick: null as { origin: string; foodId: string } | null,
     recipeQuantityRecipe: null as unknown,
     addingDiaryFood: false, diaryAddInFlight: { current: false },
-    favoriteFoodIds: [], favoriteRecipeIds: [], recentFoodIds: [],
+    favoriteFoodIds: [], favoriteRecipeIds: [], recentFoodIds: [], foodLogSuggestions: [],
     handleToggleFavoriteFood: vi.fn(), handleToggleFavoriteRecipe: vi.fn(),
     Keyboard: { dismiss: vi.fn() }, Alert: { alert: vi.fn() }, t: (key: string) => key,
     foodPickOriginToDiarySource, addDiaryFood, trackNutritionEvent: vi.fn(),

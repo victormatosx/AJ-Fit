@@ -1,5 +1,7 @@
 export { favoriteCatalogMeal } from './nutrition/catalogLinking/favoriteMeal';
 export { logCatalogMeal } from './nutrition/catalogLinking/logMeal';
+export { createNutritionRecipeV1, updateNutritionRecipeV1, deleteNutritionRecipeV1 } from './nutrition/library/recipes';
+export { deleteCustomFoodV1 } from './nutrition/library/foods';
 import { onCall, onRequest } from 'firebase-functions/v2/https';
 export { requestNutritionPlanGeneration } from './nutrition/generation/request';
 export { onNutritionGenerationJobCreated, retryNutritionGenerationJobs } from './nutrition/generation/worker';

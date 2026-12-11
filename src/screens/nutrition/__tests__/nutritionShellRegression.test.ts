@@ -132,7 +132,7 @@ describe('NutritionShell integration regressions', () => {
     expect(body).toMatch(/\{mealDetailsAndModals\}/);
     for (const tag of [
       '<RegisterMealScreen', '<NutritionDiaryScreen', '<FoodSearchScreen', '<RecipeQuantityModal',
-      '<NutritionPlanHistoryScreen', '<NutritionFoodFavoritesScreen', '<NutritionFavoritesScreen',
+      '<NutritionPlanHistoryScreen', '<NutritionLibraryScreen',
       '<CreateCustomFoodScreen', '<CreateRecipeScreen',
     ]) {
       expect(body).toContain(tag);

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, ScrollView, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -37,7 +37,7 @@ export type NutritionHomeState =
     kind: 'plan'; plan: NutritionPlanDoc; todayDiary: NutritionDailyLogDoc | null;
     weeklySummary: NutritionWeeklySummary | null; weeklyWeight: NutritionWeeklyWeightSummary | null; weeklyLoading: boolean;
     onOpenMeal: (slot: NutritionMealSlot) => void; onOpenFullPlan: () => void; onOpenDiarySlot: (slot: NutritionMealSlot) => void;
-    onOpenDiary: () => void; onOpenHistory: () => void; onOpenFavorites: () => void; onOpenMealFavorites: () => void;
+    onOpenDiary: () => void; onOpenHistory: () => void; onOpenLibrary: () => void;
     onOpenWeekly: () => void;
     onRegisterMeal: () => void;
   };
@@ -320,15 +320,18 @@ export function NutritionHomeScreen({
             />
           </View>
 
-          {/* §3.8 — shortcuts. */}
+          {/* §3.8 — shortcuts. Etapa 9 (P2-13) — "Biblioteca"/"Histórico" são
+              destinos de navegação (não ações diretas como as duas de cima),
+              então ganham um tratamento visual mais leve em vez de competir
+              em igualdade de peso com "Criar alimento"/"Criar receita" —
+              mesma lista, sem remover nenhum atalho. */}
           <View style={{ marginTop: 24, paddingHorizontal: 22 }}>
             <NuCap style={{ marginBottom: 10 }}>{t('home.quickAccess.title')}</NuCap>
             <View style={{ gap: 8 }}>
               <QuickAccessRow icon="plus" label={t('home.quickAccess.customFood')} description={t('home.quickAccess.customFoodDescription')} onPress={onCreateCustomFood} />
               <QuickAccessRow icon="utensils" label={t('home.quickAccess.recipe')} description={t('home.quickAccess.recipeDescription')} onPress={onCreateRecipe} />
-              <QuickAccessRow icon="heart" label={t('home.quickAccess.favorites')} description={t('home.quickAccess.favoritesDescription')} onPress={state.onOpenFavorites} />
-              <QuickAccessRow icon="star" label={t('home.quickAccess.savedMeals')} description={t('home.quickAccess.savedMealsDescription')} onPress={state.onOpenMealFavorites} />
-              <QuickAccessRow icon="file-text" label={t('home.quickAccess.history')} description={t('home.quickAccess.historyDescription')} onPress={state.onOpenHistory} />
+              <QuickAccessRow compact icon="book" label={t('home.quickAccess.library')} description={t('home.quickAccess.libraryDescription')} onPress={state.onOpenLibrary} />
+              <QuickAccessRow compact icon="file-text" label={t('home.quickAccess.history')} description={t('home.quickAccess.historyDescription')} onPress={state.onOpenHistory} />
             </View>
           </View>
         </ScrollView>
@@ -403,9 +406,20 @@ function NutritionTicker({
   // as Home — without this guard the native-driven loop below would keep
   // running forever on an invisible screen (see `EvolutionTicker.tsx`).
   const isActive = useIsScreenActive();
+  // Etapa 9 (P2-17) — a permanent, infinite marquee is exactly the kind of
+  // motion `prefers-reduced-motion` exists to suppress; the ticker's own
+  // text is still fully readable (and already duplicated for the loop) with
+  // the animation simply never started.
+  const [reduceMotion, setReduceMotion] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((value) => { if (mounted) setReduceMotion(value); });
+    const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
+    return () => { mounted = false; subscription.remove(); };
+  }, []);
 
   useEffect(() => {
-    if (!cycleWidth || !isActive) return;
+    if (!cycleWidth || !isActive || reduceMotion) return;
     translateX.setValue(0);
     const loop = Animated.loop(
       Animated.timing(translateX, {
@@ -417,7 +431,7 @@ function NutritionTicker({
     );
     loop.start();
     return () => loop.stop();
-  }, [cycleWidth, isActive, translateX]);
+  }, [cycleWidth, isActive, reduceMotion, translateX]);
 
   const renderItems = (keyPrefix: string, measure: boolean) => (
     <View
@@ -494,7 +508,8 @@ function NutritionWeekRow({
   );
 }
 
-function QuickAccessRow({ icon, label, description, onPress }: { icon: IconName; label: string; description: string; onPress: () => void }) {
+/** `compact` (etapa 9, P2-13) — same row, lighter weight: smaller icon/padding and a single-line description, for destinations ("Biblioteca"/"Histórico") rather than direct creation actions. */
+function QuickAccessRow({ icon, label, description, onPress, compact }: { icon: IconName; label: string; description: string; onPress: () => void; compact?: boolean }) {
   return (
     <Pressable
       onPress={onPress}
@@ -502,18 +517,18 @@ function QuickAccessRow({ icon, label, description, onPress }: { icon: IconName;
       accessibilityLabel={label}
       accessibilityHint={description}
       style={({ pressed }) => ({
-        paddingHorizontal: 20, paddingVertical: 14, borderRadius: 16,
+        paddingHorizontal: 20, paddingVertical: compact ? 12 : 14, borderRadius: 16,
         backgroundColor: pressed ? NU.surfaceSubtleStrong : NU.surfaceSubtle,
         borderWidth: 1, borderColor: NU.hairline,
         flexDirection: 'row', alignItems: 'center', gap: 16,
       })}
     >
       <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ width: 22, alignItems: 'center', flexShrink: 0 }}>
-        <Icon name={icon} size={22} color={NU.secondary} />
+        <Icon name={icon} size={compact ? 18 : 22} color={NU.secondary} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={{ fontFamily: 'Archivo_600SemiBold', fontSize: 16, lineHeight: 22, color: NU.white }}>{label}</Text>
-        <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, lineHeight: 18, color: NU.secondary, marginTop: 3 }}>{description}</Text>
+        <Text style={{ fontFamily: 'Archivo_600SemiBold', fontSize: compact ? 15 : 16, lineHeight: compact ? 20 : 22, color: NU.white }}>{label}</Text>
+        <Text numberOfLines={compact ? 1 : undefined} style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, lineHeight: 18, color: NU.secondary, marginTop: 3 }}>{description}</Text>
       </View>
       <Icon name="chevron-right" size={18} color={NU.secondary} />
     </Pressable>

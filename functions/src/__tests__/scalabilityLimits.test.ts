@@ -45,6 +45,8 @@ import { onSupportAdminMessageCreated } from '../supportV2/supportV2Triggers';
 import { onTrustedWorkoutLifecycleEventCreated } from '../telemetry/trustedWorkoutLifecycleTelemetry';
 import { requestAccountDeletion } from '../accountDeletion/requestAccountDeletion';
 import { retryNotificationDispatches } from '../notifications/retryScheduler';
+import { createNutritionRecipeV1, deleteNutritionRecipeV1, updateNutritionRecipeV1 } from '../nutrition/library/recipes';
+import { deleteCustomFoodV1 } from '../nutrition/library/foods';
 
 /**
  * `maxInstances` caps the blast radius of retries/fan-out (legacy workout
@@ -103,6 +105,11 @@ const PROTECTED_FUNCTIONS: readonly (readonly [string, unknown])[] = [
   ['onTrustedWorkoutLifecycleEventCreated', onTrustedWorkoutLifecycleEventCreated],
   ['requestAccountDeletion', requestAccountDeletion],
   ['retryNotificationDispatches', retryNotificationDispatches],
+  // Etapa 6 auditoria (2026-12) — Minha Biblioteca referential integrity moved server-side.
+  ['createNutritionRecipeV1', createNutritionRecipeV1],
+  ['updateNutritionRecipeV1', updateNutritionRecipeV1],
+  ['deleteNutritionRecipeV1', deleteNutritionRecipeV1],
+  ['deleteCustomFoodV1', deleteCustomFoodV1],
 ];
 
 const REQUIRED_MAX_INSTANCES = 3;
@@ -113,7 +120,7 @@ function resolvedMaxInstances(fn: unknown): number | null | undefined {
 
 describe('Cloud Functions scalability ceiling — resolved deploy manifest', () => {
   it(`protects exactly ${PROTECTED_FUNCTIONS.length} functions (update this suite deliberately, not by accident, if that count changes)`, () => {
-    expect(PROTECTED_FUNCTIONS).toHaveLength(41);
+    expect(PROTECTED_FUNCTIONS).toHaveLength(45);
   });
 
   for (const [name, fn] of PROTECTED_FUNCTIONS) {

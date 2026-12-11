@@ -10,7 +10,7 @@ export type IconName =
   | 'crown' | 'chevron-right' | 'chevron-down' | 'x' | 'swap' | 'list' | 'shield'
   | 'trophy' | 'camera' | 'google' | 'instagram' | 'share'
   | 'bell' | 'moon' | 'globe' | 'ruler' | 'download' | 'trash' | 'help-circle'
-  | 'message' | 'alert-triangle' | 'info' | 'file-text' | 'key' | 'star' | 'search' | 'copy' | 'run' | 'refresh' | 'more-vertical' | 'barcode';
+  | 'message' | 'alert-triangle' | 'info' | 'file-text' | 'key' | 'star' | 'search' | 'copy' | 'run' | 'refresh' | 'more-vertical' | 'barcode' | 'book';
 
 type Props = {
   name: IconName;
@@ -214,6 +214,8 @@ export function Icon({ name, size = 22, color: colorProp, stroke = 1.7, filled =
           <Path {...p} d="M13.8 7.2l1.6 3.6 3.6 1.2" />
         </Svg>
       );
+    case 'book':
+      return <Svg {...common}><Path {...p} d="M4 4.5A2.5 2.5 0 016.5 2H20v17H6.5A2.5 2.5 0 004 21.5V4.5z" /><Path {...p} d="M4 19.5A2.5 2.5 0 016.5 17H20" /></Svg>;
     default:
       return null;
   }

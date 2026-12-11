@@ -55,8 +55,7 @@ import { MealAlternativeResultScreen, type MealAlternativeViewState } from './Me
 import { NutritionDiaryScreen } from './NutritionDiaryScreen';
 import { RegisterMealScreen } from './RegisterMealScreen';
 import { NutritionPlanHistoryScreen } from './NutritionPlanHistoryScreen';
-import { NutritionFavoritesScreen } from './NutritionFavoritesScreen';
-import { NutritionFoodFavoritesScreen } from './NutritionFoodFavoritesScreen';
+import { NutritionLibraryScreen } from './NutritionLibraryScreen';
 import { CreateCustomFoodScreen } from './CreateCustomFoodScreen';
 import { CreateRecipeScreen } from './CreateRecipeScreen';
 import { FoodSearchScreen, type NutritionFoodPick } from './FoodSearchScreen';
@@ -65,7 +64,7 @@ import { FoodQuantityModal } from './FoodQuantityModal';
 import { NutritionWeeklySummaryScreen } from './NutritionWeeklySummaryScreen';
 import { useScreenFocusEffect } from '../../state/ScreenActivity';
 import { countBucket, trackNutritionEvent } from '../../nutrition/analytics';
-import { recentFoodLogIds } from '../../nutrition/foodLog/recent';
+import { buildFoodLogSuggestions, recentFoodLogIds } from '../../nutrition/foodLog/recent';
 
 type Route =
   | { name: 'home' } | { name: 'profile'; mode: 'create' | 'edit' } | { name: 'generating' } | { name: 'plan' }
@@ -120,6 +119,10 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   const [mealDetailsSlot, setMealDetailsSlot] = useState<NutritionMealSlot | null>(null);
   const [creatingCustomFood, setCreatingCustomFood] = useState(false);
   const [creatingRecipe, setCreatingRecipe] = useState(false);
+  /** Set only when "Criar receita"/"Editar" was tapped FROM inside Minha Biblioteca (etapas 5-6) — on close/created, reopens Library instead of just dismissing, same close-then-reopen precedent as `openRegisterMealForOption`. Never set for Home's own "Criar receita" quick access. */
+  const recipeCreationReturnsToLibrary = useRef(false);
+  /** Etapa 6 — non-null while `CreateRecipeScreen` is editing an EXISTING recipe (opened from Minha Biblioteca's item menu or its delete-blocked list); `null` means a blank "create" form, same shared screen either way. */
+  const [editingRecipeForCreateScreen, setEditingRecipeForCreateScreen] = useState<NutritionRecipe<Timestamp> | null>(null);
 
   // Diary.
   const [diaryVisible, setDiaryVisible] = useState(false);
@@ -163,10 +166,11 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   const [plansLoading, setPlansLoading] = useState(false);
   const [restoringPlanId, setRestoringPlanId] = useState<string | null>(null);
 
-  // Three intentionally separate concepts: food ids, recipe ids and
-  // snapshot-backed meal-option favorites.
-  const [favoriteItemsVisible, setFavoriteItemsVisible] = useState(false);
-  const [mealFavoritesVisible, setMealFavoritesVisible] = useState(false);
+  // Three intentionally separate persistence concepts (food ids, recipe
+  // ids, snapshot-backed meal-option favorites) presented together under
+  // ONE entry point (Minha Biblioteca, etapa 5) — unifying presentation
+  // only, never the underlying storage.
+  const [libraryVisible, setLibraryVisible] = useState(false);
   const [preferences, setPreferences] = useState<NutritionPreferencesDoc | null>(null);
   const [preferencesLoading, setPreferencesLoading] = useState(false);
   const [favoriteFoodIds, setFavoriteFoodIds] = useState<string[]>([]);
@@ -384,6 +388,10 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   // Reuse the already-subscribed bounded week: personalization adds no
   // diary reads to the per-keystroke catalog hot path.
   const recentFoodIds = useMemo(() => recentFoodLogIds(weeklyLogs, 20), [weeklyLogs]);
+  // Etapa 8 — "priorizar alimentos recentes e frequentemente consumidos
+  // quando a busca estiver vazia": same already-subscribed week, zero
+  // extra reads (see `buildFoodLogSuggestions`'s doc comment).
+  const foodLogSuggestions = useMemo(() => buildFoodLogSuggestions(weeklyLogs, 12), [weeklyLogs]);
 
   const weeklyWeight = useMemo(() => buildNutritionWeeklyWeightSummary({
     weekEndLocalDate: selectedWeekEnd,
@@ -654,12 +662,39 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
     });
   }, [uid, t]);
 
-  const openFavoriteItems = () => {
-    setFavoriteItemsVisible(true);
-  };
-  const openMealFavorites = () => {
+  /**
+   * Etapa 6 — a food/recipe deletion from Minha Biblioteca already
+   * atomically removed the id from `favoriteFoodIds`/`favoriteRecipeIds`
+   * server-side (`deleteCustomFood`/`deleteNutritionRecipe`'s own
+   * transactions). These only mirror that into THIS component's local
+   * optimistic state (same arrays `handleToggleFavoriteFood`/
+   * `handleToggleFavoriteRecipe` already own) — no Firestore write here,
+   * purely local bookkeeping so the id never lingers as a ghost favorite
+   * until the next full reload.
+   */
+  const handleFavoriteFoodIdRemoved = useCallback((foodId: string) => {
+    const next = favoriteFoodIdsRef.current.filter((id) => id !== foodId);
+    favoriteFoodIdsRef.current = next;
+    setFavoriteFoodIds(next);
+  }, []);
+  const handleFavoriteRecipeIdRemoved = useCallback((recipeId: string) => {
+    const next = favoriteRecipeIdsRef.current.filter((id) => id !== recipeId);
+    favoriteRecipeIdsRef.current = next;
+    setFavoriteRecipeIds(next);
+  }, []);
+
+  /**
+   * Opens Minha Biblioteca (etapa 5) — replaces the old separate
+   * "Meus favoritos"/"Refeições salvas" entry points with one. Still
+   * refreshes `preferences` on every open, same freshness guarantee the
+   * old `openMealFavorites` gave the Refeições tab's meal-option
+   * favorites; the Alimentos/Receitas tabs resolve `favoriteFoodIds`/
+   * `favoriteRecipeIds` reactively inside the screen itself, same as the
+   * old `NutritionFoodFavoritesScreen` already did.
+   */
+  const openLibrary = () => {
+    setLibraryVisible(true);
     if (!uid) return;
-    setMealFavoritesVisible(true);
     setPreferencesLoading(true);
     loadNutritionPreferences(uid)
       .then(setPreferences)
@@ -844,7 +879,7 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
           weeklySummary, weeklyWeight, weeklyLoading: !weeklyLoaded || plansLoading || assessmentsLoading,
           onOpenMeal: setMealDetailsSlot, onOpenFullPlan: () => setRoute({ name: 'plan' }),
           onOpenDiarySlot: (slot) => openDiary(slot), onOpenDiary: () => openDiary(), onOpenHistory: openHistory,
-          onOpenFavorites: openFavoriteItems, onOpenMealFavorites: openMealFavorites,
+          onOpenLibrary: openLibrary,
           onOpenWeekly: () => setRoute({ name: 'weekly', weekStartLocalDate: currentWeekStart }),
           onRegisterMeal: () => setRegisteringMealVisible(true),
         };
@@ -876,8 +911,17 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
       </Modal>
       <CreateRecipeScreen
         visible={creatingRecipe}
-        onClose={() => setCreatingRecipe(false)}
-        onCreated={() => setCreatingRecipe(false)}
+        editingRecipe={editingRecipeForCreateScreen}
+        onClose={() => {
+          setCreatingRecipe(false);
+          setEditingRecipeForCreateScreen(null);
+          if (recipeCreationReturnsToLibrary.current) { recipeCreationReturnsToLibrary.current = false; setLibraryVisible(true); }
+        }}
+        onCreated={() => {
+          setCreatingRecipe(false);
+          setEditingRecipeForCreateScreen(null);
+          if (recipeCreationReturnsToLibrary.current) { recipeCreationReturnsToLibrary.current = false; setLibraryVisible(true); }
+        }}
         favoriteFoodIds={favoriteFoodIds}
         recentFoodIds={recentFoodIds}
         onToggleFavoriteFood={handleToggleFavoriteFood}
@@ -919,6 +963,7 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
             catalog="logging"
             favoriteFoodIds={favoriteFoodIds}
             recentFoodIds={recentFoodIds}
+            foodLogSuggestions={foodLogSuggestions}
             favoriteRecipeIds={favoriteRecipeIds}
             onToggleFavoriteFood={handleToggleFavoriteFood}
             onToggleFavoriteRecipe={handleToggleFavoriteRecipe}
@@ -948,6 +993,7 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
                   visible={recipeQuantityPick != null}
                   recipeName={recipeQuantityPick?.name ?? ''}
                   recipe={recipeQuantityRecipe}
+                  nutritionPer100g={recipeQuantityPick?.nutritionPer100g}
                   saving={addingDiaryFood}
                   onClose={() => { if (addingDiaryFood) return; setRecipeQuantityPick(null); setRecipeQuantityRecipe(null); }}
                   onConfirm={(grams) => {
@@ -1006,7 +1052,10 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
         onRemove={handleRegisterMealRemove}
         favoriteFoodIds={favoriteFoodIds}
         recentFoodIds={recentFoodIds}
+        foodLogSuggestions={foodLogSuggestions}
+        favoriteRecipeIds={favoriteRecipeIds}
         onToggleFavoriteFood={handleToggleFavoriteFood}
+        onToggleFavoriteRecipe={handleToggleFavoriteRecipe}
       />
 
       <NutritionPlanHistoryScreen
@@ -1027,30 +1076,29 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
             .finally(() => setRestoringPlanId(null));
         }}
       />
-      <NutritionFoodFavoritesScreen
-        visible={favoriteItemsVisible}
+      <NutritionLibraryScreen
+        visible={libraryVisible}
+        onClose={() => setLibraryVisible(false)}
         favoriteFoodIds={favoriteFoodIds}
         favoriteRecipeIds={favoriteRecipeIds}
-        onClose={() => setFavoriteItemsVisible(false)}
         onToggleFavoriteFood={handleToggleFavoriteFood}
         onToggleFavoriteRecipe={handleToggleFavoriteRecipe}
-      />
-      <NutritionFavoritesScreen
-        visible={mealFavoritesVisible}
-        favorites={preferences?.favoriteMealOptions ?? []}
-        loading={preferencesLoading}
-        removingId={removingFavoriteId}
-        usingId={usingFavoriteId}
-        onClose={() => setMealFavoritesVisible(false)}
-        onRemove={(favoriteId) => {
+        onCreateRecipe={() => { recipeCreationReturnsToLibrary.current = true; setCreatingRecipe(true); }}
+        onEditRecipe={(recipe) => { recipeCreationReturnsToLibrary.current = true; setEditingRecipeForCreateScreen(recipe); setCreatingRecipe(true); }}
+        onFavoriteFoodIdRemoved={handleFavoriteFoodIdRemoved}
+        onFavoriteRecipeIdRemoved={handleFavoriteRecipeIdRemoved}
+        favoriteMealOptions={preferences?.favoriteMealOptions ?? []}
+        mealFavoritesLoading={preferencesLoading}
+        removingMealFavoriteId={removingFavoriteId}
+        usingMealFavoriteId={usingFavoriteId}
+        onRemoveMealFavorite={(favoriteId) => {
           if (!uid) return;
           setRemovingFavoriteId(favoriteId);
           removeFavoriteMealOption(uid, favoriteId)
             .then(() => setPreferences((prev) => (prev ? { ...prev, favoriteMealOptions: (prev.favoriteMealOptions ?? []).filter((item) => item.id !== favoriteId) } : prev)))
             .finally(() => setRemovingFavoriteId(null));
         }}
-        onUse={(favorite) => {
-          setMealFavoritesVisible(false);
+        onUseMealFavorite={(favorite) => {
           openRegisterMealForOption(favorite.slot, { id: favorite.id, foods: favorite.foods, totals: favorite.totals }, { origin: 'favorite', documentId: favorite.id });
         }}
       />
