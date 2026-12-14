@@ -507,6 +507,31 @@ describe.skipIf(!enabled)('Workout Lifecycle authority — real Firestore Emulat
       return inputs;
     }
 
+    it.each([{ muscleFocus: [] }, { muscleFocus: ['arms'] }, { muscleFocus: ['arms', 'chest'] }])(
+      'persists $muscleFocus as answers only, preserving prescription and historical programs', async ({ muscleFocus }) => {
+        const inputs = await seedQuestionnaire('q_muscle_preferences', { muscleFocus });
+        const baseline = await generateAuthoritativePlan({ ...inputs, muscleFocus: [] } as never, 'INTERMEDIATE', 'v1.27', db);
+        const root = db.collection('users').doc(UID);
+        const historical = JSON.parse(JSON.stringify(baseline.plan));
+        historical.sessions[0].exercises.reverse();
+        historical.trace.musclePriorityDecisions = [{ sessionIndex: 0, reordered: true, prioritizedExerciseIds: ['cable-triceps-pushdown'] }];
+        const historyRef = root.collection('workoutPrograms').doc('historical_priority_program');
+        await historyRef.set(historical);
+
+        const result = await initializeWorkoutProgramV127Handler({
+          auth: { uid: UID }, data: { questionnaireId: 'q_muscle_preferences', questionnaireVersion: 1 },
+        } as never, db);
+        const program = (await root.collection('workoutPrograms').doc(result.programId).get()).data()!;
+        expect(program.prescriptionId).toBe(baseline.plan.planId);
+        expect(program.sessions).toEqual(baseline.plan.sessions);
+        expect(program.trace).toEqual(baseline.plan.trace);
+        const instance = (await root.collection('programInstances').doc(result.programInstanceId).get()).data()!;
+        expect(instance.prescriptionInputSnapshot.inputs.muscleFocus).toEqual(muscleFocus);
+        expect((await root.collection('questionnaires').doc('q_muscle_preferences').get()).data()?.answers).toEqual(inputs);
+        expect((await historyRef.get()).data()).toEqual(historical);
+      },
+    );
+
     it('installs all five T004 sessions while discarding historical physical answers', async () => {
       await seedQuestionnaire('q_old_physical', { sex: 'm', goal: 'gain_muscle', level: 'intermediate', days: 5, place: 'gym', specialConditions: ['musculoskeletal_limitation'], limits: ['knee', 'back', 'other'] });
       const result = await initializeWorkoutProgramV127Handler({ auth: { uid: UID }, data: { questionnaireId: 'q_old_physical', questionnaireVersion: 1 } } as never, db);

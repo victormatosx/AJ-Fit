@@ -1,5 +1,12 @@
 > Registro histórico: o sistema musculoesquelético e as políticas clínicas V3/legacy descritos aqui foram descontinuados. Não são contratos atuais. Ver [remoção definitiva](removal-physical-limitations/REPORT.md).
 
+> Atualização de priorização muscular: `muscleFocus` continua no questionário,
+> persistência e snapshots, mas não influencia novas prescrições em v1.27 nem
+> no legado v2. A composição não ordena/preserva exercícios nem acrescenta
+> séries por essa preferência; não há modifier ou conflito correspondente.
+> Treinos já armazenados permanecem intactos. As descrições antigas de
+> priorização nos artefatos de catálogo são históricas, sem efeito executável.
+
 # Motor de prescrição T001–T090 (runtime atual)
 
 ## 1. Escopo e fontes
@@ -147,7 +154,7 @@ Uma regra posterior nunca enfraquece uma anterior.
 | duration 60 | P5 | preserva sessão base |
 | duration 90 | P5 | não preenche tempo artificialmente |
 | lose_fat/body_composition | P6 | preserva musculação base; sem circuito/nutrição inventados |
-| muscle priority | P7 | `IMPLEMENTED`: preservar/ordenar e até +1 set por priority/sessão |
+| muscle priority | — | `DISABLED`: resposta preservada, sem efeito na prescrição |
 | return_to_training | P2 | `IMPLEMENTED`: preserva template e não ativa beginner por si só |
 | duration 30/45 | P5 | `IMPLEMENTED`: manter `ceil(n×0,60)`/`ceil(n×0,80)` exercícios |
 | limitação musculoesquelética (qualquer região declarada) | P0 | `IMPLEMENTED`: Limitation Resolver V1, fail-closed |
@@ -182,8 +189,7 @@ possui candidato seguro para o inventário real, o motor retorna
 Resoluções são dados estruturados no trace:
 
 - return-to-training vence progressão advanced;
-- safety musculoesquelético restringe muscle priority;
-- 30 minutos usa priority apenas para preservar/ordenar, sem adicionar volume;
+- muscle priority desativada: não gera conflitos com duração ou segurança;
 - beginner vence a tentação de preencher 90 minutos;
 - lipedema + limitação exige interseção de constraints;
 - safety P0 permanece antes de equipment/home e preferências.
@@ -330,9 +336,9 @@ contrato, as matrizes históricas e o relatório de implementação estão em
 
 O modelo atual está em
 `workout-modifiers/06_NORMALIZED_DOSE_AND_SESSION_MODEL.md`. Beginner e duration
-reduzem a quantidade de exercícios pela ordem do template. Priority funciona
-como sinal de preservação/ordenação e pode adicionar no máximo +1 set por
-priority/sessão fora de beginner/30. Não há RIR, timing engine, `slotRole`,
+reduzem a quantidade de exercícios pela ordem do template. A preferência
+muscular permanece armazenada, mas não interfere na composição em nenhuma
+versão do motor. Não há RIR, timing engine, `slotRole`,
 budget +20% ou dose normalizada obrigatória. `return_to_training` não ativa
 beginner e 90 minutos não obriga expansão.
 

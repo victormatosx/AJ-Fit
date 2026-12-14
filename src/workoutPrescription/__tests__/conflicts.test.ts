@@ -17,10 +17,8 @@ describe('explicit conflict resolution', () => {
     expect(generateWorkoutPrescription(completeAnswers({ level: 'advanced', goal: 'return_to_training' })).status).toBe('SUCCESS');
   });
 
-  it('30 minutes constrains both muscle priorities', () => {
-    expect(conflictIds({ duration: '30', muscleFocus: ['glutes', 'chest'] })).toEqual(expect.arrayContaining([
-      'duration_limits_priority_extra_set:glutes', 'duration_limits_priority_extra_set:chest',
-    ]));
+  it('30 minutes creates no conflicts for inactive muscle preferences', () => {
+    expect(conflictIds({ duration: '30', muscleFocus: ['glutes', 'chest'] })).toEqual([]);
   });
 
   it('beginner + 90 minutes never expands dose just to fill time', () => {

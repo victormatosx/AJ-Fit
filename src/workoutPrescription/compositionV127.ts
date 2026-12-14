@@ -1,4 +1,3 @@
-import { normalizeMusclePriorityInputV127,type MusclePriorityTargetV127 } from './canonicalMusclePriorityV127';
 import { applyMusclePriorityV127,type MusclePriorityDecisionV127 } from './musclePriorityV127';
 import type { CanonicalTemplate,FinalCardioFinisher,FinalWorkoutExercise,FinalWorkoutSession } from './types';
 
@@ -74,21 +73,19 @@ function identityMapSessions(baseTemplate: CanonicalTemplate): FinalWorkoutSessi
 
 export function composeTemplateV127(
   baseTemplate: CanonicalTemplate,
-  context: CompositionContextV127 = {},
+  _context: CompositionContextV127 = {},
 ): CompositionResultV127 {
   const identitySessions = identityMapSessions(baseTemplate);
-  const musclePriorityTargets: MusclePriorityTargetV127[] = normalizeMusclePriorityInputV127(context.musclePriority ?? []);
+  // Keep the context contract readable for existing callers; preferences are inactive.
 
   const trace: CompositionTraceV127 = {
     templateId: baseTemplate.id,
-    stagesApplied: [
-      ...(musclePriorityTargets.length ? (['muscle_priority'] as const) : []),
-    ],
-    musclePriorityApplied: musclePriorityTargets.length > 0,
+    stagesApplied: [],
+    musclePriorityApplied: false,
     musclePriorityDecisions: [],
   };
 
-  const musclePriorityResult = applyMusclePriorityV127(identitySessions, musclePriorityTargets);
+  const musclePriorityResult = applyMusclePriorityV127(identitySessions, []);
   trace.musclePriorityDecisions = musclePriorityResult.decisions;
   return { status: 'COMPOSED', sessions: musclePriorityResult.sessions, trace };
 }

@@ -4,7 +4,7 @@ import { generateWorkoutPrescriptionV127 } from '../engineV127';
 import { completeAnswers } from './fixtures';
 
 describe('engineV127 — muscle priority end-to-end', () => {
-  it('T003 (male/gym/hypertrophy/4d) moves triceps-primary exercises earlier without changing sets/reps/exercise identity', () => {
+  it('T003 (male/gym/hypertrophy/4d) ignores triceps preference including order, trace and plan identity', () => {
     const baseline = generateWorkoutPrescriptionV127(
       completeAnswers({ sex: 'm', goal: 'gain_muscle', level: 'intermediate', days: 4, place: 'gym' }),
       'INTERMEDIATE',
@@ -16,17 +16,8 @@ describe('engineV127 — muscle priority end-to-end', () => {
     expect(baseline.status).toBe('SUCCESS');
     expect(prioritized.status).toBe('SUCCESS');
     if (baseline.status !== 'SUCCESS' || prioritized.status !== 'SUCCESS') return;
-    expect(prioritized.plan.templateId).toBe(baseline.plan.templateId);
-    for (const [sessionIndex, session] of prioritized.plan.sessions.entries()) {
-      const baseSession = baseline.plan.sessions[sessionIndex];
-      // Same multiset of exercises/dose per session — only order may differ.
-      expect([...session.exercises].sort((a, b) => a.exerciseId.localeCompare(b.exerciseId)))
-        .toEqual([...baseSession.exercises].sort((a, b) => a.exerciseId.localeCompare(b.exerciseId)));
-    }
-    const tricepsIndex = prioritized.plan.sessions[0].exercises.findIndex((e) => e.exerciseId === 'triceps-corda');
-    const tricepsIndexBaseline = baseline.plan.sessions[0].exercises.findIndex((e) => e.exerciseId === 'triceps-corda');
-    expect(tricepsIndex).toBeLessThanOrEqual(tricepsIndexBaseline);
-    expect(prioritized.plan.trace.musclePriorityDecisions?.length ?? 0).toBeGreaterThan(0);
+    expect(prioritized.plan).toEqual(baseline.plan);
+    expect(prioritized.plan.trace.musclePriorityDecisions).toEqual([]);
   });
 });
 

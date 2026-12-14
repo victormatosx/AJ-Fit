@@ -113,7 +113,6 @@ describe('prescription pipeline and invariants', () => {
     const modifiers = resolveModifiers(answers, evaluateSafety(answers));
     expect(modifiers.map((value) => value.id)).toEqual([
       'goal:return_to_training', 'experience:advanced', 'duration:30',
-      'muscle_priority:glutes', 'muscle_priority:chest',
     ]);
     expect(modifiers.every((value) => value.application !== 'RULE_DEFINITION_REQUIRED')).toBe(true);
   });

@@ -21,25 +21,12 @@ import type {
 const exerciseById = new Map(EXERCISES_SEED.map((exercise) => [exercise.id, exercise]));
 export const MINIMUM_EXECUTABLE_EXERCISES = 1;
 
-const MUSCLE_FOCUS_MAP: Record<string, MuscleId[]> = {
-  chest: ['chest'],
-  back: ['lats', 'upper_back', 'traps', 'lower_back'],
-  shoulders: ['front_deltoid', 'side_deltoid', 'rear_deltoid'],
-  arms: ['biceps', 'triceps', 'forearms'],
-  glutes: ['glutes'],
-  quads: ['quads'],
-  hamstrings: ['hamstrings'],
-  calves: ['calves'],
-};
-
 type ResolvedSlot = {
   exercise: FinalWorkoutExercise;
   originalIndex: number;
   primaryMuscle?: MuscleId;
   movementPattern?: MovementPattern;
 };
-
-type PriorityCandidate = { priority: string; slotIndex: number };
 
 function composeCardioFinisher(
   session: CanonicalTemplate['sessions'][number],
@@ -94,37 +81,15 @@ function compatibleSubstitute(
     ));
 }
 
-function priorityCandidates(slots: ResolvedSlot[], priorities: string[]): PriorityCandidate[] {
-  const usedSlots = new Set<number>();
-  const result: PriorityCandidate[] = [];
-  for (const priority of priorities) {
-    const muscles = MUSCLE_FOCUS_MAP[priority] ?? [];
-    const slotIndex = slots.findIndex((slot, index) =>
-      !usedSlots.has(index) && slot.primaryMuscle != null && muscles.includes(slot.primaryMuscle),
-    );
-    if (slotIndex >= 0) {
-      usedSlots.add(slotIndex);
-      result.push({ priority, slotIndex });
-    }
-  }
-  return result;
-}
-
 function selectSlotIndices(
   slots: ResolvedSlot[],
   target: number,
-  candidates: PriorityCandidate[],
 ): Set<number> {
   const selected = new Set<number>();
   const protectedIndices = new Set<number>();
   if (target > 0 && slots.length > 0) {
     selected.add(0);
     protectedIndices.add(0);
-  }
-  for (const candidate of candidates) {
-    if (selected.size >= target) break;
-    selected.add(candidate.slotIndex);
-    protectedIndices.add(candidate.slotIndex);
   }
   for (let index = 0; index < slots.length && selected.size < target; index += 1) {
     selected.add(index);
@@ -150,17 +115,6 @@ function selectSlotIndices(
   return selected;
 }
 
-function orderedSlotIndices(selected: Set<number>, candidates: PriorityCandidate[]): number[] {
-  const result: number[] = [];
-  const append = (index: number) => {
-    if (selected.has(index) && !result.includes(index)) result.push(index);
-  };
-  append(0);
-  for (const candidate of candidates) append(candidate.slotIndex);
-  for (const index of [...selected].sort((left, right) => left - right)) append(index);
-  return result;
-}
-
 export function composeTemplate(
   template: CanonicalTemplate,
   answers: QuestionnaireAnswers,
@@ -182,7 +136,6 @@ export function composeTemplate(
     (options.exerciseCatalog ?? EXERCISES_SEED).map((exercise) => [exercise.id, exercise]),
   );
   const executable = (exercise: CatalogExercise) => isExerciseExecutable(exercise, equipment);
-  const priorities = answers.muscleFocus.filter((value) => value !== 'none').slice(0, 2);
   const beginner = isBeginnerExperience(answers);
   const stage = adaptationStage(options.adaptationWeek);
   const beginnerActive = beginner && stage < 3;
@@ -272,8 +225,8 @@ export function composeTemplate(
       ? baseCount
       : keepCount(baseCount, durationKeepFactor(answers.duration));
     const target = Math.min(baseCount, durationTarget);
-    const candidates = priorityCandidates(slots, priorities);
-    const selected = selectSlotIndices(slots, target, candidates);
+    // muscleFocus remains questionnaire data; it does not protect, reorder or dose slots.
+    const selected = selectSlotIndices(slots, target);
 
     if (durationTarget < baseCount) {
       decisions.push({
@@ -281,21 +234,11 @@ export function composeTemplate(
         baseExerciseCount: baseCount, targetExerciseCount: durationTarget,
       });
     }
-    for (const candidate of candidates) {
-      if (selected.has(candidate.slotIndex) && target < baseCount) {
-        decisions.push({
-          reasonCode: 'MUSCLE_PRIORITY_PRESERVED', sessionIndex,
-          priority: candidate.priority, exerciseId: slots[candidate.slotIndex].exercise.exerciseId,
-        });
-      }
-    }
-
-    let fallbackUsed = false;
     if (beginnerActive && (answers.duration === '30' || answers.duration === '45')) {
       const desiredReductions = answers.duration === '30'
         ? Math.max(1, Math.ceil(baseCount * 0.4))
         : 1;
-      const protectedIndices = new Set<number>([0, ...candidates.map((candidate) => candidate.slotIndex)]);
+      const protectedIndices = new Set<number>([0]);
       const reducible = [...selected]
         .sort((left, right) => right - left)
         .filter((index) => !protectedIndices.has(index) && (slots[index].exercise.sets ?? 0) > 1);
@@ -306,7 +249,6 @@ export function composeTemplate(
           ...slots[fallbackIndex],
           exercise: { ...exercise, sets: beforeSets - 1 },
         };
-        fallbackUsed = true;
         decisions.push({
           reasonCode: 'DURATION_SET_FALLBACK', sessionIndex,
           exerciseId: exercise.exerciseId, beforeSets, afterSets: beforeSets - 1,
@@ -330,7 +272,6 @@ export function composeTemplate(
           ...slots[fallbackIndex],
           exercise: { ...exercise, sets: beforeSets - 1 },
         };
-        fallbackUsed = true;
         decisions.push({
           reasonCode: 'DURATION_SET_FALLBACK', sessionIndex,
           exerciseId: exercise.exerciseId, beforeSets, afterSets: beforeSets - 1,
@@ -338,61 +279,7 @@ export function composeTemplate(
       }
     }
 
-    const canonicalSelected = [...selected].sort((left, right) => left - right);
-    const orderedIndices = orderedSlotIndices(selected, candidates);
-    for (const candidate of candidates) {
-      if (
-        selected.has(candidate.slotIndex)
-        && canonicalSelected.indexOf(candidate.slotIndex) !== orderedIndices.indexOf(candidate.slotIndex)
-      ) {
-        decisions.push({
-          reasonCode: 'MUSCLE_PRIORITY_REORDERED', sessionIndex,
-          priority: candidate.priority, exerciseId: slots[candidate.slotIndex].exercise.exerciseId,
-        });
-      }
-    }
-
-    const extraAppliedTo = new Set<number>();
-    for (const candidate of candidates) {
-      if (!selected.has(candidate.slotIndex) || extraAppliedTo.has(candidate.slotIndex)) continue;
-      const slot = slots[candidate.slotIndex];
-      if (beginnerActive) {
-        decisions.push({
-          reasonCode: 'PRIORITY_SET_SKIPPED_BEGINNER', sessionIndex,
-          priority: candidate.priority, exerciseId: slot.exercise.exerciseId,
-        });
-        continue;
-      }
-      if (
-        answers.duration === '30'
-        || (answers.duration === '45' && (durationTarget < baseCount || fallbackUsed))
-      ) {
-        decisions.push({
-          reasonCode: 'PRIORITY_SET_SKIPPED_DURATION', sessionIndex,
-          priority: candidate.priority, exerciseId: slot.exercise.exerciseId,
-        });
-        continue;
-      }
-      if (options.safety.status !== 'CLEAR') {
-        decisions.push({
-          reasonCode: 'PRIORITY_SET_SKIPPED_SAFETY', sessionIndex,
-          priority: candidate.priority, exerciseId: slot.exercise.exerciseId,
-        });
-        continue;
-      }
-      if (slot.exercise.sets == null) continue;
-      const beforeSets = slot.exercise.sets;
-      slots[candidate.slotIndex] = {
-        ...slot,
-        exercise: { ...slot.exercise, sets: beforeSets + 1 },
-      };
-      extraAppliedTo.add(candidate.slotIndex);
-      decisions.push({
-        reasonCode: 'MUSCLE_PRIORITY_SET_ADDED', sessionIndex,
-        priority: candidate.priority, exerciseId: slot.exercise.exerciseId,
-        beforeSets, afterSets: beforeSets + 1,
-      });
-    }
+    const orderedIndices = [...selected].sort((left, right) => left - right);
 
     const cardioFinisher = composeCardioFinisher(session, goalFamily, options.safety);
     return {

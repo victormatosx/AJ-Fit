@@ -12,19 +12,7 @@ export function resolveConflicts(
   _modifiers: ResolvedModifier[],
 ): ConflictResolution[] {
   const conflicts: ConflictResolution[] = [];
-  const priorities = answers.muscleFocus.filter((value) => value !== 'none');
-
-
-  if (answers.duration === '30' && priorities.length) {
-    for (const priority of priorities) {
-      conflicts.push({
-        id: `duration_limits_priority_extra_set:${priority}`,
-        winnerModifierId: 'duration:30',
-        constrainedModifierId: `muscle_priority:${priority}`,
-        reasonCode: 'THIRTY_MINUTES_DISALLOWS_PRIORITY_EXTRA_SET',
-      });
-    }
-  }
+  // No muscle-priority conflicts: that preference no longer changes the prescription.
   if (answers.duration === '90' && ['never_or_starting', 'beginner'].includes(normalizeExperience(answers.level) ?? '')) {
     conflicts.push({
       id: 'beginner_over_available_time',

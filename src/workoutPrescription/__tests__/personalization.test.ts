@@ -140,23 +140,23 @@ describe('muscle priority', () => {
     { name: 'Arms', exercise_id: 'ez-bar-biceps-curl', sets: 2, reps: '10-15' },
   ]);
 
-  it('protects the first exercise and orders two priorities by declaration', () => {
+  it('ignores preferences while preserving canonical order and volume', () => {
     const answers = clearAnswers({ muscleFocus: ['back', 'chest'] });
     const result = composeTemplate(priorityTemplate, answers, { safety: evaluateSafety(answers) });
     expect(result.status).toBe('COMPOSED');
     if (result.status === 'COMPOSED') {
       expect(result.sessions[0].exercises.map((exercise) => exercise.exerciseId)).toEqual([
-        'barbell-back-squat', 'iso-lateral-row-machine', 'machine-flat-bench-press', 'ez-bar-biceps-curl',
+        'barbell-back-squat', 'machine-flat-bench-press', 'iso-lateral-row-machine', 'ez-bar-biceps-curl',
       ]);
-      expect(result.sessions[0].exercises.map((exercise) => exercise.sets)).toEqual([3, 4, 4, 2]);
+      expect(result.sessions[0].exercises.map((exercise) => exercise.sets)).toEqual([3, 3, 3, 2]);
       expect(new Set(result.sessions[0].exercises.map((exercise) => exercise.sourceExerciseId)).size).toBe(4);
     }
   });
 
-  it.each(['60', '90'] as const)('allows one extra set per priority at %s', (duration) => {
+  it.each(['60', '90'] as const)('never adds a priority set at %s', (duration) => {
     const answers = clearAnswers({ duration, muscleFocus: ['back', 'chest'] });
     const result = composeTemplate(priorityTemplate, answers, { safety: evaluateSafety(answers) });
-    expect(result.decisions.filter((decision) => decision.reasonCode === 'MUSCLE_PRIORITY_SET_ADDED')).toHaveLength(2);
+    expect(result.decisions.filter((decision) => decision.reasonCode === 'MUSCLE_PRIORITY_SET_ADDED')).toHaveLength(0);
   });
 
   it.each([

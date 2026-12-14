@@ -83,15 +83,7 @@ export function resolveModifiers(
     result.push(modifier(`goal:${goal}`, 'P6', 'DECLARATIVE', 'PRESERVE_RESISTANCE_BASE'));
   }
 
-  const priorities = answers.muscleFocus.filter((value) => value !== 'none').slice(0, 2);
-  for (const priority of priorities) {
-    result.push(modifier(
-      `muscle_priority:${priority}`,
-      'P7',
-      'APPLIED',
-      'SIMPLE_PRIORITY_PRESERVE_ORDER_AND_OPTIONAL_SET',
-    ));
-  }
+  // muscleFocus is retained in answers/snapshots but produces no prescription modifier.
 
   if (answers.duration === '30' || answers.duration === '45') {
     result.push(modifier(

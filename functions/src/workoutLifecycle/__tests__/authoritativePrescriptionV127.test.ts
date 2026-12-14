@@ -31,6 +31,16 @@ const ANSWERS = {
 
 describe('generateAuthoritativePlan — v1.27 branch (no Firestore needed)', () => {
 
+  it('ignores zero, one and two muscle preferences in the authoritative plan and metadata', async () => {
+    const baseline = await generateAuthoritativePlan(ANSWERS, 'INTERMEDIATE', 'v1.27', null as never);
+    const values = ['chest', 'back', 'shoulders', 'arms', 'glutes', 'quads', 'hamstrings', 'calves'];
+    const combinations = [[], ...values.map(value => [value]), ...values.flatMap(first =>
+      values.filter(second => second !== first).map(second => [first, second]))];
+    for (const muscleFocus of combinations) {
+      expect(await generateAuthoritativePlan({ ...ANSWERS, muscleFocus }, 'INTERMEDIATE', 'v1.27', null as never)).toEqual(baseline);
+    }
+  });
+
   it('produces a v1.27-versioned plan with a real 64-hex contentHash, never touching firestore', async () => {
     // `firestore` is only ever read on the v2 branch — passing `null as
     // never` here is itself part of the proof: a real Firestore instance
@@ -54,6 +64,30 @@ describe('generateAuthoritativePlan — v1.27 branch (no Firestore needed)', () 
     const second = await generateAuthoritativePlan(ANSWERS, 'INTERMEDIATE', 'v1.27', null as never);
     expect(first.plan.planId).toBe(second.plan.planId);
     expect(first.templateMetadata.contentHash).toBe(second.templateMetadata.contentHash);
+  });
+});
+
+describe('disabled muscle preferences — shared Cloud Functions engines', () => {
+  it('keeps the affected generated modules identical to their shared source', () => {
+    for (const name of ['composition', 'compositionV127', 'modifiers', 'conflicts', 'musclePriorityV127', 'engine', 'engineV127', 'generatePrescription']) {
+      const source = readFileSync(resolve(__dirname, '../../../../src/workoutPrescription', `${name}.ts`), 'utf8');
+      const mirror = readFileSync(resolve(__dirname, '../prescriptionEngine/workoutPrescription', `${name}.ts`), 'utf8');
+      expect(mirror.slice(mirror.indexOf('\n', mirror.indexOf('// `npm run sync:prescriptionEngine`.')) + 1)).toBe(source);
+    }
+  });
+
+  it.each(['v1.27', 'v2'] as const)('%s: backend engine preserves the complete prescription at every duration and level', async version => {
+    const { generateWorkoutPrescriptionRouted } = await import('../prescriptionEngine/workoutPrescription/generatePrescription');
+    for (const duration of ['30', '45', '60', '90'] as const) {
+      for (const level of ['BEGINNER', 'INTERMEDIATE', 'ADVANCED'] as const) {
+        const answers = { ...ANSWERS, duration, level: level.toLowerCase() as typeof ANSWERS.level };
+        const baseline = generateWorkoutPrescriptionRouted(answers, level, {}, version);
+        expect(baseline.status).toBe('SUCCESS');
+        for (const muscleFocus of [['arms'], ['arms', 'chest'], ['chest', 'arms'], ['glutes', 'calves']]) {
+          expect(generateWorkoutPrescriptionRouted({ ...answers, muscleFocus }, level, {}, version)).toEqual(baseline);
+        }
+      }
+    }
   });
 });
 
