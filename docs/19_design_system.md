@@ -243,10 +243,80 @@ Todo ícone interativo precisa estar dentro de uma área tocável de pelo menos 
 - Ação primária primeiro; ação de cancelamento com contraste secundário.
 - Toque no scrim pode fechar apenas quando não houver perda de dados.
 
+### Notificação interna
+
+Superfície única para **todo** aviso efêmero que o app mostra sobre a própria
+interface. Disparada de qualquer lugar por `notify()`
+(`src/notifications/notificationStore.ts`); renderizada por
+`NotificationHost`.
+
+Posição e pilha:
+
+- Topo, `safeArea.top + 8`. O valor não é fixo em 54 px: num device com
+  Dynamic Island o inset sozinho já é 59, e um 54 fixo passaria por baixo da
+  ilha.
+- Margem lateral de 12 px; a pilha ocupa a largura da tela menos 24.
+- No máximo **2** simultâneas, 8 px entre elas, a mais nova em cima. A
+  terceira empurra a mais antiga, que sai animada.
+
+Cartão:
+
+- Fundo sólido `colors.notificationSurface`. Sem gradiente, sem blur, sem
+  textura.
+- Borda 1 px `colors.notificationBorder`, raio `radii.xl`, sombra
+  `shadows.notification`.
+- Padding 13 / 16, layout em linha, itens centralizados, gap 12.
+
+Conteúdo, da esquerda para a direita:
+
+1. **Ponto de 6 × 6 px** na cor do tipo. Nunca caixa de ícone, nunca ícone
+   grande. Exceção: mensagem vinda do assistente mostra `AjBot` a 22 px no
+   lugar do ponto — sem anel nem halo atrás dele.
+2. **Título** 14 px / 600, `colors.textPrimary`, uma linha com reticências.
+   **Texto de apoio** 12,5 px / 400, `colors.notificationBody`, 2 px abaixo,
+   uma linha com reticências.
+3. **Ação opcional**: só texto, 13 px / 600, `colors.notificationAction`.
+   Sem fundo, sem borda, sem pílula. Tocar executa e fecha.
+
+Tipos — a cor aparece **somente no pontinho**:
+
+| Tom | Cor | Uso |
+|---|---|---|
+| `info` | `colors.primaryEmphasis` | confirmação e informação |
+| `warning` | `colors.toastWarning` | algo exige atenção |
+| `error` | `colors.danger` | a operação falhou |
+
+Não existe tom verde: o azul elétrico é a cor de confirmação do app, e verde
+não aparece em nenhuma outra superfície da interface.
+
+Movimento e gesto:
+
+- Entrada: desce 10 px com fade, 380 ms, `cubic-bezier(.2,.8,.2,1)`.
+- Saída: sobe 10 px com fade, 240 ms, `ease-in`.
+- Some sozinha em 5 s. Arrastar para cima mais de 24 px fecha; soltar antes
+  disso volta ao lugar.
+
+Proibido: brilho pulsando, barra de progresso de tempo, botão em pílula,
+gradiente, e qualquer cor forte no fundo do cartão.
+
+Quando **não** usar: decisão do usuário (confirmação destrutiva continua em
+`Alert.alert` com botões ou em modal temático), aviso que precisa sobreviver
+à navegação (banner), e instrução longa que o usuário tem de ler inteira —
+o texto de apoio é cortado em uma linha.
+
+Toda notificação do produto precisa estar listada em
+`src/dev/notifications/internalNotificationCatalog.ts`, que alimenta a área
+de teste em **Ajustes → DEVELOPER → Notificações internas** (builds de
+desenvolvimento). Há teste estrutural comparando o catálogo com os
+`dedupeKey` emitidos pelo app: adicionar um `notify()` sem registrar no
+catálogo quebra a suíte.
+
 ### Estado vazio, loading e feedback
 
 - Loading global sobre `colors.bg`, spinner `colors.accentHi`.
-- Sucesso: verde + ícone/texto; erro: vermelho + explicação acionável.
+- Feedback efêmero de sucesso/erro é a **notificação interna** acima — não
+  `Alert.alert`, que fica reservado a decisões.
+- Erro precisa de explicação acionável; não comunicar o resultado apenas por cor.
 - Um estado vazio deve explicar o motivo e oferecer a próxima ação, não exibir apenas “—”.
 
 ---

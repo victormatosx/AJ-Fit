@@ -19,6 +19,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { ProfileAvatar } from '../components/ui/ProfileAvatar';
+import { notify } from '../notifications/notificationStore';
 import { Display, MonoLabel, Slash } from '../components/ui/Display';
 import { Icon } from '../components/ui/Icon';
 import { useTheme, type AppTheme } from '../theme';
@@ -260,12 +261,14 @@ export function EditProfileScreen({ onBack }: { onBack: () => void }) {
       discardProfilePhotoTemporary(photo);
       logError('profile:compress-photo', err);
       const message = err instanceof Error ? err.message : '';
-      Alert.alert(
-        t('profile:photo.errors.compressTitle'),
-        message === 'profile-photo-too-large'
+      notify({
+        title: t('profile:photo.errors.compressTitle'),
+        body: message === 'profile-photo-too-large'
           ? t('profile:photo.errors.tooLarge')
           : t('profile:photo.errors.compressGeneric'),
-      );
+        tone: 'error',
+        dedupeKey: 'profile.photoCompressFailed',
+      });
     } finally {
       setProcessingPhoto(false);
     }
@@ -284,10 +287,12 @@ export function EditProfileScreen({ onBack }: { onBack: () => void }) {
       await acceptPhoto(selectedAsset(result));
     } catch (err) {
       logError('profile:pick-photo', err);
-      Alert.alert(
-        t('profile:photo.errors.libraryTitle'),
-        t('profile:photo.errors.genericRetry'),
-      );
+      notify({
+        title: t('profile:photo.errors.libraryTitle'),
+        body: t('profile:photo.errors.genericRetry'),
+        tone: 'error',
+        dedupeKey: 'profile.photoLibraryFailed',
+      });
     } finally {
       photoSelectionLock.current = false;
     }
@@ -299,6 +304,11 @@ export function EditProfileScreen({ onBack }: { onBack: () => void }) {
     try {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
+        // Stays a blocking Alert on purpose: this is not feedback about
+        // something that happened, it is an instruction the user has to read
+        // in full and act on ("permita o acesso nos Ajustes"). The
+        // notification truncates its body to one line, which would cut the
+        // instruction in half.
         Alert.alert(
           t('profile:photo.errors.cameraPermissionTitle'),
           t('profile:photo.errors.cameraPermissionMessage'),
@@ -316,10 +326,12 @@ export function EditProfileScreen({ onBack }: { onBack: () => void }) {
       await acceptPhoto(selectedAsset(result));
     } catch (err) {
       logError('profile:take-photo', err);
-      Alert.alert(
-        t('profile:photo.errors.cameraTitle'),
-        t('profile:photo.errors.genericRetry'),
-      );
+      notify({
+        title: t('profile:photo.errors.cameraTitle'),
+        body: t('profile:photo.errors.genericRetry'),
+        tone: 'error',
+        dedupeKey: 'profile.photoCameraFailed',
+      });
     } finally {
       photoSelectionLock.current = false;
     }

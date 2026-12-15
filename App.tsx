@@ -71,6 +71,7 @@ import { DeepLinkProvider, useDeepLinkIntent } from './src/state/DeepLinkContext
 import { PushNotificationsRuntime } from './src/components/PushNotificationsRuntime';
 import { PushDeviceRegistrationRuntime } from './src/components/PushDeviceRegistrationRuntime';
 import { SubscriptionCelebrationRuntime } from './src/components/subscription/SubscriptionCelebrationRuntime';
+import { NotificationHost } from './src/components/notifications/NotificationHost';
 
 // Operational lifecycle events are delivered to an authenticated/App-Check
 // callable and then Cloud Logging. Installation is synchronous; delivery is
@@ -745,6 +746,12 @@ function AppContent() {
                             <>
                               <RootNavigator onDestinationReady={handleDestinationReady} />
                               <SubscriptionCelebrationRuntime />
+                              {/* Last sibling so it paints over every root
+                                  destination. Screens presented through RN's
+                                  `Modal` render in their own native hierarchy
+                                  and need their own host — see
+                                  NotificationHost's doc comment. */}
+                              <NotificationHost />
                             </>
                           ) : null}
                         </DeepLinkProvider>

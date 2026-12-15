@@ -8,6 +8,7 @@ import { Display, Slash, MonoLabel } from '../components/ui/Display';
 import { Icon, IconName } from '../components/ui/Icon';
 import { OutlineNumber } from '../components/ui/OutlineNumber';
 import { ProfileAvatar } from '../components/ui/ProfileAvatar';
+import { notify } from '../notifications/notificationStore';
 import { SettingsSection } from '../components/ui/SettingsSection';
 import { SmartAlertsSection } from '../components/ui/SmartAlertsSection';
 import { EvolutionCard } from '../components/evolution/EvolutionCard';
@@ -75,7 +76,12 @@ export function ProfileScreen({
         style: 'destructive',
         onPress: () => {
           logout().catch(() =>
-            Alert.alert(t('logout.errorTitle'), t('logout.errorMessage')),
+            notify({
+              title: t('notifications.logoutFailed.title'),
+              body: t('notifications.logoutFailed.body'),
+              tone: 'error',
+              dedupeKey: 'profile.logoutFailed',
+            }),
           );
         },
       },

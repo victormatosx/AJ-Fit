@@ -1,4 +1,10 @@
 {
+  "notifications": {
+    "logoutFailed": {
+      "title": "We couldn't sign you out",
+      "body": "Please try again."
+    }
+  },
   "fallback": {
     "athlete": "Athlete"
   },
