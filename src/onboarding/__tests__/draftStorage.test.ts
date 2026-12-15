@@ -239,3 +239,25 @@ describe('scoped cleanup and legacy health ownership', () => {
     expect((await readOnboardingDraft())?.nutrition.targetWeightText).toBe('123.4');
   });
 });
+
+describe('notification onboarding draft compatibility', () => {
+  it.each(['enable', 'skip'] as const)('restores intent %s independently of OS status', async (notificationChoice) => {
+    await writeOnboardingDraft(buildDraft({ currentStepId: 'notificationPermission', name: null,
+      healthIntegrationChoice: 'skip', notificationChoice, quiz: defaultQuiz }));
+    expect(await readOnboardingDraft()).toMatchObject({ currentStepId: 'notificationPermission', notificationChoice });
+  });
+  it.each(['healthIntegration', 'notificationPermission', 'specialConditions'] as const)('resumes at %s without replaying or rewinding', async (currentStepId) => {
+    await writeOnboardingDraft(buildDraft({ currentStepId, name: null, healthIntegrationChoice: null, quiz: defaultQuiz }));
+    expect((await readOnboardingDraft())?.currentStepId).toBe(currentStepId);
+  });
+  it.each([1, 2])('preserves older v%s progress with no notification choice', async (version) => {
+    localStore.set(ONBOARDING_DRAFT_STORAGE_KEY, JSON.stringify({ version, currentStepId: 'specialConditions',
+      updatedAt: new Date().toISOString(), answers: {}, healthIntegrationChoice: 'skip' }));
+    expect(await readOnboardingDraft()).toMatchObject({ currentStepId: 'specialConditions', notificationChoice: null });
+  });
+  it('does not rewind a completed legacy draft to the new step', async () => {
+    const nutrition = { ...emptyOnboardingNutrition(), completed: true };
+    await writeOnboardingDraft(buildDraft({ currentStepId: 'plan', name: null, healthIntegrationChoice: null, quiz: defaultQuiz, nutrition }));
+    expect((await readOnboardingDraft())?.currentStepId).toBe('plan');
+  });
+});

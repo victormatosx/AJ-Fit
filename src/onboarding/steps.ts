@@ -20,6 +20,7 @@ export type OnboardingStepKind =
   | 'socialProof'
   | 'processing'
   | 'result'
+  | 'notificationPermission'
   | 'healthIntegration'
   | 'auth'
   | 'monetization';
@@ -60,6 +61,7 @@ export type OnboardingStepId =
   | 'commitment'
   | 'analyzing'
   | 'plan'
+  | 'notificationPermission'
   | 'healthIntegration'
   | 'auth'
   | 'paywall';
@@ -103,6 +105,7 @@ export const ONBOARDING_STEPS: readonly OnboardingStepDef[] = [
   // there; an already-authenticated user who wants to connect already has
   // the Settings screen for that.
   { id: 'healthIntegration', kind: 'healthIntegration', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },
+  { id: 'notificationPermission', kind: 'notificationPermission', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },
   { id: 'specialConditions', kind: 'question', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },
   { id: 'lipedemaScreening', kind: 'question', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },
   { id: 'dizzinessScreening', kind: 'question', countsTowardProgress: true, persistsToDraft: true, devJumpable: true },

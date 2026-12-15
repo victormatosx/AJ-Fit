@@ -52,6 +52,8 @@ const POSE_BY_STEP: Partial<Record<OnboardingStepId, PoseSpec>> = {
   // A question-shaped step with its own dedicated screen: same corner as any
   // other question, so arriving at it is not a jump.
   healthIntegration: { kind: 'hidden' },
+  // notificationPermission positions the shared AJ through its header anchor,
+  // like plan below; a second pose owner here would hide that mascot.
   // `analyzing` directs the persistent mascot along its ring; `plan` then
   // moves that same instance to its measured position above the sheet.
   // `plan` is absent on purpose: `PlanReadyScreen` directs AJ itself, because

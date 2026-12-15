@@ -214,5 +214,18 @@
     },
     "connectAction": "Conectar {{provider}}",
     "skipAction": "Ahora no"
+  },
+  "notifications": {
+    "headlineLead": "No pierdas el ritmo",
+    "headlineAccent": "de tu evolución",
+    "title": "No pierdas el ritmo de tu evolución",
+    "description": "Activa las notificaciones y deja que AJ Fit te ayude a mantener la constancia en tu rutina.",
+    "benefits": {
+      "workouts": "Recordatorios de entrenamiento.",
+      "nutrition": "Recordatorios de registro de alimentos.",
+      "progress": "Actualizaciones de tu evolución."
+    },
+    "enableAction": "Activar notificaciones",
+    "skipAction": "Ahora no"
   }
 }

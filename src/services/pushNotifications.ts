@@ -236,6 +236,7 @@ export function createPushNotificationsService(
 
   let currentPushToken: PushTokenSnapshot | null = null;
   let tokenRequest: Promise<PushTokenSnapshot | null> | null = null;
+  let permissionRequest: Promise<PushPermissionStatus> | null = null;
   let lastOpenEvent: NotificationOpenEvent | null = null;
   let lastOpenKey: string | null = null;
   let foregroundSupportCaseId: string | null = null;
@@ -326,7 +327,7 @@ export function createPushNotificationsService(
     }
   };
 
-  const requestNotificationPermission = async (): Promise<PushPermissionStatus> => {
+  const requestPermissionOnce = async (): Promise<PushPermissionStatus> => {
     if (!isPushSupported()) return 'unsupported';
 
     // Android 13 requires a channel to exist before token/permission APIs can
@@ -368,6 +369,16 @@ export function createPushNotificationsService(
       devError('request_permission', cause);
       return 'error';
     }
+  };
+
+  // Shared by onboarding, Settings and diagnostics. Include the permission
+  // preflight and Android history write in the lock, not just the OS dialog.
+  const requestNotificationPermission = (): Promise<PushPermissionStatus> => {
+    if (permissionRequest) return permissionRequest;
+    permissionRequest = requestPermissionOnce().finally(() => {
+      permissionRequest = null;
+    });
+    return permissionRequest;
   };
 
   const isNativeToken = (

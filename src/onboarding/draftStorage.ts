@@ -33,6 +33,8 @@ export type DraftQuizAnswers = Omit<Quiz, 'birthDate' | 'place'> & {
  * once a real uid exists.
  */
 export type OnboardingHealthIntegrationChoice = 'connect' | 'skip';
+/** Screen intent only; never an OS permission status or a user preference. */
+export type OnboardingNotificationChoice = 'enable' | 'skip';
 
 export interface OnboardingDraftV1 {
   version: 1;
@@ -47,6 +49,7 @@ export interface OnboardingDraftV1 {
 
 export interface OnboardingDraft extends Omit<OnboardingDraftV1, 'version'> {
   version: 2;
+  notificationChoice?: OnboardingNotificationChoice | null;
   sessionId: string | null;
   registration?: { legalAccepted: true };
   healthTransferUid?: string;
@@ -87,6 +90,7 @@ export function buildDraft(params: {
   currentStepId: OnboardingStepId;
   name: string | null;
   healthIntegrationChoice: OnboardingHealthIntegrationChoice | null;
+  notificationChoice?: OnboardingNotificationChoice | null;
   quiz: Quiz;
   nutrition?: OnboardingNutritionDraft;
 }): OnboardingDraft {
@@ -95,6 +99,7 @@ export function buildDraft(params: {
     currentStepId: params.currentStepId,
     updatedAt: new Date().toISOString(),
     name: params.name,
+    notificationChoice: params.notificationChoice ?? null,
     healthIntegrationChoice: params.healthIntegrationChoice,
     answers: toDraftAnswers(params.quiz),
     nutrition: params.nutrition ?? emptyOnboardingNutrition(),
@@ -136,6 +141,8 @@ function migrateDraft(raw: unknown): OnboardingDraft | null {
   }
   return {
     version: 2,
+    notificationChoice: candidate.notificationChoice === 'enable' || candidate.notificationChoice === 'skip'
+      ? candidate.notificationChoice : null,
     nutrition,
     transfer: candidate.transfer ?? null,
     ...(candidate.registration?.legalAccepted === true ? { registration: { legalAccepted: true as const } } : {}),

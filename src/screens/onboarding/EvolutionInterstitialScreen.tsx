@@ -2,13 +2,14 @@ import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
+import { Display } from '../../components/ui/Display';
 import { SegBar } from '../../components/ui/SegBar';
 import { AqPrimaryButton } from '../../components/ui/AcquisitionControls';
 import { AjSpeechText } from '../../components/aj/AjSpeechText';
 import { AJ_TYPING_MS_PER_CHAR } from '../../components/aj/ajMomentTiming';
 import { useAjFunnelDirector } from '../../components/onboarding/AjFunnelStage';
 import { EvolutionCarousel } from '../../components/onboarding/EvolutionCarousel';
-import { displayLineHeight, sizes } from '../../theme/tokens';
+import { sizes, spacing } from '../../theme/tokens';
 import { useTheme } from '../../theme';
 import type { OnboardingProgress } from '../../onboarding/useOnboardingFunnel';
 
@@ -33,25 +34,13 @@ export function EvolutionInterstitialScreen({ progress, onContinue }: {
           showsVerticalScrollIndicator={false}
         >
           <View style={{ paddingHorizontal: sizes.screenGutter }}>
-            <View style={{ paddingRight: 88, minHeight: 80, justifyContent: 'center' }}>
-              {(['titleLine1', 'titleLine2'] as const).map((line, index) => (
-                <Text
-                  key={line}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={{
-                    fontFamily: theme.fonts.display,
-                    fontSize: 28,
-                    lineHeight: displayLineHeight(28),
-                    letterSpacing: 0.5,
-                    textTransform: 'uppercase',
-                    transform: [{ skewX: '-8deg' }],
-                    color: index === 0 ? theme.colors.textPrimary : theme.colors.primaryEmphasis,
-                  }}
-                >
-                  {t(`interstitials.evolution.${line}`)}
+            <View accessibilityRole="header" style={{ paddingRight: 88 }}>
+              <Display size={34} style={{ marginTop: spacing[2] }}>
+                {t('interstitials.evolution.titleLine1')}{' '}
+                <Text style={{ color: theme.colors.primaryEmphasis }}>
+                  {t('interstitials.evolution.titleLine2')}
                 </Text>
-              ))}
+              </Display>
             </View>
             <AjSpeechText
               text={t('interstitials.evolution.intro')}

@@ -424,7 +424,7 @@ export function AnalyzingScreen({
               />
             </Reanimated.View>
             <View style={{ alignItems: 'center', marginBottom: compact ? 18 : 24 }}>
-              <Text numberOfLines={1} adjustsFontSizeToFit
+              <Text
                 style={{ fontFamily: theme.fonts.display, fontSize: compact ? 28 : 32,
                 lineHeight: displayLineHeight(compact ? 28 : 32), letterSpacing: 0.5,
                 textTransform: 'uppercase', color: theme.colors.textPrimary, textAlign: 'center',

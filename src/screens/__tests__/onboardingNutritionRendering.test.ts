@@ -71,6 +71,7 @@ vi.mock('../SocialProofScreen', () => ({ SocialProofScreen: () => React.createEl
 vi.mock('../AnalyzingScreen', () => ({ AnalyzingScreen: () => null }));
 vi.mock('../PlanReadyScreen', () => ({ PlanReadyScreen: () => null }));
 vi.mock('../onboarding/NameStepScreen', () => ({ NameStepScreen: () => null }));
+vi.mock('../onboarding/NotificationPermissionOnboardingScreen', () => ({ NotificationPermissionOnboardingScreen: () => null }));
 vi.mock('../onboarding/HealthIntegrationOnboardingScreen', () => ({ HealthIntegrationOnboardingScreen: () => null }));
 vi.mock('../onboarding/WelcomeInterstitialScreen', () => ({ WelcomeInterstitialScreen: () => null }));
 vi.mock('../onboarding/EvolutionInterstitialScreen', () => ({ EvolutionInterstitialScreen: () => null }));

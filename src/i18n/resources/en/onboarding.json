@@ -214,5 +214,18 @@
     },
     "connectAction": "Connect {{provider}}",
     "skipAction": "Not now"
+  },
+  "notifications": {
+    "headlineLead": "Keep your progress",
+    "headlineAccent": "on track",
+    "title": "Keep your progress on track",
+    "description": "Turn on notifications and let AJ Fit help you stay consistent with your routine.",
+    "benefits": {
+      "workouts": "Workout reminders.",
+      "nutrition": "Food logging reminders.",
+      "progress": "Updates on your progress."
+    },
+    "enableAction": "Enable notifications",
+    "skipAction": "Not now"
   }
 }

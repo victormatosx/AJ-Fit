@@ -53,6 +53,7 @@ import { SocialProofScreen } from './SocialProofScreen';
 import { AnalyzingScreen } from './AnalyzingScreen';
 import { PlanReadyScreen } from './PlanReadyScreen';
 import { NameStepScreen } from './onboarding/NameStepScreen';
+import { NotificationPermissionOnboardingScreen } from './onboarding/NotificationPermissionOnboardingScreen';
 import { HealthIntegrationOnboardingScreen } from './onboarding/HealthIntegrationOnboardingScreen';
 import { WelcomeInterstitialScreen } from './onboarding/WelcomeInterstitialScreen';
 import { EvolutionInterstitialScreen } from './onboarding/EvolutionInterstitialScreen';
@@ -611,6 +612,16 @@ export function OnboardingFunnelScreen({
           // Read-only: the Plan panel presents the nutrition answers, it never
           // writes them back. The draft stays owned by the funnel hook.
           nutrition={funnel.nutrition}
+        />
+      );
+      break;
+    case 'notificationPermission':
+      content = (
+        <NotificationPermissionOnboardingScreen
+          onChoose={funnel.setNotificationChoice}
+          progress={progress}
+          onBack={canGoBack ? goBack : null}
+          onNext={goNext}
         />
       );
       break;

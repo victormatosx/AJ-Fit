@@ -339,3 +339,33 @@ describe('initial diet foreground payload', () => {
   });
 
 });
+
+describe('shared permission request lock', () => {
+  it.each(['ios', 'android'] as const)('coalesces preflight and native requests on %s without fetching tokens', async (platform) => {
+    const { service, notifications, dependencies } = fixture({ platform });
+    const results = await Promise.all(Array.from({ length: 8 }, () => service.requestNotificationPermission()));
+    expect(results).toEqual(Array(8).fill('granted'));
+    expect(notifications.getPermissionsAsync).toHaveBeenCalledOnce();
+    expect(notifications.requestPermissionsAsync).toHaveBeenCalledOnce();
+    expect(notifications.getDevicePushTokenAsync).not.toHaveBeenCalled();
+    expect(notifications.getExpoPushTokenAsync).not.toHaveBeenCalled();
+    if (platform === 'android') {
+      expect(dependencies.recordAndroidPermissionRequest).toHaveBeenCalledOnce();
+      expect(vi.mocked(dependencies.recordAndroidPermissionRequest).mock.invocationCallOrder[0])
+        .toBeLessThan(notifications.requestPermissionsAsync.mock.invocationCallOrder[0]!);
+    } else expect(dependencies.recordAndroidPermissionRequest).not.toHaveBeenCalled();
+  });
+  it('releases the lock after native failure so a later explicit action can retry', async () => {
+    const { service, notifications } = fixture();
+    notifications.requestPermissionsAsync.mockRejectedValueOnce(new Error('native unavailable'));
+    expect(await service.requestNotificationPermission()).toBe('error');
+    expect(await service.requestNotificationPermission()).toBe('granted');
+    expect(notifications.requestPermissionsAsync).toHaveBeenCalledTimes(2);
+  });
+  it.each(['granted', 'denied'] as const)('does not repeat a previously %s prompt', async (status) => {
+    const { service, notifications } = fixture();
+    notifications.getPermissionsAsync.mockResolvedValue({ granted: status === 'granted', status });
+    expect(await service.requestNotificationPermission()).toBe(status);
+    expect(notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+  });
+});

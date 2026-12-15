@@ -2,11 +2,11 @@ import React from 'react';
 import { View, ScrollView, Text } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import { Slash } from '../../components/ui/Display';
+import { Display, Slash } from '../../components/ui/Display';
 import { AqPrimaryButton } from '../../components/ui/AcquisitionControls';
 import { SegBar } from '../../components/ui/SegBar';
 import { AjFitProgressCarousel } from '../../components/onboarding/AjFitProgressCarousel';
-import { displayLineHeight, sizes, spacing } from '../../theme/tokens';
+import { sizes, spacing } from '../../theme/tokens';
 import { useTheme } from '../../theme';
 import type { OnboardingProgress } from '../../onboarding/useOnboardingFunnel';
 
@@ -30,33 +30,19 @@ export function AjFitProgressInterstitialScreen({ name, progress, onContinue }: 
           contentContainerStyle={{ flexGrow: 1, paddingTop: spacing[6], paddingBottom: spacing[4] }}
           showsVerticalScrollIndicator={false}
         >
-          <View style={{ paddingHorizontal: sizes.screenGutter, paddingRight: sizes.screenGutter + 88 }}>
+          <View accessibilityRole="header" style={{ paddingHorizontal: sizes.screenGutter, paddingRight: sizes.screenGutter + 88 }}>
+            {/* The sentence starts beside AJ, with no reserved row above it.
+                One Text flow keeps the emphasis inline and wraps by word. */}
             <Slash>{t('interstitials.ajFitProgress.eyebrow')}</Slash>
-            <View style={{ marginTop: spacing[3] }}>
-              {[
-                name
-                  ? t('interstitials.ajFitProgress.titleLine1', { name })
-                  : t('interstitials.ajFitProgress.titleLine1NoName'),
-                t('interstitials.ajFitProgress.titleLine2'),
-              ].map((line, index) => (
-                <Text
-                  key={index}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={{
-                    fontFamily: theme.fonts.display,
-                    fontSize: 30,
-                    lineHeight: displayLineHeight(30),
-                    letterSpacing: 0.5,
-                    textTransform: 'uppercase',
-                    transform: [{ skewX: '-8deg' }],
-                    color: index === 0 ? theme.colors.textPrimary : theme.colors.primaryEmphasis,
-                  }}
-                >
-                  {line}
-                </Text>
-              ))}
-            </View>
+            <Display size={34} style={{ marginTop: spacing[3] }}>
+              {name
+                ? t('interstitials.ajFitProgress.titleLine1', { name })
+                : t('interstitials.ajFitProgress.titleLine1NoName')}
+              {' '}
+              <Text style={{ color: theme.colors.primaryEmphasis }}>
+                {t('interstitials.ajFitProgress.titleLine2')}
+              </Text>
+            </Display>
           </View>
           <View style={{ flexGrow: 1, justifyContent: 'center', paddingTop: spacing[5] }}>
             <AjFitProgressCarousel />

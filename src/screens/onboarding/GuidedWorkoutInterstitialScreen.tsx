@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Display, Slash } from '../../components/ui/Display';
@@ -33,14 +33,14 @@ export function GuidedWorkoutInterstitialScreen({ progress, onContinue }: {
           contentContainerStyle={{ flexGrow: 1, paddingTop: spacing[6], paddingBottom: spacing[4] }}
           showsVerticalScrollIndicator={false}
         >
-          <View style={{ paddingHorizontal: sizes.screenGutter, paddingRight: sizes.screenGutter + 88 }}>
+          <View accessibilityRole="header" style={{ paddingHorizontal: sizes.screenGutter, paddingRight: sizes.screenGutter + 88 }}>
             <Slash>{t('interstitials.guidedWorkout.eyebrow')}</Slash>
-            <View style={{ marginTop: spacing[3] }}>
-              <Display size={30}>{t('interstitials.guidedWorkout.titleLine1')}</Display>
-              <Display size={30} color={theme.colors.primaryEmphasis}>
+            <Display size={34} style={{ marginTop: spacing[3] }}>
+              {t('interstitials.guidedWorkout.titleLine1')}{' '}
+              <Text style={{ color: theme.colors.primaryEmphasis }}>
                 {t('interstitials.guidedWorkout.titleLine2')}
-              </Display>
-            </View>
+              </Text>
+            </Display>
           </View>
           <View style={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center',
             transform: [{ translateY: 16 }], paddingVertical: spacing[5] }}>

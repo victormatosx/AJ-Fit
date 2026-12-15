@@ -17,6 +17,7 @@ import {
   readOnboardingDraft,
   writeOnboardingDraft,
   type OnboardingHealthIntegrationChoice,
+  type OnboardingNotificationChoice,
 } from './draftStorage';
 import { logOnboardingEvent } from './onboardingAnalytics';
 
@@ -53,6 +54,7 @@ export function useOnboardingFunnel(mode: OnboardingFunnelMode) {
   const [pendingTransfer, setPendingTransfer] = useState(false);
   const [nutrition, setNutrition] = useState<OnboardingNutritionDraft>(emptyOnboardingNutrition);
   const [name, setName] = useState<string | null>(null);
+  const [notificationChoice, setNotificationChoice] = useState<OnboardingNotificationChoice | null>(null);
   const [healthIntegrationChoice, setHealthIntegrationChoice] = useState<OnboardingHealthIntegrationChoice | null>(null);
   const [hydrated, setHydrated] = useState(mode === 'forcedQuestionnaire');
   const startedLogged = useRef(false);
@@ -68,6 +70,7 @@ export function useOnboardingFunnel(mode: OnboardingFunnelMode) {
         setQuiz(draftToQuiz(draft));
         setNutrition(draft.nutrition);
         setName(draft.name);
+        setNotificationChoice(draft.notificationChoice ?? null);
         setHealthIntegrationChoice(draft.healthIntegrationChoice);
         setCurrentStepId(draft.currentStepId);
         logOnboardingEvent({ name: 'onboarding_resumed', stepId: draft.currentStepId });
@@ -87,8 +90,8 @@ export function useOnboardingFunnel(mode: OnboardingFunnelMode) {
   // draft. Cheap (single AsyncStorage write) and never blocks navigation.
   useEffect(() => {
     if (mode !== 'anonymous' || !hydrated || pendingTransfer) return;
-    void writeOnboardingDraft(buildDraft({ currentStepId, name, healthIntegrationChoice, quiz, nutrition })).catch((error) => logError('onboardingDraft:write', error));
-  }, [mode, hydrated, currentStepId, name, healthIntegrationChoice, quiz, nutrition, pendingTransfer]);
+    void writeOnboardingDraft(buildDraft({ currentStepId, name, healthIntegrationChoice, notificationChoice, quiz, nutrition })).catch((error) => logError('onboardingDraft:write', error));
+  }, [mode, hydrated, currentStepId, name, healthIntegrationChoice, notificationChoice, quiz, nutrition, pendingTransfer]);
 
   const progress = computeOnboardingProgress(currentStepId, mode, quiz);
 
@@ -117,15 +120,17 @@ export function useOnboardingFunnel(mode: OnboardingFunnelMode) {
     mode,
     nutrition, setNutrition, pendingTransfer,
     discardPendingTransfer: async () => {
-      await clearOnboardingDraft(); setPendingTransfer(false); setNutrition(emptyOnboardingNutrition());
+      await clearOnboardingDraft(); setPendingTransfer(false); setNutrition(emptyOnboardingNutrition()); setNotificationChoice(null);
       setCurrentStepId(getStepSequence(mode)[0]);
     },
-    flushDraft: () => writeOnboardingDraft(buildDraft({ currentStepId, name, healthIntegrationChoice, quiz, nutrition })),
+    flushDraft: () => writeOnboardingDraft(buildDraft({ currentStepId, name, healthIntegrationChoice, notificationChoice, quiz, nutrition })),
     currentStepId,
     name,
     setName,
     healthIntegrationChoice,
     setHealthIntegrationChoice,
+    notificationChoice,
+    setNotificationChoice,
     quiz,
     setQuiz,
     progress,

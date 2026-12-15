@@ -14,10 +14,10 @@ import {
 } from '../steps';
 
 describe('ONBOARDING_STEPS', () => {
-  it('has 48 unique step ids and no retired equipment screen', () => {
+  it('has 49 unique step ids and no retired equipment screen', () => {
     const ids = ONBOARDING_STEPS.map((s) => s.id);
-    expect(ids).toHaveLength(48);
-    expect(new Set(ids).size).toBe(48);
+    expect(ids).toHaveLength(49);
+    expect(new Set(ids).size).toBe(49);
     expect(ids).not.toContain('equipment');
     expect(FORCED_QUESTIONNAIRE_STEP_IDS).not.toContain('equipment');
   });
@@ -101,9 +101,13 @@ describe('getNextStepId / getPreviousStepId', () => {
     expect(getNextStepId('plan', 'forcedQuestionnaire')).toBeNull();
   });
 
-  it('Fase 5: healthIntegration sits right between muscleFocus and specialConditions, in anonymous mode only', () => {
+  it('Fase 5: healthIntegration and notifications sit between muscleFocus and specialConditions, in anonymous mode only', () => {
     expect(getNextStepId('muscleFocus', 'anonymous')).toBe('healthIntegration');
-    expect(getNextStepId('healthIntegration', 'anonymous')).toBe('specialConditions');
+    expect(getNextStepId('healthIntegration', 'anonymous')).toBe('notificationPermission');
+    expect(getNextStepId('notificationPermission', 'anonymous')).toBe('specialConditions');
+    expect(getPreviousStepId('specialConditions', 'anonymous')).toBe('notificationPermission');
+    expect(getPreviousStepId('notificationPermission', 'anonymous')).toBe('healthIntegration');
+    expect(FORCED_QUESTIONNAIRE_STEP_IDS).not.toContain('notificationPermission');
     expect(getPreviousStepId('healthIntegration', 'anonymous')).toBe('muscleFocus');
     expect(getNextStepId('plan', 'anonymous')).toBe('auth');
     // forcedQuestionnaire is for an already-authenticated account — the

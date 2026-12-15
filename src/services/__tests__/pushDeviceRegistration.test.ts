@@ -281,3 +281,17 @@ describe('push device registration client', () => {
     expect(dependencies).not.toHaveProperty('invalidateToken');
   });
 });
+
+describe('permission granted before signup', () => {
+  it.each(['ios', 'android'] as const)('acquires and binds the token only after authentication on %s', async (platform) => {
+    const { service, dependencies, syncRemote } = fixture({ platform, currentToken: vi.fn(() => null),
+      acquireToken: vi.fn(async () => ({ ...TOKEN, nativeToken: { type: platform, data: 'native-token-aaaaaaaa' } })),
+    });
+    await service.setAuthenticatedUser(null);
+    expect(dependencies.acquireToken).not.toHaveBeenCalled();
+    expect(syncRemote).not.toHaveBeenCalled();
+    await service.setAuthenticatedUser('new-user');
+    expect(dependencies.acquireToken).toHaveBeenCalledOnce();
+    expect(syncRemote).toHaveBeenCalledWith(expect.objectContaining({ platform, permissionStatus: 'granted', expoPushToken: TOKEN.expoPushToken }));
+  });
+});
