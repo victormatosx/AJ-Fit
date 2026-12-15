@@ -2608,6 +2608,7 @@ function AppShellContent({
               onStart={requestStartWorkout}
               onOpenAgendaEditor={() => setAgendaEditorOpen(true)}
               onReposition={requestReposition}
+              onOpenProfile={() => setTab('profile')}
               pilotEnrolled={schedule.pilotEnrolled}
               evolutionViewModel={evolution.viewModel}
               weekOverview={activitySnapshot.week}
@@ -2751,7 +2752,11 @@ function AppShellContent({
           activeStyle={FULL_BLEED.tab}
           inactiveMode="materialized"
         >
-          <ProgressScreen onOpenAssessment={() => setShowAssessment(true)} onStartWorkout={requestStartWorkout} />
+          <ProgressScreen
+            onOpenAssessment={() => setShowAssessment(true)}
+            onStartWorkout={requestStartWorkout}
+            onOpenProfile={() => setTab('profile')}
+          />
         </PersistentScreen>
         <PersistentScreen
           active={tab === 'profile'}

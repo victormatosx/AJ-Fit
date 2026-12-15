@@ -52,6 +52,7 @@ export function TreinoScreen({
   onStart,
   onOpenAgendaEditor,
   onReposition,
+  onOpenProfile,
   evolutionViewModel,
   weekOverview,
   advanceWorkoutTarget = null,
@@ -68,6 +69,8 @@ export function TreinoScreen({
   onStart: () => void;
   onOpenAgendaEditor: () => void;
   onReposition: (targetSessionIndex: number) => Promise<RepositionOutcome>;
+  /** Opens the Perfil tab from the header avatar, exactly like Home's. Optional so the screen stands alone. */
+  onOpenProfile?: () => void;
   evolutionViewModel: EvolutionViewModel;
   weekOverview: WeekOverviewViewModel | null;
   /** Same two inputs Home's Today card gets — see `canAdvanceWorkout` below. */
@@ -363,6 +366,7 @@ export function TreinoScreen({
               photoURL={profile?.profile.photoURL}
               photoVersion={profile?.profile.photoVersion}
               size={46}
+              onPress={onOpenProfile}
             />
           </View>
 

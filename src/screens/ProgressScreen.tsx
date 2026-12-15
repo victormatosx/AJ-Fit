@@ -62,11 +62,14 @@ const PILL_PADDING = 4;
 export function ProgressScreen({
   onOpenAssessment,
   onStartWorkout,
+  onOpenProfile,
 }: {
   /** Opens the full assessment area. Optional so the screen stands alone. */
   onOpenAssessment?: () => void;
   /** Starts a workout. Optional so the screen stands alone. */
   onStartWorkout?: () => void;
+  /** Opens the Perfil tab from the header avatar, exactly like Home's. Optional so the screen stands alone. */
+  onOpenProfile?: () => void;
 } = {}) {
   const { t, i18n } = useTranslation('home');
   const { theme } = useTheme();
@@ -230,6 +233,7 @@ export function ProgressScreen({
           photoURL={profile?.profile.photoURL}
           photoVersion={profile?.profile.photoVersion}
           size={46}
+          onPress={onOpenProfile}
         />
       </View>
 

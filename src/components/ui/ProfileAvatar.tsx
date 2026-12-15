@@ -51,6 +51,10 @@ export function ProfileAvatar({
       }
       disabled={!onPress}
       onPress={onPress}
+      // A 46px header avatar is right at the edge of a comfortable touch
+      // target, so every pressable instance gets the same slop the Home
+      // header used to add with its own wrapper `Pressable`.
+      hitSlop={onPress ? 8 : undefined}
       style={({ pressed }) => ({ width: size, height: size, opacity: pressed ? 0.78 : 1 })}
     >
       <LinearGradient
