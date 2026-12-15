@@ -30,18 +30,24 @@ describe('requireAuth', () => {
   });
 });
 
+/**
+ * A verificação de e-mail foi removida do produto: o app não tem mais tela,
+ * fluxo nem envio de verificação, então nenhuma conta de e-mail/senha chega a
+ * ter `email_verified`. `requireVerifiedEmailForPrivateAccess` continua
+ * existindo como ponto único (reativar a exigência é uma alteração só), mas
+ * hoje equivale a `requireAuth`. Os pares verificado/não verificado são
+ * mantidos de propósito — se alguém reintroduzir a exigência, o primeiro caso
+ * de cada par falha.
+ */
 describe('requireVerifiedEmailForPrivateAccess', () => {
   const request = (token: Record<string, unknown>) =>
     ({ auth: { uid: 'alice', token }, data: {} }) as never;
 
-  it('rejects an unverified Email/Password identity', () => {
+  it('accepts an unverified Email/Password identity', () => {
     expect(() => requireVerifiedEmailForPrivateAccess(request({
       email_verified: false,
       firebase: { identities: { email: ['alice@example.com'] } },
-    }))).toThrowError(expect.objectContaining({
-      code: 'permission-denied',
-      message: 'email_verification_required',
-    }));
+    }))).not.toThrow();
   });
 
   it('accepts a verified Email/Password identity', () => {
@@ -58,7 +64,7 @@ describe('requireVerifiedEmailForPrivateAccess', () => {
     }))).not.toThrow();
   });
 
-  it('rejects an unverified linked password + social identity', () => {
+  it('accepts an unverified linked password + social identity', () => {
     expect(() => requireVerifiedEmailForPrivateAccess(request({
       email_verified: false,
       firebase: {
@@ -67,7 +73,7 @@ describe('requireVerifiedEmailForPrivateAccess', () => {
           'google.com': ['provider-subject'],
         },
       },
-    }))).toThrowError(expect.objectContaining({ code: 'permission-denied' }));
+    }))).not.toThrow();
   });
 
   it('rejects an unauthenticated request', () => {

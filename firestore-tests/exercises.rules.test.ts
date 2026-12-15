@@ -121,15 +121,18 @@ describe('exercises — read', () => {
     await assertFails(getDoc(doc(anon, 'exercises', EXERCISE_ID)));
   });
 
-  it('blocks an unverified Email/Password user', async () => {
-    await assertFails(getDoc(doc(passwordDb(false), 'exercises', EXERCISE_ID)));
+  // A verificação de e-mail foi removida do produto: sem fluxo de verificação
+  // no app, nenhuma conta de e-mail/senha chega a ter `email_verified`, então
+  // exigi-la aqui negaria acesso a todos esses usuários.
+  it('permite um usuário Email/Senha não verificado', async () => {
+    await assertSucceeds(getDoc(doc(passwordDb(false), 'exercises', EXERCISE_ID)));
   });
 
   it.each(['google.com', 'apple.com'] as const)('preserves social-only %s access', async (provider) => {
     await assertSucceeds(getDoc(doc(socialDb(provider), 'exercises', EXERCISE_ID)));
   });
 
-  it('blocks an unverified linked password + social identity', async () => {
+  it('permite uma identidade vinculada senha + social não verificada', async () => {
     const db = testEnv.authenticatedContext('alice', {
       email_verified: false,
       firebase: {
@@ -137,7 +140,7 @@ describe('exercises — read', () => {
         sign_in_provider: 'google.com',
       },
     }).firestore();
-    await assertFails(getDoc(doc(db, 'exercises', EXERCISE_ID)));
+    await assertSucceeds(getDoc(doc(db, 'exercises', EXERCISE_ID)));
   });
 });
 

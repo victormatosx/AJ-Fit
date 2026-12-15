@@ -9,7 +9,6 @@ function resolve(overrides: GateOverrides = {}) {
     authInitializing: false,
     profileLoading: false,
     authenticated: true,
-    emailVerificationRequired: false,
     preferencesReconciling: false,
     questionnaireResolution: 'found',
     subscriptionLoading: false,
@@ -53,17 +52,6 @@ describe('resolvePremiumGate', () => {
         subscriptionConfigured: false,
       }),
     ).toBe('onboardingFunnel');
-  });
-
-  it('prioriza a verificação obrigatória de e-mail antes do questionário e da assinatura', () => {
-    expect(
-      resolve({
-        emailVerificationRequired: true,
-        questionnaireResolution: 'not_found',
-        subscriptionLoading: true,
-        subscriptionConfigured: false,
-      }),
-    ).toBe('emailVerification');
   });
 
   it('E) remove o acesso ao AppShell após logout, mesmo que a última sessão fosse Premium', () => {
@@ -365,7 +353,6 @@ describe('explainPremiumGateBlockers — diagnostic-only, never drives routing',
       authInitializing: false,
       profileLoading: false,
       authenticated: true,
-      emailVerificationRequired: false,
       preferencesReconciling: false,
       questionnaireResolution: 'found',
       subscriptionLoading: false,

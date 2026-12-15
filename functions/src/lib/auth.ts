@@ -18,26 +18,20 @@ export function requireAuth(request: CallableRequest): string {
   return request.auth.uid;
 }
 
-function hasPasswordIdentity(request: CallableRequest): boolean {
-  const firebaseClaim = request.auth?.token?.firebase;
-  if (!firebaseClaim || typeof firebaseClaim !== 'object') return false;
-  const identities = (firebaseClaim as Record<string, unknown>).identities;
-  if (!identities || typeof identities !== 'object') return false;
-  const emails = (identities as Record<string, unknown>).email;
-  return Array.isArray(emails) && emails.length > 0;
-}
-
 /**
- * Email/Password identities must verify ownership of their email before
- * using private product surfaces. Social-only identities remain eligible;
- * a linked account that also contains an email/password identity does not
- * gain a bypass by signing in with another provider.
+ * Historicamente exigia que identidades de e-mail/senha comprovassem a posse
+ * do endereço antes de usar superfícies privadas.
+ *
+ * A verificação de e-mail foi removida do produto: não há mais tela, fluxo nem
+ * envio de verificação no app, logo nenhuma conta de e-mail/senha chega a ter
+ * a claim `email_verified`. Manter a exigência aqui negaria todas as callables
+ * privadas para esses usuários.
+ *
+ * Preservada como função — em vez de trocar os 19 call sites por `requireAuth`
+ * — para que reativar a exigência seja uma alteração de um ponto só.
  */
 export function requireVerifiedEmailForPrivateAccess(request: CallableRequest): void {
   requireAuth(request);
-  if (hasPasswordIdentity(request) && request.auth?.token?.email_verified !== true) {
-    throw new HttpsError('permission-denied', 'email_verification_required');
-  }
 }
 
 /**

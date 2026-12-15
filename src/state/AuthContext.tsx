@@ -38,10 +38,6 @@ import {
   getLinkedProviders,
   type SocialProvider,
 } from '../services/socialAuth';
-import {
-  refreshEmailVerificationStatus,
-  sendVerificationEmail,
-} from '../services/emailVerification';
 import { cleanupRestSessionArtifacts } from '../services/restSessionCleanup';
 import { logInfo, logWarn } from '../lib/logger';
 import {
@@ -156,8 +152,6 @@ type AuthCtx = {
   ) => Promise<void>;
   reset: (email: string) => Promise<void>;
   logout: () => Promise<void>;
-  /** Reloads Firebase Auth and returns its current `emailVerified` value. */
-  refreshEmailVerification: () => Promise<boolean>;
   /** Re-reads the user document and latest questionnaire into global state. */
   refreshProfile: () => Promise<void>;
 };
@@ -167,10 +161,6 @@ const AuthContext = createContext<AuthCtx | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [initializing, setInitializing] = useState(true);
-  // Firebase mutates the existing User instance during reload(). This revision
-  // forces context consumers to observe updated readonly fields such as
-  // `emailVerified` even when the object reference itself stays the same.
-  const [authRevision, setAuthRevision] = useState(0);
   const [cachedPresentation, setCachedPresentation] = useState<ProfilePresentationCache | null>(null);
 
   // Identity-scoped profile+questionnaire resolution — see
@@ -503,12 +493,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const nutritionSnapshot = await captureOnboardingNutrition(legalAccepted);
           const healthSnapshot = nutritionSnapshot ?? await readOnboardingDraft(true);
           const newUser = await signUpWithEmail(email, password, name);
-          // Start delivery immediately after Firebase Auth creates the password
-          // user. Capture a failure as data so profile provisioning still
-          // completes and the account never ends up half-created in Firestore.
-          const verificationError = sendVerificationEmail(newUser)
-            .then(() => null)
-            .catch((error: unknown) => error);
           try {
             await bindNutritionSnapshot(newUser.uid, nutritionSnapshot);
             await bindOnboardingHealthSnapshot(newUser.uid, healthSnapshot).catch((error) => logAuthError('onboarding:health-bind', error));
@@ -592,10 +576,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             logAuthError('signup:firestore-profile', err);
             throw toAuthError(err);
           }
-          // Automatic delivery happens exactly once. Every later send requires
-          // an explicit user tap on the verification screen.
-          const sendError = await verificationError;
-          if (sendError) throw sendError;
           logInfo('auth', 'signup_completed', { durationMs: Date.now() - signUpStartedAt });
         }),
       signIn: (email, password) => identityOperationFlight.run(async () => {
@@ -763,12 +743,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ]).catch(() => undefined);
         }
       }),
-      refreshEmailVerification: async () => {
-        const refreshed = await refreshEmailVerificationStatus();
-        setUser(refreshed.user);
-        setAuthRevision((revision) => revision + 1);
-        return refreshed.emailVerified;
-      },
       refreshProfile: async () => {
         if (user) await loadUserState(user.uid);
       },
@@ -778,7 +752,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loadState,
       initializing,
       loadUserState,
-      authRevision,
       identityOperationFlight,
       resetOperationFlight,
       rollbackIncompleteSocialIdentity,

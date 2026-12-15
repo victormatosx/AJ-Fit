@@ -59,7 +59,6 @@ const PHASE_5_THEME_AWARE_AREAS = [
   'src/screens/ProfileScreen.tsx',
   'src/screens/ProgressScreen.tsx',
   'src/screens/ProgressPhotosScreen.tsx',
-  'src/screens/EmailVerificationScreen.tsx',
   'src/screens/ChangePasswordScreen.tsx',
   'src/screens/OnboardingScreen.tsx',
   'src/screens/OnboardingFunnelScreen.tsx',

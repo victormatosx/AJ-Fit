@@ -45,10 +45,8 @@ import { OnboardingFunnelScreen } from './src/screens/OnboardingFunnelScreen';
 
 import type { OnboardingAuthContext } from './src/onboarding/authContext';
 import { AuthScreen } from './src/screens/AuthScreen';
-import { EmailVerificationScreen } from './src/screens/EmailVerificationScreen';
 import { PaywallScreen } from './src/screens/PaywallScreen';
 import { AppShell } from './src/screens/AppShell';
-import { requiresEmailVerification } from './src/lib/emailVerification';
 import { ThemeProvider, useTheme } from './src/theme';
 import { NativeThemeSync } from './src/theme/NativeThemeSync';
 import { initI18n } from './src/i18n';
@@ -223,7 +221,6 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
     error: subscriptionError,
     retry: retrySubscription,
   } = useSubscription();
-  const emailVerificationRequired = requiresEmailVerification(user);
   // `!== null` folds two states into "resolved": an absent field (a
   // document written before this marker existed — never reinterpreted as
   // "new") and an actual `Timestamp` (the backend confirmed a purchase/
@@ -286,7 +283,7 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
   };
 
   useEffect(() => {
-    if (emailVerificationRequired || !preferencesReconciling || !user || !profile) return;
+    if (!preferencesReconciling || !user || !profile) return;
     // Guards against re-kicking the same in-flight reconciliation on every
     // render while it's pending (this effect's deps include `profile`,
     // which the reconciliation's own writes can cause to change).
@@ -308,7 +305,7 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
       recordPerfMark('preferences_reconciliation_settled');
       forceReconciliationRerender();
     });
-  }, [emailVerificationRequired, preferencesReconciling, user, profile]);
+  }, [preferencesReconciling, user, profile]);
 
   // A logout (or account switch mid-flight) must not leave a stale
   // `reconciledUidRef` that lets a DIFFERENT future uid skip reconciliation
@@ -343,7 +340,6 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
     authInitializing: initializing,
     profileLoading,
     authenticated: Boolean(user),
-    emailVerificationRequired,
     preferencesReconciling,
     questionnaireResolution,
     subscriptionLoading,
@@ -390,7 +386,6 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
       authInitializing: initializing,
       profileLoading,
       authenticated: Boolean(user),
-      emailVerificationRequired,
       preferencesReconciling,
       questionnaireResolution,
       subscriptionLoading,
@@ -406,7 +401,6 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
         authInitializing: initializing,
         profileLoading,
         authenticated: Boolean(user),
-        emailVerificationRequired,
         preferencesReconciling,
         questionnaireResolution,
         subscriptionLoading,
@@ -422,7 +416,6 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
     resolvedScreen,
     initializing,
     profileLoading,
-    emailVerificationRequired,
     preferencesReconciling,
     questionnaireResolution,
     subscriptionLoading,
@@ -465,7 +458,6 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
   useEffect(() => {
     if (
       resolvedScreen === 'auth' ||
-      resolvedScreen === 'emailVerification' ||
       resolvedScreen === 'onboardingFunnel' ||
       (!resolvedScreen && (questionnaireReadError || subscriptionReadError))
     ) {
@@ -576,7 +568,6 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
           <AuthScreen entryContext={onboardingAuthContext} />
         </AqRise>
       )}
-      {resolvedScreen === 'emailVerification' && <EmailVerificationScreen />}
       {resolvedScreen === 'paywall' && (
         <PaywallScreen
           entryContext={onboardingAuthContext}
@@ -692,7 +683,7 @@ function AppContent() {
   // foreground, not on a tab switch, not on internal navigation, not even
   // on a later logout/login. `destinationReady` is the single signal
   // WordmarkSplash waits on, reported by whichever root destination
-  // (auth/onboarding/emailVerification/paywall/app/error) actually mounts —
+  // (auth/onboarding/paywall/app/error) actually mounts —
   // see `onDestinationReady` threaded into RootNavigator below.
   const [booting, setBooting] = useState(() => !hasCompletedInitialBoot());
   const [destinationReady, setDestinationReady] = useState(false);

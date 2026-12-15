@@ -76,15 +76,25 @@ describe('push QA authorization', () => {
     }))).rejects.toMatchObject({ code: 'permission-denied' });
   });
 
-  it('preserves the verified-email policy', async () => {
+  // A verificação de e-mail foi removida do produto — ver
+  // `requireVerifiedEmailForPrivateAccess` em lib/auth.ts. A claim pushQa
+  // continua sendo o único gatilho; e-mail não verificado não a bloqueia.
+  it('does not gate the pushQa claim on email verification', async () => {
     await expect(requirePushQaUid(request({
       [PUSH_QA_CUSTOM_CLAIM]: true,
       email_verified: false,
       firebase: { identities: { email: ['tester@example.com'] } },
+    }))).resolves.toBe('authenticated-user');
+    expect(userGetMock).not.toHaveBeenCalled();
+  });
+
+  it('still requires the claim or the admin role from an unverified password identity', async () => {
+    await expect(requirePushQaUid(request({
+      email_verified: false,
+      firebase: { identities: { email: ['tester@example.com'] } },
     }))).rejects.toMatchObject({
       code: 'permission-denied',
-      message: 'email_verification_required',
+      message: 'push_qa_permission_required',
     });
-    expect(userGetMock).not.toHaveBeenCalled();
   });
 });

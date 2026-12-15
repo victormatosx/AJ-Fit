@@ -35,10 +35,15 @@ service cloud.firestore {
              .get('email', []).size() > 0;
     }
 
+    // A verificação de e-mail foi removida do produto: o app não possui mais
+    // tela, fluxo ou envio de verificação, então nenhuma conta de e-mail/senha
+    // chega a ter `email_verified == true`. Exigir a claim aqui bloquearia
+    // todo acesso privado desses usuários.
+    //
+    // Mantida como função (em vez de trocar os 17 call sites por `isSignedIn`)
+    // para que reativar a exigência seja uma alteração de uma linha só.
     function hasVerifiedEmailForPrivateAccess() {
-      return isSignedIn()
-        && (!hasPasswordIdentity()
-            || request.auth.token.get('email_verified', false) == true);
+      return isSignedIn();
     }
 
     function isVerifiedOwner(userId) {
