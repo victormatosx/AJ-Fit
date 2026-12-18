@@ -84,7 +84,7 @@ describe('WorkoutScreen — set row displays actual reps over the prescription',
   });
 });
 
-describe('WorkoutScreen — RestOverlay reps input (merged into the load card, symmetric)', () => {
+describe('WorkoutScreen — RestOverlay reps input (one block with the load, symmetric)', () => {
   function overlayBody(): string {
     return block('function RestOverlay({', 'function PROverlay({');
   }
@@ -106,12 +106,14 @@ describe('WorkoutScreen — RestOverlay reps input (merged into the load card, s
     expect(body).not.toContain('rest.prescribedReps');
   });
 
-  it('labels the reps row with the same set number and "optional" tag as the load row', () => {
+  it('names the set number and the "optional" tag ONCE for both fields, and still labels the reps field with its own set-numbered copy', () => {
     const body = overlayBody();
-    const repsRowStart = body.indexOf("{doseKind === 'reps' && (");
-    const repsRow = body.slice(repsRowStart);
-    expect(repsRow).toContain("t('rest.repsLabel', { setNumber }).toUpperCase()");
-    expect(repsRow).toContain("t('rest.optional')");
+    // One header for the whole block carries the set number and the tag...
+    expect(body.match(/t\('sets\.number', \{ number: setNumber \}\)/g)?.length).toBe(1);
+    expect(body.match(/t\('rest\.optional'\)/g)?.length).toBe(1);
+    // ...and each field keeps its descriptive, set-numbered label for assistive tech.
+    const repsRow = body.slice(body.indexOf("{doseKind === 'reps' && ("));
+    expect(repsRow).toContain("accessibilityLabel={t('rest.repsLabel', { setNumber })}");
   });
 
   it('passes doseKind/prescribedReps/regReps/previousLoadKg from the current pending set, mirroring how regWeight is resolved', () => {
@@ -129,7 +131,7 @@ describe('WorkoutScreen — RestOverlay reps input (merged into the load card, s
   });
 });
 
-describe('WorkoutScreen — RestOverlay layout: symmetric load/reps rows, one merged card, one shared hint', () => {
+describe('WorkoutScreen — RestOverlay layout: symmetric load/reps columns, one merged block, one shared hint', () => {
   function overlayBody(): string {
     return block('function RestOverlay({', 'function PROverlay({');
   }
@@ -144,49 +146,55 @@ describe('WorkoutScreen — RestOverlay layout: symmetric load/reps rows, one me
     expect(body).not.toContain('setRegWeight(previousLoadKg');
   });
 
-  it('renders exactly one bordered logging card containing both load and reps, not two', () => {
+  it('renders exactly one logging block containing both load and reps, not two', () => {
     const body = overlayBody();
-    const cardOpenings = body.match(/backgroundColor: theme\.colors\.inputBackgroundSubtle,/g) ?? [];
-    expect(cardOpenings.length).toBe(1);
-    const cardStart = body.indexOf('backgroundColor: theme.colors.inputBackgroundSubtle,');
-    const cardEnd = body.indexOf('<View style={{ flexDirection: \'row\', gap: 10, marginTop: 28 }}>', cardStart);
-    const card = body.slice(cardStart, cardEnd);
-    expect(card).toContain("t('rest.logLoad'");
-    expect(card).toContain("doseKind === 'reps'");
-    expect(card).toContain("t('rest.repsLabel'");
+    expect(body.match(/style=\{registerGridStyle\}/g)?.length).toBe(1);
+    // The old bordered card chrome is gone — the block is flat hairlines.
+    expect(body).not.toContain('inputBackgroundSubtle');
+    const gridStart = body.indexOf('style={registerGridStyle}');
+    const gridEnd = body.indexOf("t('rest.inputHint')", gridStart);
+    const grid = body.slice(gridStart, gridEnd);
+    expect(grid).toContain("t('rest.logLoad'");
+    expect(grid).toContain("doseKind === 'reps'");
+    expect(grid).toContain("t('rest.repsLabel'");
   });
 
-  it('shares one button style, one row-header style and one central-value style between load and reps — no per-row overrides', () => {
+  it('shares one stepper style, one label style and one value style between load and reps — no per-column overrides', () => {
     const body = overlayBody();
-    expect(body).toContain('const registerButtonStyle = {');
-    expect(body).toContain('const rowHeaderStyle = {');
-    expect(body).toContain('const optionalTagStyle = {');
-    expect(body).toContain('const controlRowStyle = {');
-    expect(body).toContain('const centralValueContainerStyle = {');
-    expect(body).toContain('const centralValueTextStyle = {');
-    expect(body).toContain('const unitTextStyle = {');
+    for (const name of [
+      'registerHeaderStyle', 'registerCaptionStyle', 'registerOptionalStyle', 'registerGridStyle',
+      'registerDividerStyle', 'registerColumnStyle', 'registerLabelStyle', 'registerValueRowStyle',
+      'registerNumberStyle', 'registerUnitStyle', 'registerStepsStyle', 'registerStepButtonStyle',
+      'registerStepPressedStyle',
+    ]) {
+      expect(body).toContain(`const ${name} = {`);
+    }
     // Both +/- stepper pairs (load and reps) use the same shared button
     // style object — never a distinct smaller one for reps.
-    expect(body.match(/style={registerButtonStyle}/g)?.length).toBe(4);
-    // Both value inputs use the same shared central-value text style.
-    expect(body.match(/style={centralValueTextStyle}/g)?.length).toBe(2);
-    // Both header rows and "optional" tags reuse the same shared styles.
-    expect(body.match(/style={rowHeaderStyle}/g)?.length).toBe(2);
-    expect(body.match(/style={optionalTagStyle}/g)?.length).toBe(2);
-    expect(body.match(/style={controlRowStyle}/g)?.length).toBe(2);
-    expect(body.match(/style={centralValueContainerStyle}/g)?.length).toBe(2);
-    expect(body.match(/style={unitTextStyle}/g)?.length).toBe(2);
+    expect(body.match(/\[registerStepButtonStyle, pressed && registerStepPressedStyle\]/g)?.length).toBe(4);
+    // Both value inputs, both labels, both columns and both rows reuse the same shared styles.
+    expect(body.match(/style=\{registerNumberStyle\}/g)?.length).toBe(2);
+    expect(body.match(/style=\{registerLabelStyle\}/g)?.length).toBe(2);
+    expect(body.match(/style=\{registerColumnStyle\}/g)?.length).toBe(2);
+    expect(body.match(/style=\{registerValueRowStyle\}/g)?.length).toBe(2);
+    expect(body.match(/style=\{registerStepsStyle\}/g)?.length).toBe(2);
+    // The header (caption + optional tag) and the divider exist once for the whole block.
+    expect(body.match(/style=\{registerHeaderStyle\}/g)?.length).toBe(1);
+    expect(body.match(/style=\{registerCaptionStyle\}/g)?.length).toBe(1);
+    expect(body.match(/style=\{registerOptionalStyle\}/g)?.length).toBe(1);
+    expect(body.match(/style=\{registerDividerStyle\}/g)?.length).toBe(1);
     // No leftover per-row style forks from the earlier asymmetric layout.
     expect(body).not.toContain('repsButtonStyle');
   });
 
-  it('renders exactly one shared typing hint, positioned after both rows — never duplicated per field', () => {
+  it('renders exactly one shared typing hint, positioned after both columns — never duplicated per field', () => {
     const body = overlayBody();
     const hintOccurrences = body.match(/t\('rest\.inputHint'\)/g) ?? [];
     expect(hintOccurrences.length).toBe(1);
-    // Comes after the reps row's closing, i.e. below both controls.
-    const repsRowEnd = body.indexOf("t('rest.repsUnit')");
+    // Comes after the load column's unit — the last element of the grid — i.e. below both controls.
+    const loadUnitIdx = body.indexOf('{loadUnit}');
     const hintIdx = body.indexOf("t('rest.inputHint')");
-    expect(hintIdx).toBeGreaterThan(repsRowEnd);
+    expect(loadUnitIdx).toBeGreaterThan(-1);
+    expect(hintIdx).toBeGreaterThan(loadUnitIdx);
   });
 });

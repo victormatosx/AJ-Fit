@@ -3743,58 +3743,90 @@ function RestOverlay({
   useEffect(() => {
     setHasUnregisteredInput(false);
   }, [setNumber]);
-  // Shared by both the load and reps rows — load and reps are two visually
-  // symmetric halves of the same card, not a primary/secondary pair.
-  const registerButtonStyle = {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: theme.colors.selectionBackground,
-    borderWidth: 1,
-    borderColor: theme.colors.primaryBorderInteractive,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-  };
-  const rowHeaderStyle = {
+  // Set register — ONE block, two columns (Repetições | Carga). Flat hairlines
+  // instead of a card. Every color is a theme token (never a literal), so the
+  // light theme keeps working.
+  const registerHeaderStyle = {
     flexDirection: 'row' as const,
-    alignItems: 'center' as const,
     justifyContent: 'space-between' as const,
-    marginBottom: 14,
+    alignItems: 'baseline' as const,
+    paddingBottom: 12,
   };
-  const optionalTagStyle = {
-    fontSize: 10.5,
+  const registerCaptionStyle = {
+    fontFamily: theme.fonts.mono,
+    fontSize: 11,
+    letterSpacing: 1.6,
     color: theme.colors.textFaint,
-    fontStyle: 'italic' as const,
   };
-  const controlRowStyle = {
+  const registerOptionalStyle = {
+    fontFamily: theme.fonts.ui,
+    fontSize: 11.5,
+    color: theme.colors.textFaint,
+  };
+  const registerGridStyle = {
     flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const,
-    gap: 16,
+    paddingVertical: 20,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: theme.colors.divider,
   };
-  // Wide enough for both a short weight value and a "6-10"-shaped prescribed
-  // range at the same font size — the one deliberate size concession that
-  // keeps the two rows pixel-identical everywhere else.
-  const centralValueContainerStyle = {
+  const registerDividerStyle = {
+    width: 1,
+    backgroundColor: theme.colors.divider,
+  };
+  const registerColumnStyle = {
+    flex: 1,
+    minWidth: 0,
+    alignItems: 'center' as const,
+  };
+  const registerLabelStyle = {
+    fontFamily: theme.fonts.ui,
+    fontSize: 12,
+    color: theme.colors.textInactive,
+  };
+  const registerValueRowStyle = {
     flexDirection: 'row' as const,
     alignItems: 'baseline' as const,
     justifyContent: 'center' as const,
-    minWidth: 104,
+    marginTop: 8,
+    gap: 4,
   };
-  const centralValueTextStyle = {
+  // The value box stays 104 wide: wide enough for both a short weight value and
+  // a "6-10"-shaped prescribed range at the same font size, so the two columns
+  // keep identical value sizes.
+  const registerNumberStyle = {
     width: 104,
     textAlign: 'center' as const,
-    fontFamily: theme.fonts.display,
-    transform: [{ skewX: '-8deg' }],
-    fontSize: 40,
-    lineHeight: displayLineHeight(40),
+    fontFamily: theme.fonts.uiSemi,
+    fontSize: 34,
+    letterSpacing: -0.8,
+    lineHeight: 38,
     color: theme.colors.inputText,
+    fontVariant: ['tabular-nums' as const],
     padding: 0,
+    margin: 0,
   };
-  const unitTextStyle = {
-    fontSize: 14,
-    color: theme.colors.textFaint,
-    marginLeft: 2,
+  const registerUnitStyle = {
+    fontFamily: theme.fonts.ui,
+    fontSize: 13,
+    color: theme.colors.textInactive,
+  };
+  const registerStepsStyle = {
+    flexDirection: 'row' as const,
+    gap: 10,
+    marginTop: 14,
+  };
+  const registerStepButtonStyle = {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: theme.colors.borderStrong,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+  };
+  const registerStepPressedStyle = {
+    backgroundColor: theme.colors.surfacePressed,
   };
   // Keep the primary rest action from changing size when its content switches
   // from the one-line "next set" label to the two-line next-exercise preview.
@@ -3863,114 +3895,86 @@ function RestOverlay({
         <SegBar value={progress} segs={14} />
       </View>
 
-      {/* reps (+ load) logging card — reps and load are two
-          visually symmetric rows of the same card (same header style, same
-          button size, same central value size/width), not a primary/
-          secondary pair. A single shared typing hint sits below both. */}
-      <View
-        style={{
-          width: '100%',
-          maxWidth: 320,
-          marginTop: 36,
-          borderRadius: 18,
-          padding: 18,
-          backgroundColor: theme.colors.inputBackgroundSubtle,
-          borderWidth: 1,
-          borderColor: theme.colors.dividerStrong,
-        }}
-      >
-        {/* Reps row — reps-doseKind exercises only; duration/distance/cycles
-            exercises have no "reps actually performed" to log. Shows the
-            prescribed range as a faint placeholder until the user actually
-            changes it — never pre-fills `regReps` from it. Same header,
-            button and central-value styling as the load row below. */}
-        {doseKind === 'reps' && (
-          <View>
-            <View style={rowHeaderStyle}>
-              <MonoLabel>
-                {t('rest.repsLabel', { setNumber }).toUpperCase()}
-              </MonoLabel>
-              <Text style={optionalTagStyle}>
-                {t('rest.optional')}
-              </Text>
-            </View>
-            <View style={controlRowStyle}>
-              <Pressable
-                onPress={() => {
-                  if (regReps != null) setHasUnregisteredInput(true);
-                  setRegReps((reps: number | null) => {
-                    const next = (reps ?? 0) - 1;
-                    return next > 0 ? next : null;
-                  });
-                }}
-                style={registerButtonStyle}
-              >
-                <Icon name="minus" size={16} color={theme.colors.primaryEmphasis} />
-              </Pressable>
-              <View style={centralValueContainerStyle}>
-                <TextInput
-                  value={regReps != null ? String(regReps) : ''}
-                  placeholder={prescribedReps}
-                  placeholderTextColor={theme.colors.textFaint}
-                  keyboardType="number-pad"
-                  onChangeText={(txt) => {
-                    setHasUnregisteredInput(true);
-                    const digits = txt.replace(/[^0-9]/g, '');
-                    setRegReps(digits === '' ? null : parseInt(digits, 10));
-                  }}
-                  style={centralValueTextStyle}
-                />
-                <Text style={unitTextStyle}>
-                  {t('rest.repsUnit')}
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => {
-                  setHasUnregisteredInput(true);
-                  setRegReps((reps: number | null) => (reps ?? 0) + 1);
-                }}
-                style={registerButtonStyle}
-              >
-                <Icon name="plus" size={16} color={theme.colors.primaryEmphasis} />
-              </Pressable>
-            </View>
-          </View>
-        )}
+      {/* Set register — ONE block, two columns (Repetições | Carga), headed by
+          "SÉRIE N · opcional": a flat grid between two hairlines, not a card.
+          Reps shows for reps-doseKind exercises only — duration/distance/cycles
+          exercises have no "reps actually performed" to log. It shows the
+          prescribed range as a faint placeholder until the user actually
+          changes it — never pre-fills `regReps` from it. A single shared typing
+          hint sits below both columns. */}
+      <View style={{ width: '100%', maxWidth: 320, marginTop: 36 }}>
+        <View style={registerHeaderStyle}>
+          <Text style={registerCaptionStyle}>
+            {t('sets.number', { number: setNumber }).toUpperCase()}
+          </Text>
+          <Text style={registerOptionalStyle}>
+            {t('rest.optional')}
+          </Text>
+        </View>
 
-        <View
-          style={doseKind === 'reps' ? {
-            marginTop: 20,
-            paddingTop: 20,
-            borderTopWidth: 1,
-            borderTopColor: theme.colors.dividerStrong,
-          } : undefined}
-        >
-          <View style={rowHeaderStyle}>
-            <MonoLabel>
-              {t('rest.logLoad', { setNumber }).toUpperCase()}
-            </MonoLabel>
-            <Text style={optionalTagStyle}>
-              {t('rest.optional')}
-            </Text>
-          </View>
-          <View style={controlRowStyle}>
-            <Pressable
-              onPress={() => {
-                if (regWeight > 0) setHasUnregisteredInput(true);
-                const next = adjustWorkoutLoadKg(regWeight, -1, resolvedUnits);
-                setRegWeight(next);
-                setWeightText(formatWeightDraft(next));
-              }}
-              style={registerButtonStyle}
-            >
-              <Icon name="minus" size={16} color={theme.colors.primaryEmphasis} />
-            </Pressable>
-            <View style={centralValueContainerStyle}>
+        <View style={registerGridStyle}>
+          {doseKind === 'reps' && (
+            <>
+              <View style={registerColumnStyle}>
+                <Text style={registerLabelStyle}>{t('editSet.repetitions')}</Text>
+                <View style={registerValueRowStyle}>
+                  <TextInput
+                    value={regReps != null ? String(regReps) : ''}
+                    placeholder={prescribedReps}
+                    placeholderTextColor={theme.colors.textFaint}
+                    keyboardType="number-pad"
+                    accessibilityLabel={t('rest.repsLabel', { setNumber })}
+                    onChangeText={(txt) => {
+                      setHasUnregisteredInput(true);
+                      const digits = txt.replace(/[^0-9]/g, '');
+                      setRegReps(digits === '' ? null : parseInt(digits, 10));
+                    }}
+                    style={registerNumberStyle}
+                  />
+                </View>
+                <View style={registerStepsStyle}>
+                  <Pressable
+                    onPress={() => {
+                      if (regReps != null) setHasUnregisteredInput(true);
+                      setRegReps((reps: number | null) => {
+                        const next = (reps ?? 0) - 1;
+                        return next > 0 ? next : null;
+                      });
+                    }}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('editSet.accessibility.decreaseReps')}
+                    style={({ pressed }) => [registerStepButtonStyle, pressed && registerStepPressedStyle]}
+                  >
+                    <Icon name="minus" size={13} color={theme.colors.textPrimary} />
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      setHasUnregisteredInput(true);
+                      setRegReps((reps: number | null) => (reps ?? 0) + 1);
+                    }}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('editSet.accessibility.increaseReps')}
+                    style={({ pressed }) => [registerStepButtonStyle, pressed && registerStepPressedStyle]}
+                  >
+                    <Icon name="plus" size={13} color={theme.colors.textPrimary} />
+                  </Pressable>
+                </View>
+              </View>
+              <View style={registerDividerStyle} />
+            </>
+          )}
+
+          <View style={registerColumnStyle}>
+            <Text style={registerLabelStyle}>{t('editSet.load')}</Text>
+            <View style={registerValueRowStyle}>
               <TextInput
                 value={weightText}
                 placeholder={previousLoadKg != null ? formatWorkoutLoadFromKg(previousLoadKg, resolvedUnits) : '—'}
                 placeholderTextColor={theme.colors.textFaint}
                 keyboardType="decimal-pad"
+                accessibilityLabel={t('rest.logLoad', { setNumber })}
                 onFocus={() => {
                   weightInputFocusedRef.current = true;
                 }}
@@ -3987,27 +3991,46 @@ function RestOverlay({
                     ? workoutLoadToKg(displayedWeight, resolvedUnits)
                     : 0);
                 }}
-                style={centralValueTextStyle}
+                style={registerNumberStyle}
               />
-              <Text style={unitTextStyle}>
+              <Text style={registerUnitStyle}>
                 {loadUnit}
               </Text>
             </View>
-            <Pressable
-              onPress={() => {
-                setHasUnregisteredInput(true);
-                const next = adjustWorkoutLoadKg(regWeight, 1, resolvedUnits);
-                setRegWeight(next);
-                setWeightText(formatWeightDraft(next));
-              }}
-              style={registerButtonStyle}
-            >
-              <Icon name="plus" size={16} color={theme.colors.primaryEmphasis} />
-            </Pressable>
+            <View style={registerStepsStyle}>
+              <Pressable
+                onPress={() => {
+                  if (regWeight > 0) setHasUnregisteredInput(true);
+                  const next = adjustWorkoutLoadKg(regWeight, -1, resolvedUnits);
+                  setRegWeight(next);
+                  setWeightText(formatWeightDraft(next));
+                }}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel={t('editSet.accessibility.decreaseLoad', { unit: loadUnit })}
+                style={({ pressed }) => [registerStepButtonStyle, pressed && registerStepPressedStyle]}
+              >
+                <Icon name="minus" size={13} color={theme.colors.textPrimary} />
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setHasUnregisteredInput(true);
+                  const next = adjustWorkoutLoadKg(regWeight, 1, resolvedUnits);
+                  setRegWeight(next);
+                  setWeightText(formatWeightDraft(next));
+                }}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel={t('editSet.accessibility.increaseLoad', { unit: loadUnit })}
+                style={({ pressed }) => [registerStepButtonStyle, pressed && registerStepPressedStyle]}
+              >
+                <Icon name="plus" size={13} color={theme.colors.textPrimary} />
+              </Pressable>
+            </View>
           </View>
         </View>
 
-        {/* One shared typing hint for both rows — never duplicated per field. */}
+        {/* One shared typing hint for both columns — never duplicated per field. */}
         <Text
           style={{
             textAlign: 'center',
