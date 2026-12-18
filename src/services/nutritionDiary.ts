@@ -224,7 +224,7 @@ export async function resolveAuthoritativeFoodNutrition(
 
 /** Used only to CREATE a new item — resolves the live, authoritative source. Editing an existing item's quantity must never call this; see `rescaleExistingItem` below. */
 async function buildLoggedItem(
-  uid: string, source: Exclude<NutritionLoggedFoodSource, 'plan_snapshot'>, foodId: string, grams: number, id?: string,
+  uid: string, source: Exclude<NutritionLoggedFoodSource, 'plan_snapshot'>, foodId: string, grams: number, id?: string, loggedUnit?: string | null,
 ): Promise<LoggedItemDoc> {
   const { name, nutritionPer100g } = await resolveAuthoritativeFoodNutrition(uid, source, foodId);
   const rounded = roundNutritionValues(nutrientsForGrams(nutritionPer100g, grams));
@@ -235,6 +235,10 @@ async function buildLoggedItem(
     snapshotPer100g: { kcal: nutritionPer100g.kcal, proteinG: nutritionPer100g.proteinG, carbsG: nutritionPer100g.carbsG, fatG: nutritionPer100g.fatG,
       ...(nutritionPer100g.fiberG != null ? { fiberG: nutritionPer100g.fiberG } : {}) },
     loggedAt: Timestamp.now(),
+    // Display/history only — the number above (`grams`) is always what the per-100g math actually
+    // used; omitted entirely (never stored as 'g') so a plain-grams entry stays byte-identical to
+    // every item written before this field existed.
+    ...(loggedUnit ? { loggedUnit } : {}),
   };
 }
 
@@ -361,9 +365,14 @@ async function replaceMealItemsOnMeal(
 
 export async function addDiaryFood(
   uid: string, localDate: string, slot: NutritionMealSlot, source: NutritionLoggedFoodSource, foodId: string, grams: number,
+  loggedUnit?: string | null,
 ): Promise<void> {
   if (source === 'plan_snapshot') throw new Error('DIARY_SNAPSHOT_REQUIRES_REFERENCE');
   if (await usesTransactionalDiary(uid)) {
+    // The transactional backend command doesn't carry a display unit yet — out of scope for this
+    // fix (it only ever runs for an account already enrolled by some OTHER flow; the legacy direct
+    // write below is what every unenrolled account, including a freshly-registered one, actually
+    // uses). Never silently drops data: there is nothing to drop, this path stays exactly as before.
     await sendDiaryCommand(uid, { action: 'add', localDate, timezone: deviceTimeZone(), slot, source, foodId, quantity: grams });
     // Strictly after the write resolved, on BOTH paths: tells the daily
     // activity streak that a new inclusion happened, so the flame refreshes
@@ -373,7 +382,7 @@ export async function addDiaryFood(
     emitNutritionActivityRegistered();
     return;
   }
-  const item = await buildLoggedItem(uid, source, foodId, grams);
+  const item = await buildLoggedItem(uid, source, foodId, grams, undefined, loggedUnit);
   await replaceMealItemsOnMeal(uid, localDate, slot, (oldItems) => [...oldItems, item]);
   emitNutritionActivityRegistered();
 }

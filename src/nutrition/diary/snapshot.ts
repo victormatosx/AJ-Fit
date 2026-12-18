@@ -28,6 +28,9 @@ export function planSnapshotNutrition(base: NutritionPlanSnapshotBase, quantity:
 export function diaryItemQuantity(item: NutritionLoggedFoodItem): number {
   return item.source === 'plan_snapshot' ? item.quantity : item.grams;
 }
+/** A base (catalog/custom/recipe) item defaults to 'g' only when `loggedUnit` is absent — every
+ * item written before that field existed, and any item actually logged in grams since. */
 export function diaryItemUnit(item: NutritionLoggedFoodItem): string {
-  return item.source === 'plan_snapshot' ? item.unit : 'g';
+  if (item.source === 'plan_snapshot') return item.unit;
+  return item.loggedUnit ?? 'g';
 }

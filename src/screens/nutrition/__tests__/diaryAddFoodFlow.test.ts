@@ -80,7 +80,7 @@ describe('Diário: add food sheet integration', () => {
     expect(f.values.addDiaryFood).not.toHaveBeenCalled();
     const confirm = f.child('FoodQuantity').props.onConfirm as (grams: number) => void;
     confirm(50); confirm(50);
-    expect(f.values.addDiaryFood).toHaveBeenCalledExactlyOnceWith('user-1', '2026-10-15', 'lunch', 'food_log_catalog', 'food-1', 50);
+    expect(f.values.addDiaryFood).toHaveBeenCalledExactlyOnceWith('user-1', '2026-10-15', 'lunch', 'food_log_catalog', 'food-1', 50, undefined);
     expect(f.values.addingDiaryFood).toBe(true);
     expect(f.values.diaryFoodTarget).toBe('lunch');
     f.resolve(); await flush();
@@ -100,7 +100,7 @@ describe('Diário: add food sheet integration', () => {
     expect(f.values.foodQuantityPick?.foodId).toBe('food-1');
     expect(f.values.addingDiaryFood).toBe(false);
     (f.child('FoodQuantity').props.onConfirm as (g: number) => void)(35);
-    expect(f.values.addDiaryFood).toHaveBeenLastCalledWith('user-1', '2026-10-15', 'lunch', 'custom_food', 'food-1', 35);
+    expect(f.values.addDiaryFood).toHaveBeenLastCalledWith('user-1', '2026-10-15', 'lunch', 'custom_food', 'food-1', 35, undefined);
     f.resolve(); await flush(); expect(f.values.diaryFoodTarget).toBeNull();
   });
 

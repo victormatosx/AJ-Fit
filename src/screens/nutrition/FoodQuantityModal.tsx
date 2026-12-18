@@ -3,7 +3,7 @@ import { Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { NU, NuButton, NuCap, NuPanel, NuSelectPill, NuStepper } from '../../components/nutrition/NuKit';
 import { nutrientsForGrams } from '../../nutrition/catalog/math';
-import { resolveDefaultServingUnit, servingGrams } from '../../nutrition/catalog/servings';
+import { resolveDefaultServingUnit, servingGrams, servingUnitSuffix } from '../../nutrition/catalog/servings';
 import { isPositiveGrams } from '../../nutrition/ui/diaryModel';
 import { formatFoodDisplayName } from '../../nutrition/ui/formatFoodDisplayName';
 import type { FoodLogServingUnit, NutritionFoodNutritionValues } from '../../types/nutrition';
@@ -39,12 +39,14 @@ export function FoodQuantityModal({
   saving?: boolean;
   pick: FoodQuantityPick | null;
   onClose: () => void;
-  onConfirm: (grams: number) => void;
+  onConfirm: (grams: number, loggedUnit?: string | null) => void;
 }) {
   const { t } = useTranslation('nutrition');
   const servableUnits = (pick?.servings ?? []).filter((unit) => servingGrams(unit) != null);
   const [selectedServingId, setSelectedServingId] = useState<string | null>(null);
   const [gramsText, setGramsText] = useState('100');
+  const selectedUnit = selectedServingId ? servableUnits.find((unit) => unit.id === selectedServingId) ?? null : null;
+  const quantityUnitText = selectedUnit ? servingUnitSuffix(selectedUnit) : t('units.gramsShort');
 
   useEffect(() => {
     if (!visible) return;
@@ -86,7 +88,7 @@ export function FoodQuantityModal({
             </View>
           ) : null}
           <NuStepper
-            value={`${gramsText} ${t('units.gramsShort')}`}
+            value={`${gramsText} ${quantityUnitText}`}
             sub={preview ? `${Math.round(preview.kcal)} ${t('units.kcal')}` : null}
             onMinus={() => setGramsText(String(Math.max(0, Number(gramsText.replace(',', '.')) - 10)))}
             onPlus={() => setGramsText(String(Number(gramsText.replace(',', '.')) + 10))}
@@ -104,7 +106,7 @@ export function FoodQuantityModal({
               {`${Math.round(preview.kcal)} ${t('units.kcal')} · ${preview.proteinG.toFixed(1)} g ${t('registerMeal.proteinShort')}`}
             </Text>
           ) : null}
-          <NuButton onPress={() => { if (gramsValid) onConfirm(gramsValue); }} disabled={!gramsValid || saving}>
+          <NuButton onPress={() => { if (gramsValid) onConfirm(gramsValue, selectedUnit ? servingUnitSuffix(selectedUnit) : null); }} disabled={!gramsValid || saving}>
             {t('diary.save')}
           </NuButton>
         </View>

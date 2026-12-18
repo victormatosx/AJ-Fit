@@ -69,14 +69,14 @@ describe('food quantity regression: diary "+" no longer writes a hardcoded 100 g
 
   it('FoodQuantityModal onConfirm writes the resolved grams variable, never a literal, and always via the existing addDiaryFood path', () => {
     const confirmStart = shellSource.indexOf('<FoodQuantityModal');
-    const confirmEnd = shellSource.indexOf('/>', shellSource.indexOf('onConfirm={(grams) => {', confirmStart));
+    const confirmEnd = shellSource.indexOf('/>', shellSource.indexOf('onConfirm={(grams, loggedUnit) => {', confirmStart));
     const body = shellSource.slice(confirmStart, confirmEnd);
-    expect(body).toMatch(/void addDiaryFood\(uid, diaryDate, diaryFoodTarget, source, foodQuantityPick\.foodId, grams\)/);
+    expect(body).toMatch(/void addDiaryFood\(uid, diaryDate, diaryFoodTarget, source, foodQuantityPick\.foodId, grams, loggedUnit\)/);
     expect(body).not.toMatch(/addDiaryFood\([^)]*,\s*100\)/);
   });
 
   it('guards duplicate taps synchronously and closes after the write succeeds', () => {
-    const confirmStart = shellSource.indexOf('onConfirm={(grams) => {', shellSource.indexOf('<FoodQuantityModal'));
+    const confirmStart = shellSource.indexOf('onConfirm={(grams, loggedUnit) => {', shellSource.indexOf('<FoodQuantityModal'));
     const confirmEnd = shellSource.indexOf('}}', confirmStart);
     const body = shellSource.slice(confirmStart, confirmEnd);
     expect(body).toMatch(/diaryAddInFlight\.current = true/);
@@ -100,7 +100,7 @@ describe('food quantity regression: diary "+" no longer writes a hardcoded 100 g
   });
 
   it('only calls onConfirm after explicit user confirmation, gated on valid grams', () => {
-    expect(modalSource).toMatch(/onPress=\{\(\) => \{ if \(gramsValid\) onConfirm\(gramsValue\); \}\}/);
+    expect(modalSource).toMatch(/onPress=\{\(\) => \{ if \(gramsValid\) onConfirm\(gramsValue, selectedUnit \? servingUnitSuffix\(selectedUnit\) : null\); \}\}/);
     expect(modalSource).toMatch(/disabled=\{!gramsValid \|\| saving\}/);
   });
 
@@ -117,7 +117,7 @@ describe('food quantity regression: diary "+" no longer writes a hardcoded 100 g
   });
 
   it('reuses the same unit-resolution and math utilities RegisterMealScreen already uses, instead of a divergent implementation', () => {
-    expect(modalSource).toMatch(/import \{ resolveDefaultServingUnit, servingGrams \} from '\.\.\/\.\.\/nutrition\/catalog\/servings'/);
+    expect(modalSource).toMatch(/import \{ resolveDefaultServingUnit, servingGrams, servingUnitSuffix \} from '\.\.\/\.\.\/nutrition\/catalog\/servings'/);
     expect(modalSource).toMatch(/import \{ nutrientsForGrams \} from '\.\.\/\.\.\/nutrition\/catalog\/math'/);
   });
 });

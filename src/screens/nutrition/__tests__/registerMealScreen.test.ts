@@ -14,7 +14,7 @@ describe('RegisterMealScreen — single screen, no wizard', () => {
     // three callback props — it never imports the write functions themselves.
     expect(source).not.toMatch(/\baddDiaryFood\b|\bupdateDiaryEntryGrams\b|\bremoveDiaryEntry\b/);
     expect(source).toMatch(/import type \{ NutritionDailyLogDoc \} from '\.\.\/\.\.\/services\/nutritionDiary'/);
-    expect(source).toMatch(/onAddFood: \(slot: NutritionMealSlot, source: NutritionLoggedFoodSource, foodId: string, grams: number\) => Promise<void>/);
+    expect(source).toMatch(/onAddFood: \(slot: NutritionMealSlot, source: NutritionLoggedFoodSource, foodId: string, grams: number, loggedUnit\?: string \| null\) => Promise<void>/);
     expect(source).toMatch(/onEditGrams: \(slot: NutritionMealSlot, item: NutritionLoggedFoodItem, grams: number\) => Promise<void>/);
     expect(source).toMatch(/onRemove: \(slot: NutritionMealSlot, itemId: string\) => Promise<void>/);
   });
@@ -105,7 +105,7 @@ describe('RegisterMealScreen — single screen, no wizard', () => {
     const confirmStart = source.indexOf('const confirmGrams');
     const confirmEnd = source.indexOf('};', confirmStart);
     const confirmBody = source.slice(confirmStart, confirmEnd);
-    expect(confirmBody).toMatch(/if \(gramsStep\.mode === 'add'\) \{\s*await onAddFood\(slot, foodPickOriginToDiarySource\(gramsStep\.food\.origin\), gramsStep\.food\.foodId, gramsValue\);/);
+    expect(confirmBody).toMatch(/if \(gramsStep\.mode === 'add'\) \{\s*await onAddFood\(slot, foodPickOriginToDiarySource\(gramsStep\.food\.origin\), gramsStep\.food\.foodId, gramsValue, selectedUnit \? servingUnitSuffix\(selectedUnit\) : null\);/);
     expect(confirmBody).toMatch(/await onEditGrams\(slot, gramsStep\.item, gramsValue\);/);
   });
 
@@ -160,7 +160,7 @@ describe('RegisterMealScreen — single screen, no wizard', () => {
     const confirmStart = source.indexOf('const confirmGrams');
     const confirmEnd = source.indexOf('};', confirmStart);
     const confirmBody = source.slice(confirmStart, confirmEnd);
-    expect(confirmBody).toMatch(/await onAddFood\(slot, foodPickOriginToDiarySource\(gramsStep\.food\.origin\), gramsStep\.food\.foodId, gramsValue\);/);
+    expect(confirmBody).toMatch(/await onAddFood\(slot, foodPickOriginToDiarySource\(gramsStep\.food\.origin\), gramsStep\.food\.foodId, gramsValue, selectedUnit \? servingUnitSuffix\(selectedUnit\) : null\);/);
     expect(confirmBody).toMatch(/await onEditGrams\(slot, gramsStep\.item, gramsValue\);/);
   });
 

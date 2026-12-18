@@ -37,3 +37,16 @@ export function resolveDefaultServingUnit(
   const preferred = defaultServingId ? servable.find((unit) => unit.id === defaultServingId) : undefined;
   return preferred ?? servable[0];
 }
+
+/**
+ * Display-only unit word for a serving (e.g. "310ml" -> "ml", "1 unidade (50 g)" -> "unidade") —
+ * never a new data source: it only reads the SAME `label` already shown in the unit pill, so a
+ * pill already rendering "ml" always yields "ml" here, by construction. Strips a leading numeric
+ * quantity, then truncates at the first parenthetical (a gram-equivalent aside, not the unit word).
+ * This never re-labels `gramEquivalent` itself or implies a new g/ml conversion — the number stays
+ * exactly what `servingGrams` already computed; only its displayed/persisted unit word changes.
+ */
+export function servingUnitSuffix(unit: FoodLogServingUnit): string {
+  const stripped = unit.label.replace(/^[\d.,]+\s*/, '').split('(')[0].trim();
+  return stripped || unit.label;
+}

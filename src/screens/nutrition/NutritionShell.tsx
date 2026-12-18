@@ -497,10 +497,10 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   // it reads straight from `todayDiary` (already a live subscription), so
   // every write below reflects back into the open screen automatically.
   const handleRegisterMealAdd = useCallback(async (
-    slot: NutritionMealSlot, source: NutritionLoggedFoodSource, foodId: string, grams: number,
+    slot: NutritionMealSlot, source: NutritionLoggedFoodSource, foodId: string, grams: number, loggedUnit?: string | null,
   ) => {
     if (!uid) return;
-    await addDiaryFood(uid, todayLocalDate(), slot, source, foodId, grams);
+    await addDiaryFood(uid, todayLocalDate(), slot, source, foodId, grams, loggedUnit);
     trackNutritionEvent({ name: 'nutrition_diary_item_added', properties: { mealSlot: slot, operation: source } });
   }, [uid]);
   const handleRegisterMealEditGrams = useCallback(async (slot: NutritionMealSlot, item: NutritionLoggedFoodItem, grams: number) => {
@@ -1017,12 +1017,12 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
                   pick={foodQuantityPick}
                   saving={addingDiaryFood}
                   onClose={() => { if (!addingDiaryFood) setFoodQuantityPick(null); }}
-                  onConfirm={(grams) => {
+                  onConfirm={(grams, loggedUnit) => {
                     if (uid && diaryFoodTarget && foodQuantityPick && !diaryAddInFlight.current) {
                       diaryAddInFlight.current = true;
                       setAddingDiaryFood(true);
                       const source = foodPickOriginToDiarySource(foodQuantityPick.origin as 'catalog' | 'custom' | 'food_log');
-                      void addDiaryFood(uid, diaryDate, diaryFoodTarget, source, foodQuantityPick.foodId, grams)
+                      void addDiaryFood(uid, diaryDate, diaryFoodTarget, source, foodQuantityPick.foodId, grams, loggedUnit)
                         .then(() => {
                           trackNutritionEvent({ name: 'nutrition_diary_item_added', properties: {
                             mealSlot: diaryFoodTarget, operation: source,

@@ -68,7 +68,7 @@ describe('NutritionShell integration regressions', () => {
     const addFnStart = source.indexOf('const handleRegisterMealAdd');
     const addFnEnd = source.indexOf('}, [uid]);', addFnStart);
     const addFnBody = source.slice(addFnStart, addFnEnd);
-    expect(addFnBody).toMatch(/await addDiaryFood\(uid, todayLocalDate\(\), slot, source, foodId, grams\)/);
+    expect(addFnBody).toMatch(/await addDiaryFood\(uid, todayLocalDate\(\), slot, source, foodId, grams, loggedUnit\)/);
     expect(addFnBody).not.toMatch(/followedOptionId|followedRecommendedOptionId/);
   });
 

@@ -155,6 +155,19 @@ describe('Nutrition Rules', () => {
     await assertFails(deleteDoc(food));
   });
 
+  it('legacy diary item: loggedUnit is optional, display-only, bounded, never required or cross-checked against grams', async () => {
+    const item = (itemId: string) => doc(db('alice'), `users/alice/nutritionDailyLogs/2026-10-08/meals/lunch/items/${itemId}`);
+    // Absent (every pre-existing item, and any plain-grams entry) stays valid.
+    await assertSucceeds(setDoc(item('g-item'), loggedItem({ id: 'g-item' })));
+    // A real non-gram unit word, exactly what `servingUnitSuffix` derives (e.g. "ml" from "310ml").
+    await assertSucceeds(setDoc(item('ml-item'), loggedItem({ id: 'ml-item', loggedUnit: 'ml' })));
+    await assertSucceeds(setDoc(item('un-item'), loggedItem({ id: 'un-item', loggedUnit: 'unidade' })));
+    // The grams number is never re-validated against the unit word — Rules only bound-check the string itself.
+    await assertFails(setDoc(item('bad-type'), loggedItem({ id: 'bad-type', loggedUnit: 1 })));
+    await assertFails(setDoc(item('empty'), loggedItem({ id: 'empty', loggedUnit: '' })));
+    await assertFails(setDoc(item('too-long'), loggedItem({ id: 'too-long', loggedUnit: 'x'.repeat(25) })));
+  });
+
   it('etapa 6 (auditoria 2026-12) — nutritionFoods never accepts a client-written recipeReferenceCount; the field no longer exists in the schema', async () => {
     const food = doc(db('alice'), path('alice', 'nutritionFoods', 'f-count'));
     await assertSucceeds(setDoc(food, { id: 'f-count', name: 'Rice', nutritionPer100g: { kcal: 100, proteinG: 2, carbsG: 20, fatG: 1 }, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }));

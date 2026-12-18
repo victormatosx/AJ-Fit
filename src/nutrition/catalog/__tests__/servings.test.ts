@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { nutrientsForGrams } from '../math';
-import { nutrientsForServing, resolveDefaultServingUnit, servingGrams } from '../servings';
+import { nutrientsForServing, resolveDefaultServingUnit, servingGrams, servingUnitSuffix } from '../servings';
 import type { FoodLogServingUnit } from '../../../types/nutrition';
 
 const unidade: FoodLogServingUnit = { id: 'unidade', label: '1 unidade (50 g)', quantity: 1, gramEquivalent: 50, provenance: 'reviewed_generic' };
 const mlOnly: FoodLogServingUnit = { id: 'lata', label: '1 lata (350 ml)', quantity: 1, mlEquivalent: 350, provenance: 'provider_official' };
 const perTwoSlices: FoodLogServingUnit = { id: 'fatias', label: '2 fatias (40 g)', quantity: 2, gramEquivalent: 40, provenance: 'reviewed_generic' };
+// The real shape liquid foods actually carry (`foodLogCatalog`, Coca-Cola/Suco de Laranja/etc.):
+// a bare "{number}ml"/"{number} ml" label, no parenthetical — confirmed against production data.
+const coke310: FoodLogServingUnit = { id: 'porcao', label: '310ml', quantity: 1, gramEquivalent: 310, provenance: 'provider_official' };
+const milk200: FoodLogServingUnit = { id: 'porcao', label: '200 ml', quantity: 1, gramEquivalent: 200, provenance: 'provider_official' };
 
 describe('servingGrams', () => {
   it('resolves a 1:1 unit', () => expect(servingGrams(unidade)).toBe(50));
@@ -39,5 +43,17 @@ describe('resolveDefaultServingUnit', () => {
   });
   it('falls back to the first servable unit when defaultServingId is absent/unmatched', () => {
     expect(resolveDefaultServingUnit([mlOnly, unidade], 'nope')).toEqual(unidade);
+  });
+});
+
+describe('servingUnitSuffix', () => {
+  // The exact 5 foods from the legacy-flow ml bug report (310ml Coca-Cola shape, 200ml milk/juice shape).
+  it('derives "ml" from a bare "{number}ml" label with no space', () => expect(servingUnitSuffix(coke310)).toBe('ml'));
+  it('derives "ml" from a "{number} ml" label with a space', () => expect(servingUnitSuffix(milk200)).toBe('ml'));
+  it('derives the unit word from a parenthetical gram-equivalent label', () => expect(servingUnitSuffix(unidade)).toBe('unidade'));
+  it('derives the unit word from a multi-quantity parenthetical label', () => expect(servingUnitSuffix(perTwoSlices)).toBe('fatias'));
+  it('never changes gramEquivalent/mlEquivalent — purely a label read', () => {
+    servingUnitSuffix(coke310);
+    expect(coke310.gramEquivalent).toBe(310);
   });
 });

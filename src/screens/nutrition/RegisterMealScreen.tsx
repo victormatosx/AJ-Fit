@@ -12,7 +12,7 @@ import { NU, NuButton, NuCap, NuHairline, NuPanel, NuSelectPill, NuStepper } fro
 import { useAuth } from '../../state/AuthContext';
 import { loadNutritionRecipe } from '../../services/nutritionRecipes';
 import { nutrientsForGrams } from '../../nutrition/catalog/math';
-import { resolveDefaultServingUnit, servingGrams } from '../../nutrition/catalog/servings';
+import { resolveDefaultServingUnit, servingGrams, servingUnitSuffix } from '../../nutrition/catalog/servings';
 import { emptyTotals, foodPickOriginToDiarySource, isPositiveGrams } from '../../nutrition/ui/diaryModel';
 import { trackNutritionEvent } from '../../nutrition/analytics';
 import { formatFoodDisplayName } from '../../nutrition/ui/formatFoodDisplayName';
@@ -74,7 +74,7 @@ export function RegisterMealScreen({
   /** The slots the user actually picked in the questionnaire (`NutritionProfile.mealSlots`) — only these render as chips, never the full `NUTRITION_MEAL_SLOTS` set. Falls back to `NUTRITION_MEAL_SLOTS` only if this arrives empty (profile not loaded yet), so the picker is never blank. */
   mealSlots: readonly NutritionMealSlot[];
   onClose: () => void;
-  onAddFood: (slot: NutritionMealSlot, source: NutritionLoggedFoodSource, foodId: string, grams: number) => Promise<void>;
+  onAddFood: (slot: NutritionMealSlot, source: NutritionLoggedFoodSource, foodId: string, grams: number, loggedUnit?: string | null) => Promise<void>;
   onEditGrams: (slot: NutritionMealSlot, item: NutritionLoggedFoodItem, grams: number) => Promise<void>;
   onRemove: (slot: NutritionMealSlot, itemId: string) => Promise<void>;
   favoriteFoodIds?: readonly string[];
@@ -123,7 +123,13 @@ export function RegisterMealScreen({
 
   const gramsValue = Number(gramsText.replace(',', '.'));
   const editingSnapshot = gramsStep?.mode === 'edit' && gramsStep.item.source === 'plan_snapshot' ? gramsStep.item : null;
-  const quantityUnit = gramsStep?.mode === 'edit' ? diaryItemUnit(gramsStep.item) : 'g';
+  /** Fase C6 — only units with a confident gram basis are selectable; absent/ml-only units never appear here (grams stays the only input for them). */
+  const servableUnits = gramsStep?.mode === 'add' ? (gramsStep.food.servings ?? []).filter((unit) => servingGrams(unit) != null) : [];
+  const selectedUnit = selectedServingId ? servableUnits.find((unit) => unit.id === selectedServingId) ?? null : null;
+  // 'edit' never offers a unit picker (`servableUnits` is empty there), so `diaryItemUnit` of the
+  // item being edited already is the right answer; 'add' follows whichever pill is selected right
+  // now — "g" only when none is (the `registerMeal.unitGrams` pill, i.e. `selectedUnit === null`).
+  const quantityUnit = gramsStep?.mode === 'edit' ? diaryItemUnit(gramsStep.item) : selectedUnit ? servingUnitSuffix(selectedUnit) : 'g';
   const quantityWithinBounds = isPositiveGrams(gramsValue) && (!editingSnapshot || gramsValue <= 5000);
   const stepNutritionPer100g = gramsStep?.mode === 'add' ? gramsStep.food.nutritionPer100g
     : gramsStep?.mode === 'edit' && gramsStep.item.source !== 'plan_snapshot' ? { kcal: gramsStep.item.snapshot.kcal / (gramsStep.item.grams / 100),
@@ -137,8 +143,6 @@ export function RegisterMealScreen({
       : stepNutritionPer100g ? nutrientsForGrams(stepNutritionPer100g, gramsValue) : null; } catch { return null; }
   })();
   const gramsValid = quantityWithinBounds && (!editingSnapshot || preview !== null);
-  /** Fase C6 — only units with a confident gram basis are selectable; absent/ml-only units never appear here (grams stays the only input for them). */
-  const servableUnits = gramsStep?.mode === 'add' ? (gramsStep.food.servings ?? []).filter((unit) => servingGrams(unit) != null) : [];
   const selectServingUnit = (unit: FoodLogServingUnit | null) => {
     setSelectedServingId(unit?.id ?? null);
     if (unit) { const grams = servingGrams(unit); if (grams != null) setGramsText(String(grams)); }
@@ -192,7 +196,7 @@ export function RegisterMealScreen({
     setBusy(true);
     try {
       if (gramsStep.mode === 'add') {
-        await onAddFood(slot, foodPickOriginToDiarySource(gramsStep.food.origin), gramsStep.food.foodId, gramsValue);
+        await onAddFood(slot, foodPickOriginToDiarySource(gramsStep.food.origin), gramsStep.food.foodId, gramsValue, selectedUnit ? servingUnitSuffix(selectedUnit) : null);
       } else {
         await onEditGrams(slot, gramsStep.item, gramsValue);
       }

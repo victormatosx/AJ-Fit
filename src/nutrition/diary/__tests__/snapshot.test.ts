@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { planSnapshotNutrition, validatePlanSnapshotBase } from '../snapshot';
+import { diaryItemQuantity, diaryItemUnit, planSnapshotNutrition, validatePlanSnapshotBase } from '../snapshot';
+import type { NutritionCatalogLoggedFoodItem } from '../../../types/nutrition';
+
+const catalogItem = (overrides: Partial<NutritionCatalogLoggedFoodItem> = {}): NutritionCatalogLoggedFoodItem => ({
+  id: 'item1', foodId: 'coke-310', grams: 310, source: 'catalog_food',
+  snapshot: { name: 'Coca cola', kcal: 130, proteinG: 0, carbsG: 33, fatG: 0 }, loggedAt: null as never, ...overrides,
+});
+describe('diaryItemUnit / diaryItemQuantity — legacy (catalog/custom/recipe) item', () => {
+  it('defaults to grams when loggedUnit is absent (every pre-existing item)', () => {
+    const item = catalogItem();
+    expect(diaryItemUnit(item)).toBe('g');
+    expect(diaryItemQuantity(item)).toBe(310);
+  });
+  it('reports the real unit when loggedUnit was persisted at add time', () => {
+    const item = catalogItem({ loggedUnit: 'ml' });
+    expect(diaryItemUnit(item)).toBe('ml');
+    // The number itself never changes — it's the same `grams` field the per-100g math already used.
+    expect(diaryItemQuantity(item)).toBe(310);
+  });
+});
 const base = { name: 'Synthetic oats', quantity: 40, unit: 'g', preparationNote: 'Synthetic preparation',
   nutrition: { kcal: 156, proteinG: 6.8, carbsG: 26.5, fatG: 2.8, fiberG: 4.2 } };
 describe('immutable plan snapshot arithmetic', () => {

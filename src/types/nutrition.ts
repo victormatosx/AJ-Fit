@@ -921,6 +921,14 @@ export interface NutritionCatalogLoggedFoodItem<TTimestamp = unknown> extends Nu
    * never chained from the previous rounded `snapshot`).
    */
   snapshotPer100g?: NutritionFoodNutritionValues;
+  /**
+   * The real-world unit word the user picked when logging this item (e.g. "ml", "unidade") — the
+   * natural-unit pill's own label (`servingUnitSuffix`), never a new g/ml conversion. `grams`
+   * stays the one number actually used for the per-100g scaling math; this is display/history
+   * only. Absent means "logged in grams" (every item written before this field existed, and any
+   * plain grams entry since — never backfilled, never required).
+   */
+  loggedUnit?: string | null;
 }
 export interface NutritionPlanLoggedFoodItem<TTimestamp = unknown> extends NutritionDiaryItemCommon<TTimestamp> {
   source: 'plan_snapshot';

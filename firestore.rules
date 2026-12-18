@@ -1256,7 +1256,7 @@ service cloud.firestore {
           || nutritionLogItemNutrientConsistent(item.snapshot.fiberG, per100g.fiberG, scale));
     }
     function nutritionLogItemValid(item) {
-      return item.keys().hasOnly(['id', 'foodId', 'grams', 'source', 'snapshot', 'snapshotPer100g', 'loggedAt'])
+      return item.keys().hasOnly(['id', 'foodId', 'grams', 'source', 'snapshot', 'snapshotPer100g', 'loggedUnit', 'loggedAt'])
         && nutritionBoundedId(item.id) && item.loggedAt is timestamp
         && nutritionBoundedId(item.foodId) && item.grams > 0 && item.grams <= 10000
         && item.source in ['catalog_food', 'custom_food', 'recipe', 'food_log_catalog']
@@ -1268,7 +1268,10 @@ service cloud.firestore {
         // Absent on every pre-existing item — only checked when present, never required,
         // so no existing record and no item write that omits it is ever affected.
         && (!('snapshotPer100g' in item)
-          || (nutritionLogItemBasisValid(item.snapshotPer100g) && nutritionLogItemBasisConsistent(item)));
+          || (nutritionLogItemBasisValid(item.snapshotPer100g) && nutritionLogItemBasisConsistent(item)))
+        // Display/history only (`src/types/nutrition.ts` `NutritionCatalogLoggedFoodItem.loggedUnit`)
+        // — never re-derived or cross-checked against grams; the math never reads this field.
+        && (!('loggedUnit' in item) || (item.loggedUnit is string && item.loggedUnit.size() > 0 && item.loggedUnit.size() <= 24));
     }
     // Favorites copy a plan/alternative food item verbatim (same shape the
     // client already read from a backend-authoritative document) — Rules
