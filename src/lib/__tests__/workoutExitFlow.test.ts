@@ -82,7 +82,7 @@ describe('WorkoutScreen source — Descartar requires confirmation and bypasses 
   it('confirmDiscard awaits onAbandon and only calls onDiscarded when the result is ok', () => {
     const confirmDiscardBlock = WORKOUT_SRC.slice(
       WORKOUT_SRC.indexOf('const confirmDiscard = () => {'),
-      WORKOUT_SRC.indexOf('\n\n  // Reconciles immediately on return to foreground'),
+      WORKOUT_SRC.indexOf('\n\n  // The live clock owns its ticks'),
     );
     expect(confirmDiscardBlock).toContain('await onAbandon?.()');
     expect(confirmDiscardBlock).toContain('await onDiscarded();');
@@ -137,7 +137,7 @@ describe('WorkoutScreen source — Descartar requires confirmation and bypasses 
   it('re-tapping discard while a previous attempt is pending is a no-op (guards double tap/race)', () => {
     const confirmDiscardBlock = WORKOUT_SRC.slice(
       WORKOUT_SRC.indexOf('const confirmDiscard = () => {'),
-      WORKOUT_SRC.indexOf('\n\n  // Reconciles immediately on return to foreground'),
+      WORKOUT_SRC.indexOf('\n\n  // The live clock owns its ticks'),
     );
     expect(confirmDiscardBlock).toContain('if (abandoning) return;');
   });

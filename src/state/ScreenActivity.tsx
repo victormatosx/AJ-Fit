@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect } from 'react';
+import { NAV_PERF_BUILD, navigationPerf, type NavScreen } from '../lib/navigationPerf';
 
 /**
  * Focus/blur equivalent for the AJ Fit custom router (no React Navigation —
@@ -41,11 +42,11 @@ export function useIsScreenActive(): boolean {
  * data, restart a decorative animation, re-focus an input) rather than once
  * per component lifetime.
  */
-export function useScreenFocusEffect(onActivate: () => void | (() => void)): void {
+export function useScreenFocusEffect(onActivate: () => void | (() => void), traceScreen?: NavScreen): void {
   const active = useIsScreenActive();
   useEffect(() => {
     if (!active) return;
-    return onActivate();
+    return NAV_PERF_BUILD && traceScreen ? navigationPerf.focus(traceScreen, onActivate) : onActivate();
     // `onActivate` intentionally not in deps — callers pass an inline
     // closure; re-running on identity change would defeat the "once per
     // activation" contract this hook exists to provide.

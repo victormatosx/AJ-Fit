@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest';
  * background/locked-screen time before this fix.
  */
 const source = readFileSync(new URL('../WorkoutScreen.tsx', import.meta.url), 'utf8');
+const clocks = readFileSync('src/components/workout/WorkoutClocks.tsx', 'utf8');
 const appShell = readFileSync(new URL('../AppShell.tsx', import.meta.url), 'utf8');
 const useWorkoutExecution = readFileSync(
   new URL('../../workoutExecution/useWorkoutExecution.ts', import.meta.url),
@@ -32,28 +33,22 @@ describe('workout session duration — wall-clock, not a tick counter', () => {
     );
   });
 
-  it('the per-second interval only forces a re-render (setSessionNow), it never increments a counter', () => {
-    const effectStart = source.indexOf('useEffect(() => {\n    if (finished) return;\n    const t = setInterval');
-    expect(effectStart).toBeGreaterThan(-1);
-    const effectBody = source.slice(effectStart, source.indexOf('}, [finished]);', effectStart));
-    expect(effectBody).toContain('setSessionNow(Date.now())');
-    expect(effectBody).not.toContain('e + 1');
+  it('isolates visual ticks in the clock component, outside WorkoutScreen', () => {
+    expect(source).not.toContain('setSessionNow');
+    expect(clocks).toContain('setNow(Date.now())');
+    expect(clocks).toContain('computeWorkoutElapsedSeconds(startedAt ?? now, now)');
   });
 
-  it('stops updating once the session is finished, freezing the displayed duration', () => {
-    const tickEffectStart = source.indexOf('const t = setInterval(() => setSessionNow(Date.now()), 1000);');
-    expect(tickEffectStart).toBeGreaterThan(-1);
-    const guardedBlockStart = source.lastIndexOf('useEffect(() => {', tickEffectStart);
-    const guardedBlock = source.slice(guardedBlockStart, tickEffectStart);
-    expect(guardedBlock).toContain('if (finished) return;');
+  it('stops the live clock when inactive and freezes summary duration at the transition', () => {
+    expect(clocks).toContain('if (!active) return');
+    expect(source).toContain('active={navigationPerfActive && !finished}');
+    expect(source).toContain('setFrozenFinishMs(Date.now())');
+    expect(source).toContain(': finished ? frozenFinishMs : sessionNow');
   });
 
-  it('reconciles immediately on AppState foreground transitions instead of waiting for the next tick', () => {
-    expect(source).toContain("AppState.addEventListener('change'");
-    const listenerStart = source.indexOf("AppState.addEventListener('change'");
-    const listenerBlock = source.slice(listenerStart, listenerStart + 200);
-    expect(listenerBlock).toContain("next === 'active'");
-    expect(listenerBlock).toContain('setSessionNow(Date.now())');
+  it('reconciles immediately on foreground transitions in the clock component', () => {
+    expect(clocks).toContain("AppState.addEventListener('change'");
+    expect(clocks).toContain("if (state === 'active') tick()");
   });
 
   it('accepts workoutStartedAtMs as a prop instead of owning its own start instant', () => {

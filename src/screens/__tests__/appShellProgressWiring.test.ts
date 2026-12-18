@@ -11,11 +11,11 @@ const progressElement = appShell.slice(
 
 describe('AppShell Progress tab wiring', () => {
   it('wires the same single start-workout entry point into the Progress tab', () => {
-    expect(progressElement).toContain('onOpenAssessment={() => setShowAssessment(true)}');
+    expect(progressElement).toContain('onOpenAssessment={screenActions.openAssessment}');
     expect(progressElement).toContain('onStartWorkout={requestStartWorkout}');
   });
 
   it('wires the header avatar to the Perfil tab, same as every other tab', () => {
-    expect(progressElement).toContain("onOpenProfile={() => setTab('profile')}");
+    expect(progressElement).toContain("onOpenProfile={screenActions.openProfile}");
   });
 });

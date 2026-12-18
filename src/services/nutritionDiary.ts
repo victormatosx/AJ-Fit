@@ -1,9 +1,10 @@
 import { sendDiaryCommand, usesTransactionalDiary } from './nutritionDiaryProtocol';
 import { emitNutritionActivityRegistered } from '../nutrition/streakActivitySignal';
 import {
-  collection, doc, documentId, endAt, getDoc, getDocFromServer, getDocs, onSnapshot, orderBy, query, runTransaction, serverTimestamp, startAt, Timestamp,
+  collection, doc, documentId, endAt, getDoc as navSdkGetDoc, getDocFromServer as navSdkGetDocFromServer, getDocs as navSdkGetDocs, onSnapshot as navSdkOnSnapshot, orderBy, query, runTransaction, serverTimestamp, startAt, Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { instrumentFirestoreRead, instrumentFirestoreSnapshot } from '../lib/navigationPerfFirestore';
 import { db } from '../lib/firebase';
 import { nutrientsForGrams, rescaleLoggedNutrition, roundNutritionValues } from '../nutrition/catalog/math';
 import { deviceTimeZone, todayLocalDate } from '../nutrition/ui/localDate';
@@ -15,6 +16,12 @@ import type {
   NutritionCatalogLoggedFoodItem, NutritionDailyLog, NutritionFoodNutritionValues, NutritionLoggedFoodItem,
   NutritionLoggedFoodSource, NutritionLoggedMeal, NutritionMealSlot, NutritionTotals,
 } from '../types/nutrition';
+
+const getDoc = instrumentFirestoreRead('nutrition-diary', 'nutrition', navSdkGetDoc);
+const getDocs = instrumentFirestoreRead('nutrition-diary', 'nutrition', navSdkGetDocs);
+const getDocFromServer = instrumentFirestoreRead('nutrition-diary', 'nutrition', navSdkGetDocFromServer);
+const onSnapshot = instrumentFirestoreSnapshot('nutrition-diary', 'nutrition', navSdkOnSnapshot);
+
 
 export type NutritionDailyLogDoc = NutritionDailyLog<Timestamp>;
 type LoggedItemDoc = NutritionLoggedFoodItem<Timestamp>;

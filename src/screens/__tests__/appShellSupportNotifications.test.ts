@@ -24,7 +24,7 @@ describe('AppShell — Home support badge', () => {
 
   it('passes the live count and an open-cases callback into HomeScreen — never a hardcoded/static value', () => {
     expect(CODE).toContain('unreadSupportCasesCount={unreadSupportCases.count}');
-    expect(CODE).toContain("onOpenSupportCases={() => setSupportRoute({ name: 'cases', origin: 'home' })}");
+    expect(CODE).toContain("onOpenSupportCases={screenActions.openHomeCases}");
   });
 
   it('never maintains a second, independently incremented unread counter for the badge', () => {
@@ -62,8 +62,8 @@ describe('AppShell — cold start / background open path is untouched', () => {
 
 describe('AppShell — contextual support back navigation', () => {
   it('records whether the cases list was opened from Home or Help Center', () => {
-    expect(CODE).toContain("onOpenSupportCases={() => setSupportRoute({ name: 'cases', origin: 'home' })}");
-    expect(CODE).toContain("onOpenMySupportCases={() => setSupportRoute({ name: 'cases', origin: 'help' })}");
+    expect(CODE).toContain("onOpenSupportCases={screenActions.openHomeCases}");
+    expect(CODE).toContain("onOpenMySupportCases={screenActions.openHelpCases}");
   });
 
   it('returns the list to its origin and carries that origin through case detail', () => {

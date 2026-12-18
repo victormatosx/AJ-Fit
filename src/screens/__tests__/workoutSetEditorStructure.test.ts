@@ -35,7 +35,7 @@ describe('completed-set editor wiring', () => {
 
   it('uses the authoritative hook queue and transaction, not a screen-level Firestore write', () => {
     expect(shell).toContain('execution.editCompletedSet(exerciseIndex, setIndex, patch)');
-    expect(hook).toContain('mutationQueueRef.current.enqueue(mutationKey');
+    expect(hook).toContain('const persistence = queue.enqueue(key');
     expect(hook).toContain('editCompletedSetExecution({');
     expect(service).toContain("if (data.status !== 'IN_PROGRESS') throw new Error('EXECUTION_NOT_IN_PROGRESS')");
     expect(service).toContain('applyCompletedSetEdit(');

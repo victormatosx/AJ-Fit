@@ -1,4 +1,11 @@
+import { NAV_PERF_BUILD, navigationPerf } from '../lib/navigationPerf';
+import { useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAuth } from '../state/AuthContext';
+import { workoutJournal } from '../services/workoutJournal';
+import type { SetDraft } from '../workoutExecution/localJournal';
+import { recordPerfTrace, perfNowMsSinceAppEpoch } from '../lib/perf';
+import { WorkoutSessionClock, WorkoutRestClock } from '../components/workout/WorkoutClocks';
 import {
   AppState,
   View,
@@ -63,8 +70,10 @@ import {
   type ManualSubstitutionContextStatus,
   type SubOption,
 } from './workoutScreenPlan';
-import { computeRemainingSeconds, computeRestProgress } from '../lib/restTimer';
+import { createRest, type ActiveRest } from '../lib/restTimer';
+import { randomUUID } from 'expo-crypto';
 import { deriveWorkoutHydration } from '../workoutExecution/hydration';
+import { projectSetCompleted } from '../workoutExecution/setRecording';
 import type { PersistedWorkoutExecution } from '../services/workoutExecutions';
 import type { SetExecution } from '../workoutExecution/types';
 import type { CompletedSetEditPatch } from '../workoutExecution/setEdit';
@@ -122,6 +131,9 @@ import { normalizeDecimalInput, parseDecimalInput } from '../lib/decimalInput';
 import type { WorkoutFinalizationProgressStage } from '../workoutLifecycle/finalizationProgress';
 
 type Props = {
+  navigationPerfActive?: boolean;
+  recoveredDraft?: SetDraft | null;
+  reconciliationRevision?: number;
   sex: Sex;
   plan: FinalWorkoutPlan;
   /** Leaves the completion screen only after the durable finish chain succeeds. */
@@ -158,6 +170,7 @@ type Props = {
    */
   workoutStartedAtMs?: number | null;
   hasUnreconciledMutations?: boolean;
+  syncingSets?: boolean;
   /**
    * Fires once, the moment the session is ready for the atomic server-side
    * `finalizeWorkoutSession` durable boundary —
@@ -188,6 +201,7 @@ type Props = {
   /** Classifies the most recent failure for user-facing copy only — never a raw Firebase code/message. */
   completionFailureCategory?: WorkoutFinalizationErrorCategory | null;
   /** Fires once a set's weight (and, optionally, actually-performed reps) is logged (docs/workout-lifecycle/09_WORKOUT_EXECUTION_AND_HISTORY.md) — `exerciseIndex` matches this exercise's position in `plan.sessions[sessionIndex].exercises`, the same identity the Execution record uses. `actualReps` is `null` when not informed or when the exercise isn't reps-doseKind — never the prescribed range. */
+  /** Resolves after local durable acceptance; server synchronization stays behind the finish barrier. */
   onSetLogged?: (exerciseIndex: number, setIndex: number, weightKg: number, actualReps?: number | null) => void | Promise<void>;
   /** Edits only actual reps/load on a persisted COMPLETED set in the active execution. */
   onCompletedSetEdited?: (
@@ -262,7 +276,8 @@ function translateMuscleGroup(tLoose: LooseT, target: string): string {
   return target;
 }
 
-export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarded, onMinimize, sessionIndex = 0, execution, workoutStartedAtMs, hasUnreconciledMutations, onSessionCompleted, finishing, finalizationProgress, completionConfirmed, durableCompletionReachedAtMs, completionFailed, completionFailureCategory, onSetLogged, onCompletedSetEdited, onAbandon, onCardioCompleted, onEarlyFinish, manualSubstitutionContext, manualSubstitutionContextStatus, onRetryManualSubstitutionContext, onApplySubstitution }: Props) {
+export function WorkoutScreen({
+  navigationPerfActive = true, recoveredDraft, reconciliationRevision = 0, sex, plan, onDone, onRetryCompletion, onDiscarded, onMinimize, sessionIndex = 0, execution, workoutStartedAtMs, hasUnreconciledMutations, syncingSets, onSessionCompleted, finishing, finalizationProgress, completionConfirmed, durableCompletionReachedAtMs, completionFailed, completionFailureCategory, onSetLogged, onCompletedSetEdited, onAbandon, onCardioCompleted, onEarlyFinish, manualSubstitutionContext, manualSubstitutionContextStatus, onRetryManualSubstitutionContext, onApplySubstitution }: Props) {
   useEffect(() => {
     if (typeof __DEV__ === 'undefined' || !__DEV__) return undefined;
     logInfo('workout_performance', 'workout_screen_mount', {
@@ -280,6 +295,26 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     return () => cancelAnimationFrame(frame);
   }, [execution?.executionId, sessionIndex]);
 
+  const { user } = useAuth();
+  const draftRef = useRef<SetDraft | null>(recoveredDraft ?? null);
+  const completeClaimRef = useRef<string | null>(null);
+  const advancedClaimsRef = useRef(new Set<string>());
+  const [localSaveError, setLocalSaveError] = useState(false);
+  const [acceptingSet, setAcceptingSet] = useState(false);
+  const acceptingRef = useRef(false);
+  const transitionEpochRef = useRef(0);
+  const progressionClosedRef = useRef(false);
+  useEffect(() => {
+    progressionClosedRef.current = false;
+    return () => { progressionClosedRef.current = true; transitionEpochRef.current += 1; };
+  }, []);
+  const consumedRestIdRef = useRef<string | null>(null);
+  const actionPerfRef = useRef<{ action: string; at: number } | null>(null);
+  const markAction = (action: string) => {
+    actionPerfRef.current = { action, at: perfNowMsSinceAppEpoch() };
+    recordPerfTrace('workout_action_handler', { action });
+    if (NAV_PERF_BUILD) navigationPerf.emit({ kind: 'handler', screen: 'execution' });
+  };
   const { theme } = useTheme();
   const exitDialogTheme = darkTheme;
   const substitutionDialogTheme = darkTheme;
@@ -321,11 +356,14 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
       (total, exercise) => total + exercise.sets.filter((set) => set.status === 'COMPLETED').length,
       0,
     ) ?? 0,
-    settled: Object.values(hydration?.progress ?? {}).reduce((total, count) => total + count, 0),
-  // Like hydration, these are the immutable resume snapshot. Live progress
-  // is added below; re-reading execution updates here would double-count it.
+    settled: execution?.exercises.reduce((total, item) => {
+      const firstPending = item.sets.findIndex(set => set.status === 'PENDING');
+      return total + (firstPending < 0 ? item.sets.length : firstPending);
+    }, 0) ?? 0,
+  // Capture a baseline per session, rebuilding it only after a permanent rejection.
+  // Ordinary optimistic updates must not double-count live progress.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [execution?.executionId]);
+  }), [execution?.executionId, reconciliationRevision]);
   const headerButtonStyle = {
     width: 38,
     height: 38,
@@ -451,10 +489,14 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     exId: string;
     exIdx: number;
     setIdx: number;
-  } | null>(() => rest && restingExerciseIndex >= 0
+  } | null>(() => recoveredDraft ? {
+    exId: exercises[recoveredDraft.exerciseIndex].id,
+    exIdx: recoveredDraft.exerciseIndex, setIdx: recoveredDraft.setIndex,
+  } : rest && restingExerciseIndex >= 0
     ? { exId: rest.exerciseId, exIdx: restingExerciseIndex, setIdx: rest.setIndex }
     : null);
   const [regWeight, setRegWeight] = useState(() => {
+    if (recoveredDraft) return recoveredDraft.weightKg;
     if (!rest || restingExerciseIndex < 0) return 0;
     return exercises[restingExerciseIndex]?.sets[rest.setIndex]?.w ?? 0;
   });
@@ -463,7 +505,7 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
   // when it changes between sets — never from the prescription itself.
   // `null` means "not informed", which is a valid, final answer, not a state
   // to resolve — the field is optional end to end.
-  const [regReps, setRegReps] = useState<number | null>(null);
+  const [regReps, setRegReps] = useState<number | null>(recoveredDraft?.actualReps ?? null);
 
   const [queueOpen, setQueueOpen] = useState(false);
   const [videoOpen, setVideoOpen] = useState(false);
@@ -499,7 +541,13 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
   // this plan and genuinely hasn't been completed yet" goes to
   // `showCardioFinisher`.
   const cardioAlreadySettled = !!hydration?.cardioSettled;
-  const [finished, setFinished] = useState(() => !!hydration?.allDone && (!cardioFinisher || cardioAlreadySettled));
+  const [finished, updateFinished] = useState(() => !!hydration?.allDone && (!cardioFinisher || cardioAlreadySettled));
+  const [frozenFinishMs, setFrozenFinishMs] = useState(Date.now);
+  const setFinished = (value: boolean) => {
+    progressionClosedRef.current = value;
+    setFrozenFinishMs(Date.now());
+    updateFinished(value);
+  };
   // The post-workout summary is the terminal screen's first page; the share
   // composer (unchanged) only mounts once the user taps "Compartilhar
   // treino" on it — never shown first anymore.
@@ -522,8 +570,8 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
   const [showCardioFinisher, setShowCardioFinisher] = useState(
     () => !!hydration?.allDone && !!cardioFinisher && !cardioAlreadySettled,
   );
-  const [sessionNow, setSessionNow] = useState(Date.now);
-  const [restNow, setRestNow] = useState(Date.now);
+  useScreenNavigationPerf('execution', 'ready', navigationPerfActive);
+  const [sessionNow] = useState(Date.now);
 
   // exerciseIndex -> currently effective manual substitution. Hydrated ONCE
   // from the persisted `execution` snapshot (same "never re-derive mid-session"
@@ -588,7 +636,6 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
         exName: exercises.find((exercise) => exercise.id === recognized.exerciseId)?.name ?? recognized.exerciseId,
         prev: recognized.baselineKg,
       });
-      setTimeout(() => setPr(null), 2600);
     }
   }, [loadsLoading, previousRecords, exercises]);
   const [exComplete, setExComplete] = useState<{
@@ -596,6 +643,18 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     nextName: string;
     continuesToCardio?: boolean;
   } | null>(null);
+
+  // Presentation lifetimes never gate progression; newer celebrations cancel older dismissals.
+  useEffect(() => {
+    if (!pr) return;
+    const timer = setTimeout(() => setPr(null), 2600);
+    return () => clearTimeout(timer);
+  }, [pr]);
+  useEffect(() => {
+    if (!exComplete) return;
+    const timer = setTimeout(() => setExComplete(null), 2000);
+    return () => clearTimeout(timer);
+  }, [exComplete]);
 
   // Session duration is wall-clock endpoint minus `workoutStartedAtMs`, never
   // a tick count. While active the endpoint is `sessionNow`; a recovered
@@ -609,12 +668,6 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
   // running after the early return to the completion screen below, so the
   // "time" metric baked into the share poster kept counting up instead of
   // freezing at the real final duration.
-  useEffect(() => {
-    if (finished) return;
-    const t = setInterval(() => setSessionNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [finished]);
-
   // Shared by strength exercises and the cardio finisher. The X never
   // completes a workout; it only opens the same minimize/discard decision.
   const confirmDiscard = () => {
@@ -624,6 +677,8 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     void (async () => {
       const result = await onAbandon?.();
       if (!result || result.ok) {
+        progressionClosedRef.current = true;
+        transitionEpochRef.current += 1;
         setExitSheet(null);
         void clearCardioSession();
         await onDiscarded();
@@ -634,31 +689,11 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     })();
   };
 
-  // Reconciles immediately on return to foreground instead of waiting up to
-  // 1s for the next interval tick — the absolute-timestamp math already
-  // makes the value correct either way, this just removes the visible lag.
-  useEffect(() => {
-    if (finished) return undefined;
-    const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'active') setSessionNow(Date.now());
-    });
-    return () => subscription.remove();
-  }, [finished]);
-
+  // The live clock owns its ticks. Summary duration is captured only on a transition.
   const sessionEndMs = finished && execution?.finishedAt
     ? execution.finishedAt.toMillis()
-    : sessionNow;
+    : finished ? frozenFinishMs : sessionNow;
   const elapsed = computeWorkoutElapsedSeconds(workoutStartedAtMs ?? sessionEndMs, sessionEndMs);
-
-  // Foreground-only visual ticker. It never owns or decrements countdown
-  // state; every render is derived from the single absolute `endsAt`.
-  useEffect(() => {
-    if (restStatus !== 'running' || !rest) return undefined;
-    const tick = () => setRestNow(Date.now());
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [restStatus, rest?.endsAt, rest?.restId]);
 
   const ovr = (index: number): SubOption | null => {
     const applied = substitutions[index];
@@ -730,8 +765,7 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
   const isLastOverall = order.length === 1 && setIdx === ex.sets.length - 1;
   const resting = restStatus === 'running' && rest !== null;
   const finalSetLoadEntry = isLastOverall && pending !== null && !resting;
-  const remainingRestSeconds = resting ? computeRemainingSeconds(rest, restNow) : 0;
-  const restProgress = resting ? computeRestProgress(rest, restNow) : 0;
+
   const nextExerciseAfterRest = resting && pending
     && pending.setIdx === exercises[pending.exIdx].sets.length - 1
     && order.length > 1;
@@ -817,6 +851,71 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     return { weight, reps };
   };
 
+  useEffect(() => {
+    const draft = recoveredDraft;
+    if (!draft?.rest || rest) return;
+    const restoredRest = draft.rest;
+    startRest({ restId: restoredRest.restId, durationSeconds: Math.max(1, Math.round((restoredRest.endsAt - restoredRest.startedAt) / 1000)),
+      startedAt: restoredRest.startedAt, exerciseId: restoredRest.exerciseId,
+      workoutName: workoutDisplayName, workoutStartedAt: workoutStartedAtMs ?? undefined,
+      exerciseName: exercises[draft.exerciseIndex].name, setIndex: draft.setIndex,
+      totalSets: exercises[draft.exerciseIndex].sets.length,
+      ...materializeRestNextAction({ completedSetIndex: draft.setIndex,
+        totalSets: exercises[draft.exerciseIndex].sets.length,
+        nextExerciseName: exercises[draft.exerciseIndex + 1]?.name ?? null,
+        nextExerciseTotalSets: exercises[draft.exerciseIndex + 1]?.sets.length ?? null }),
+    });
+    // Initial restoration only; never restart a consumed rest.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!reconciliationRevision || !execution) return;
+    transitionEpochRef.current += 1;
+    actionPerfRef.current = null;
+    acceptingRef.current = false;
+    setAcceptingSet(false);
+    const reconciled = deriveWorkoutHydration(execution, exercises.map(item => item.id));
+    if (rest) cancelRest(rest.restId);
+    setProgress(reconciled.progress);
+    setOrder(reconciled.order);
+    setLogged(reconciled.logged);
+    setLoggedReps(reconciled.loggedReps);
+    setPr(null);
+    setExComplete(null);
+    pendingPrChecksRef.current = pendingPrChecksRef.current.filter(item =>
+      executionSetAt(item.exIdx, item.setIdx)?.status === 'COMPLETED');
+    setPending(null);
+    setFinished(false);
+    setShowCardioFinisher(false);
+    completionSignaledRef.current = false;
+    completeClaimRef.current = null;
+    advancedClaimsRef.current.clear();
+    draftRef.current = recoveredDraft ?? null;
+    setLocalSaveError(true);
+    // Reconcile only on an explicit permanent rejection, never on optimistic updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reconciliationRevision]);
+
+  useEffect(() => {
+    const mark = actionPerfRef.current;
+    if (!mark) return;
+    if (NAV_PERF_BUILD) navigationPerf.emit({ kind: 'screen_commit', screen: 'execution',
+      ms: perfNowMsSinceAppEpoch() - mark.at, evidence: 'react_observed' });
+    recordPerfTrace('workout_action_useful_commit', { action: mark.action,
+      durationMs: perfNowMsSinceAppEpoch() - mark.at });
+    actionPerfRef.current = null;
+  }, [pending, progress]);
+
+  useEffect(() => {
+    if (!resting || !rest || !pending || !user || !execution || !draftRef.current) return;
+    const draft = { ...draftRef.current, rest };
+    draftRef.current = draft;
+    void workoutJournal.saveDraft(user.uid, execution.executionId, draft).catch(() => setLocalSaveError(true));
+    // Checkpoint absolute deadline changes, including +15s, without a ticker write.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rest?.endsAt, rest?.restId]);
+
   const openCompletedSetEditor = (exerciseIndex: number, setIndex: number, exerciseName: string, repsEnabled: boolean) => {
     const executionSet = executionSetAt(exerciseIndex, setIndex);
     if (execution?.status !== 'IN_PROGRESS' || executionSet?.status !== 'COMPLETED') return;
@@ -842,6 +941,24 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     }
   }, [execution?.exercises, progress]);
 
+  useEffect(() => {
+    if (!execution) return;
+    const confirmed = deriveWorkoutHydration(execution, exercises.map(item => item.id));
+    setLogged(current => Object.entries(confirmed.logged).every(([key, value]) => current[key] === value)
+      ? current : { ...current, ...confirmed.logged });
+    setLoggedReps(current => {
+      const next = { ...current };
+      for (const item of execution.exercises) for (const set of item.sets) {
+        if (set.status !== 'COMPLETED') continue;
+        const key = `${exercises[item.exerciseIndex].id}-${set.setIndex}`;
+        if (set.actualReps === null) delete next[key]; else next[key] = set.actualReps;
+      }
+      return Object.keys(next).length === Object.keys(current).length
+        && Object.keys(next).every(key => next[key] === current[key]) ? current : next;
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [execution?.exercises, exercises]);
+
   const commitCompletedSetEdit = async (patch: CompletedSetEditPatch) => {
     if (!setEditor || !onCompletedSetEdited) {
       return { ok: false as const, error: new Error('COMPLETED_SET_EDITOR_UNAVAILABLE') };
@@ -861,18 +978,50 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     return result;
   };
 
-  const fmt = (s: number) =>
-    `${Math.floor(Math.max(0, s) / 60)}:${String(Math.max(0, s) % 60).padStart(2, '0')}`;
-
-  const advanceAfterRest = (
+  const advanceAfterRest = async (
     transitionPending = pending,
-    transitionWeight = regWeight,
-    transitionReps = regReps,
+    transitionWeight = draftRef.current?.weightKg ?? regWeight,
+    transitionReps = draftRef.current ? draftRef.current.actualReps : regReps,
   ) => {
+    if (!transitionPending || progressionClosedRef.current) return false;
+    const epoch = transitionEpochRef.current;
+    const claim = `${transitionPending.exIdx}:${transitionPending.setIdx}`;
+    if (advancedClaimsRef.current.has(claim)) return false;
+    advancedClaimsRef.current.add(claim);
+    if (!actionPerfRef.current) markAction('auto-next-set');
+    pendingRegisteredPerfRef.current.set(`set:${transitionPending.exIdx}:${transitionPending.setIdx}`, {
+      exerciseIndex: transitionPending.exIdx, setIndex: transitionPending.setIdx, startedAtMs: Date.now(),
+    });
+    acceptingRef.current = true;
+    setAcceptingSet(true);
+    setLocalSaveError(false);
+    try {
+      const finalReps = exercises[transitionPending.exIdx].doseKind === 'reps'
+        ? sanitizeActualReps(transitionReps) : null;
+      // Keep progress unchanged until the accepted values are recoverable on disk.
+      await onSetLogged?.(transitionPending.exIdx, transitionPending.setIdx, transitionWeight, finalReps);
+    } catch (error) {
+      if (epoch !== transitionEpochRef.current || progressionClosedRef.current) return false;
+      actionPerfRef.current = null;
+      advancedClaimsRef.current.delete(claim);
+      setLocalSaveError(true);
+      acceptingRef.current = false;
+      setAcceptingSet(false);
+      logWarn('workout', 'set_local_accept_failed', { error });
+      return false;
+    }
+    if (epoch !== transitionEpochRef.current || progressionClosedRef.current) return false;
+    acceptingRef.current = false;
+    setAcceptingSet(false);
+    if (consumedRestIdRef.current) {
+      publishNextAction(consumedRestIdRef.current);
+      consumedRestIdRef.current = null;
+    }
+    draftRef.current = null;
     let nextLogged = logged;
-    if (transitionPending && transitionWeight > 0) {
+    if (transitionPending) {
       const baseId = exercises[transitionPending.exIdx].id;
-      if (loadsLoading) {
+      if (transitionWeight > 0 && loadsLoading) {
         // The true historical record isn't known yet — evaluating now would
         // risk a false negative (comparing against an assumed-zero
         // baseline). Queue it; the catch-up effect below replays this the
@@ -883,7 +1032,7 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
           setIdx: transitionPending.setIdx,
           weightKg: transitionWeight,
         });
-      } else {
+      } else if (transitionWeight > 0) {
         // Baseline = historical record + this session's own already-confirmed
         // sets for the same exercise — never the set being evaluated itself
         // (it isn't in `logged` yet). Recomputed fresh on every set, so a PR
@@ -899,8 +1048,7 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
             exName: ex.name,
             prev: evaluation.baselineKg,
           });
-          setTimeout(() => setPr(null), 2600);
-        }
+            }
       }
       nextLogged = {
         ...logged,
@@ -909,9 +1057,7 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
       setLogged(nextLogged);
     }
     if (transitionPending) {
-      const finalWeight = nextLogged[
-        `${transitionPending.exId}-${transitionPending.setIdx}`
-      ] ?? exercises[transitionPending.exIdx].sets[transitionPending.setIdx].w;
+
       // Reps are only ever meaningful for a reps-doseKind exercise — a
       // duration/distance/cycles set never gets an `actualReps` no matter
       // what's left in `regReps` from a prior reps-based exercise's entry.
@@ -924,28 +1070,22 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
           [`${transitionPending.exId}-${transitionPending.setIdx}`]: finalReps,
         }));
       }
-      // The persistence hook registers this mutation in its serialized queue
-      // synchronously before returning the Promise. The UI transition stays
-      // synchronous to preserve the final-set render invariant; finish() is
-      // the authoritative await/flush barrier.
-      const mutationKey = `set:${transitionPending.exIdx}:${transitionPending.setIdx}`;
-      if (!pendingRegisteredPerfRef.current.has(mutationKey)) {
-        pendingRegisteredPerfRef.current.set(mutationKey, {
-          exerciseIndex: transitionPending.exIdx,
-          setIndex: transitionPending.setIdx,
-          startedAtMs: Date.now(),
-        });
-      }
-      onSetLogged?.(transitionPending.exIdx, transitionPending.setIdx, finalWeight, finalReps);
+      // Local acceptance has completed. All progression setters below share this turn.
+      // finish() still owns the authoritative remote flush barrier.
+      // onSetLogged already confirmed local durability above; never submit it twice.
     }
-    const finishedSet = setIdx + 1;
-    const nextProgress = { ...progress, [exIdx]: finishedSet };
+    const finishedSet = transitionPending.setIdx + 1;
+    const acceptedProjection = execution?.exercises ? deriveWorkoutHydration({ exercises: projectSetCompleted(
+      execution.exercises, transitionPending.exIdx, transitionPending.setIdx,
+      { weightKg: transitionWeight, actualReps: transitionReps, actualDurationSeconds: null }).exercises }, exercises.map(item => item.id)) : null;
+    const settledSetCount = Math.max(finishedSet, acceptedProjection?.progress[transitionPending.exIdx] ?? 0);
+    const nextProgress = { ...progress, [transitionPending.exIdx]: settledSetCount };
     setProgress(nextProgress);
     setPending(null);
     setRegWeight(0);
     setRegReps(null);
 
-    if (finishedSet >= ex.sets.length) {
+    if (settledSetCount >= ex.sets.length) {
       // Snapshot translated names AT TRANSITION TIME so the overlay always
       // renders in the language active when the exercise ended, even if the
       // user changes language during the 2s overlay window.
@@ -956,30 +1096,25 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
       if (nextOrder.length === 0) {
         if (cardioFinisher) {
           // The final strength exercise deserves the same completion beat as
-          // every exercise before it. Keep cardio behind the overlay until
-          // its full transition has played; the dedicated early render below
-          // also prevents reading a now-finished set while `order` is empty.
+          // every exercise before it. Cardio mounts immediately alongside the banner.
           setExComplete({
             name: completedName,
             nextName: t('cardioFinisher.title'),
             continuesToCardio: true,
           });
-          setTimeout(() => {
-            setExComplete(null);
-            setShowCardioFinisher(true);
-          }, 2000);
+          setShowCardioFinisher(true);
         } else {
           setFinished(true);
         }
-        return;
+        return true;
       }
       const nextEx = resolve(exercises[nextOrder[0]], nextOrder[0]);
       setExComplete({
         name: completedName,
         nextName: nextEx.name,
       });
-      setTimeout(() => setExComplete(null), 2000);
     }
+    return true;
   };
 
   useEffect(() => {
@@ -988,18 +1123,65 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     // observe one expiry. Only the single successful consumer may advance the
     // workout engine.
     if (consumeExpiration(rest.restId)) {
-      advanceAfterRest();
-      publishNextAction(rest.restId);
+      consumedRestIdRef.current = rest.restId;
+      void advanceAfterRest();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consumeExpiration, publishNextAction, rest?.restId, restStatus]);
 
-  const completeSet = () => {
+  const completeSet = async (acceptedAt: number) => {
+    const claim = `${exIdx}:${setIdx}`;
+    if (completeClaimRef.current === claim || pending || progressionClosedRef.current) return;
+    completeClaimRef.current = claim;
+    markAction('complete-set');
+    try {
+      if (!user || !execution) throw new Error('NO_ACTIVE_EXECUTION');
+      const saved = await workoutJournal.read(user.uid, execution.executionId);
+      draftRef.current = saved.drafts.find(d => d.exerciseIndex === exIdx && d.setIndex === setIdx) ?? draftRef.current;
+    } catch (error) {
+      completeClaimRef.current = null;
+      setLocalSaveError(true);
+      actionPerfRef.current = null;
+      logWarn('workout', 'set_draft_read_failed', { error });
+      return;
+    }
+    if (progressionClosedRef.current) return;
     const completedSet = { exId: ex.id, exIdx, setIdx };
-    const completedWeight = lastWeight(ex, setIdx);
-    const prefilledReps = loggedReps[`${ex.id}-${setIdx}`]
+    const completedWeight = draftRef.current?.exerciseIndex === exIdx && draftRef.current.setIndex === setIdx
+      ? draftRef.current.weightKg : lastWeight(ex, setIdx);
+    const prefilledReps = draftRef.current && draftRef.current.exerciseIndex === exIdx && draftRef.current.setIndex === setIdx
+      ? draftRef.current.actualReps
+      : loggedReps[`${ex.id}-${setIdx}`]
       ?? lastEnteredForExercise(ex, setIdx).reps
       ?? null;
+    const materializedRest = !isLastOverall && ex.rest > 0 && workoutSessionId
+      ? createRest({ restId: randomUUID(), workoutSessionId, exerciseId: ex.id,
+        setIndex: setIdx, totalSets: ex.sets.length, durationSeconds: ex.rest, startedAt: acceptedAt })
+      : null;
+    const draft: SetDraft = { exerciseIndex: exIdx, setIndex: setIdx,
+      weightKg: completedWeight, actualReps: prefilledReps, rest: materializedRest };
+    draftRef.current = draft;
+    setLocalSaveError(false);
+    // Zero-rest sets go directly through local acceptance, without mounting a rest form.
+    if (!isLastOverall && ex.rest <= 0) {
+      const advanced = await advanceAfterRest(completedSet, completedWeight, prefilledReps);
+      if (!advanced) completeClaimRef.current = null;
+      return;
+    }
+    try {
+      if (!user || !execution) throw new Error('NO_ACTIVE_EXECUTION');
+      await workoutJournal.saveDraft(user.uid, execution.executionId, draft);
+      recordPerfTrace('workout_draft_local_confirmed', {
+        durationMs: perfNowMsSinceAppEpoch() - (actionPerfRef.current?.at ?? perfNowMsSinceAppEpoch()),
+      });
+    } catch (error) {
+      completeClaimRef.current = null;
+      setLocalSaveError(true);
+      actionPerfRef.current = null;
+      logWarn('workout', 'set_draft_save_failed', { error });
+      return;
+    }
+    if (progressionClosedRef.current) return;
     setPending(completedSet);
     setRegWeight(completedWeight);
     setRegReps(prefilledReps);
@@ -1009,13 +1191,6 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     // user confirms the load in RestOverlay, then advance straight to cardio
     // (or workout completion) through advanceAfterRest.
     if (isLastOverall) return;
-
-    // `0` is a deliberate no-rest prescription. Preserve the new engine's
-    // semantics and advance synchronously without creating a fake timer.
-    if (ex.rest <= 0) {
-      advanceAfterRest(completedSet, completedWeight, prefilledReps);
-      return;
-    }
 
     const nextAction = materializeRestNextAction({
       completedSetIndex: setIdx,
@@ -1029,7 +1204,9 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
           ? exercises[order[1]].sets.length
           : null,
     });
-    startRest({
+    const startedRest = startRest({
+      restId: materializedRest?.restId,
+      startedAt: acceptedAt,
       durationSeconds: ex.rest,
       exerciseId: ex.id,
       workoutName: workoutDisplayName,
@@ -1046,13 +1223,16 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
       totalSets: ex.sets.length,
       ...nextAction,
     });
+    draftRef.current = { ...draft, rest: startedRest };
+    void workoutJournal.saveDraft(user.uid, execution.executionId, draftRef.current).catch(() => setLocalSaveError(true));
   };
 
   const skipRest = () => {
     if (!rest || rest.workoutSessionId !== workoutSessionId) return;
     if (cancelRest(rest.restId)) {
-      advanceAfterRest();
-      publishNextAction(rest.restId);
+      markAction('next-set');
+      consumedRestIdRef.current = rest.restId;
+      void advanceAfterRest();
     }
   };
 
@@ -1324,6 +1504,7 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
           // never cleared when a new attempt starts, only once its outcome
           // is known (see AppShell). That's what distinguishes "retrying
           // after a failure" from the first, ordinary finalization.
+          localPersistenceConflict={!!completionConfirmed && !!hasUnreconciledMutations}
           retrying={!!finishing && completionFailureCategory != null}
           failureCategory={!finishing ? (completionFailureCategory ?? null) : null}
           onResumeCardioCompletion={resumeCardioCompletion}
@@ -1351,21 +1532,9 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
     );
   }
 
-  // Completing the last strength exercise empties `order`. Render its
-  // completion transition as a standalone full-screen state until cardio is
-  // revealed, so the normal exercise body cannot index past the final set.
-  if (exComplete?.continuesToCardio) {
-    return (
-      <ScreenBg>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
-          <ExerciseDoneOverlay name={exComplete.name} nextName={exComplete.nextName} />
-        </SafeAreaView>
-      </ScreenBg>
-    );
-  }
-
   if (showCardioFinisher && cardioFinisher) {
     return (
+      <View style={{ flex: 1 }}>
       <CardioScreen
         cardioFinisher={cardioFinisher}
         ownerKey={String(workoutStartedAtMs ?? `${plan.templateId}-${sessionIndex}`)}
@@ -1395,6 +1564,9 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
             : onCardioCompleted(actualDurationSeconds ?? 0);
         }}
       />
+      {exComplete && <ExerciseDoneOverlay name={exComplete.name} nextName={exComplete.nextName} />}
+      {pr && <PROverlay weight={pr.weight} exName={pr.exName} prev={pr.prev} />}
+      </View>
     );
   }
 
@@ -1472,9 +1644,7 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
                 marginTop: 4,
               }}
             >
-              <MonoLabel color={theme.colors.primaryEmphasis}>
-                {fmt(elapsed)}
-              </MonoLabel>
+              <WorkoutSessionClock startedAt={workoutStartedAtMs} active={navigationPerfActive && !finished} />
               <MonoLabel style={{ marginLeft: 8, textAlign: 'right' }}>
                 {t('sets.progress', {
                   done: doneSets,
@@ -1638,6 +1808,12 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
             </Text>
           </View>
         ) : null}
+
+        {syncingSets && !hasUnreconciledMutations && (
+          <Text accessibilityLiveRegion="polite" style={{ marginHorizontal: 20, color: theme.colors.textMuted, fontSize: 12 }}>
+            {t('persistence.syncing')}
+          </Text>
+        )}
 
         {/* Next-set card — single row, three proportional (`flex`, never a
             fixed pixel cap) columns: counter, reps, record. Reps gets the
@@ -1883,7 +2059,8 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
 
         {/* CTAs */}
         <View style={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16 }}>
-          <CtaButton onPress={completeSet}>
+          {localSaveError && <Text accessibilityRole="alert" style={{ color: theme.colors.danger }}>{t('editSet.saveError')}</Text>}
+          <CtaButton pressFeedback trackPending onPressIn={() => recordPerfTrace('workout_action_press_in', { action: 'complete-set' })} onPress={() => completeSet(Date.now())}>
             <Icon name="check" size={18} color={theme.colors.primaryForeground} />
             <Text
               style={{
@@ -1940,15 +2117,22 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
         )}
 
         {/* REST OVERLAY */}
-        {(resting || finalSetLoadEntry) && (
+        {(resting || pending !== null) && (
           <RestOverlay
-            remainingSeconds={remainingRestSeconds}
-            progress={restProgress}
-            fmt={fmt}
+            key={`${pending?.exIdx}:${pending?.setIdx}`}
+            rest={resting ? rest : null}
+            clockActive={navigationPerfActive}
+            accepting={acceptingSet}
+            saveError={localSaveError}
+            onDraftChanged={(weightKg, actualReps) => {
+              if (acceptingRef.current || !pending || !user || !execution) return Promise.resolve();
+              const draft: SetDraft = { exerciseIndex: pending.exIdx, setIndex: pending.setIdx,
+                weightKg, actualReps, rest: resting ? rest : null };
+              draftRef.current = draft;
+              return workoutJournal.saveDraft(user.uid, execution.executionId, draft);
+            }}
             regWeight={regWeight}
-            setRegWeight={setRegWeight}
             regReps={regReps}
-            setRegReps={setRegReps}
             doseKind={ex.doseKind}
             prescribedReps={ex.sets[pending ? pending.setIdx : setIdx].r}
             previousLoadKg={previousSetLoads[ex.db]?.[pending ? pending.setIdx : setIdx] ?? undefined}
@@ -1958,7 +2142,7 @@ export function WorkoutScreen({ sex, plan, onDone, onRetryCompletion, onDiscarde
             nextExerciseAfterRest={!!nextExerciseAfterRest}
             nextExerciseName={nextExerciseName}
             onAdd15={() => addRestSeconds(15)}
-            onSkip={finalSetLoadEntry ? () => advanceAfterRest() : skipRest}
+            onSkip={resting ? skipRest : () => { markAction('next-set'); void advanceAfterRest(); }}
             onMinimize={onMinimize}
           />
         )}
@@ -3673,13 +3857,9 @@ function EditCompletedSetModal({
 /* ────────────────────────────── REST OVERLAY ────────────────────────────── */
 
 function RestOverlay({
-  remainingSeconds,
-  progress,
-  fmt,
-  regWeight,
-  setRegWeight,
-  regReps,
-  setRegReps,
+  rest, clockActive, accepting, saveError, onDraftChanged,
+  regWeight: initialWeight,
+  regReps: initialReps,
   doseKind,
   prescribedReps,
   previousLoadKg,
@@ -3692,13 +3872,13 @@ function RestOverlay({
   onSkip,
   onMinimize,
 }: {
-  remainingSeconds: number;
-  progress: number;
-  fmt: (s: number) => string;
+  rest: ActiveRest | null;
+  clockActive: boolean;
+  accepting: boolean;
+  saveError: boolean;
+  onDraftChanged: (weightKg: number, actualReps: number | null) => Promise<void>;
   regWeight: number;
-  setRegWeight: (fn: number | ((prev: number) => number)) => void;
   regReps: number | null;
-  setRegReps: (fn: number | null | ((prev: number | null) => number | null)) => void;
   doseKind: Exercise['doseKind'];
   prescribedReps: string;
   /** The user's own last-registered load for this exact exercise/set — shown only as the weight field's placeholder, never pre-filled into `regWeight`. `undefined` when there's no such record, and the placeholder stays "—". */
@@ -3712,6 +3892,23 @@ function RestOverlay({
   onSkip: () => void;
   onMinimize?: () => void;
 }) {
+  const [draftSaveError, setDraftSaveError] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const [regWeight, updateWeight] = useState(initialWeight);
+  const [regReps, updateReps] = useState<number | null>(initialReps);
+  const valuesRef = useRef({ weight: initialWeight, reps: initialReps });
+  const setRegWeight = (value: number | ((previous: number) => number)) => {
+    const weight = typeof value === 'function' ? value(valuesRef.current.weight) : value;
+    valuesRef.current.weight = weight;
+    updateWeight(weight);
+    void onDraftChanged(weight, valuesRef.current.reps).catch(() => setDraftSaveError(true));
+  };
+  const setRegReps = (value: number | null | ((previous: number | null) => number | null)) => {
+    const reps = sanitizeActualReps(typeof value === 'function' ? value(valuesRef.current.reps) : value);
+    valuesRef.current.reps = reps;
+    updateReps(reps);
+    void onDraftChanged(valuesRef.current.weight, reps).catch(() => setDraftSaveError(true));
+  };
   const { theme } = useTheme();
   const { t } = useTranslation('workout');
   const { resolvedUnits } = useUnits();
@@ -3880,20 +4077,8 @@ function RestOverlay({
         </Pressable>
       )}
       <Slash style={{ marginBottom: 14 }}>{t('rest.title').toUpperCase()}</Slash>
-      <Text
-        style={{
-          fontFamily: theme.fonts.display,
-          fontSize: 104,
-          color: theme.colors.textPrimary,
-          lineHeight: displayLineHeight(104),
-          transform: [{ skewX: '-8deg' }],
-        }}
-      >
-        {fmt(remainingSeconds)}
-      </Text>
-      <View style={{ width: 220, marginTop: 22 }}>
-        <SegBar value={progress} segs={14} />
-      </View>
+      <WorkoutRestClock rest={rest} active={clockActive && rest !== null} />
+      {(saveError || draftSaveError) && <Text accessibilityRole="alert" style={{ color: theme.colors.danger }}>{t('editSet.saveError')}</Text>}
 
       {/* Set register — ONE block, two columns (Repetições | Carga), headed by
           "SÉRIE N · opcional": a flat grid between two hairlines, not a card.
@@ -3902,7 +4087,7 @@ function RestOverlay({
           prescribed range as a faint placeholder until the user actually
           changes it — never pre-fills `regReps` from it. A single shared typing
           hint sits below both columns. */}
-      <View style={{ width: '100%', maxWidth: 320, marginTop: 36 }}>
+      <View pointerEvents={accepting || registering ? 'none' : 'auto'} style={{ width: '100%', maxWidth: 320, marginTop: 36 }}>
         <View style={registerHeaderStyle}>
           <Text style={registerCaptionStyle}>
             {t('sets.number', { number: setNumber }).toUpperCase()}
@@ -4049,9 +4234,16 @@ function RestOverlay({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t('rest.registerAccessibility')}
+            disabled={registering || accepting}
+            accessibilityState={{ busy: registering, disabled: registering || accepting }}
             onPress={() => {
-              Keyboard.dismiss();
-              setHasUnregisteredInput(false);
+              if (registering) return;
+              setRegistering(true);
+              void onDraftChanged(valuesRef.current.weight, valuesRef.current.reps).then(() => {
+                Keyboard.dismiss();
+                setDraftSaveError(false);
+                setHasUnregisteredInput(false);
+              }).catch(() => setDraftSaveError(true)).finally(() => setRegistering(false));
             }}
             style={{
               minWidth: 220,
@@ -4074,7 +4266,7 @@ function RestOverlay({
           </Pressable>
         ) : (
           <>
-            {!finalSetLoadEntry && (
+            {!finalSetLoadEntry && rest !== null && (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={t('rest.addSecondsAccessibility', { seconds: 15 })}
@@ -4100,8 +4292,13 @@ function RestOverlay({
               </Pressable>
             )}
             <Pressable
+              onPressIn={() => recordPerfTrace('workout_action_press_in', { action: 'next-set' })}
+              accessibilityRole="button"
+              disabled={accepting}
+              accessibilityState={{ disabled: accepting, busy: accepting }}
               onPress={onSkip}
-              style={{
+              style={({ pressed }) => ({
+                opacity: pressed || accepting ? 0.7 : 1,
                 flex: 1,
                 height: restActionButtonHeight,
                 paddingHorizontal: nextExerciseAfterRest ? 10 : 28,
@@ -4115,7 +4312,7 @@ function RestOverlay({
                 elevation: 8,
                 alignItems: 'center',
                 justifyContent: 'center',
-              }}
+              })}
             >
               {nextExerciseAfterRest && nextExerciseName ? (
                 <View style={{ width: '100%', alignItems: 'center', justifyContent: 'center' }}>
@@ -4196,65 +4393,21 @@ function PROverlay({
   const displayedPrevious = formatWorkoutLoadFromKg(prev, resolvedUnits);
   const displayedDelta = Math.round(workoutLoadFromKg(weight - prev, resolvedUnits) * 10) / 10;
   return (
-    <View
-      style={{
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: theme.colors.workoutOverlay,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: 28,
-        overflow: 'hidden',
-        zIndex: 28,
-      }}
-    >
+    <View pointerEvents="none" style={{ position: 'absolute', top: 88, left: 16, right: 16,
+      borderRadius: 16, padding: 16, backgroundColor: theme.colors.surfaceElevated,
+      borderWidth: 1, borderColor: theme.colors.primaryEmphasis, zIndex: 28, overflow: 'hidden' }}>
       <Confetti />
-      <View
-        style={{
-          width: 120,
-          height: 120,
-          marginBottom: 30,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <PulseRings />
-        <PopBadge>
-          <Icon name="trophy" size={46} color={theme.colors.primaryForeground} stroke={2.2} />
-        </PopBadge>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+        <View style={{ width: 96, height: 96, alignItems: 'center', justifyContent: 'center' }}><PulseRings /><PopBadge><Icon name="trophy" size={30} color={theme.colors.primaryForeground} stroke={2.2} /></PopBadge></View>
+        <View style={{ flex: 1 }}>
+          <Slash>{t('record.new').toUpperCase()}</Slash>
+          <Display size={28}>{displayedWeight} {loadUnit.toUpperCase()}</Display>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
+            {t('record.previousContext', { exName, previous: displayedPrevious, unit: loadUnit })}{' '}
+            {t('record.gain', { delta: displayedDelta, unit: loadUnit })}
+          </Text>
+        </View>
       </View>
-      <Slash style={{ marginBottom: 12 }}>{t('record.new').toUpperCase()}</Slash>
-      <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-        <Display size={46}>{displayedWeight}</Display>
-        <Text
-          style={{
-            fontFamily: theme.fonts.display,
-            fontSize: 22,
-            color: theme.colors.primaryEmphasis,
-            marginLeft: 6,
-            transform: [{ skewX: '-8deg' }],
-          }}
-        >
-          {loadUnit.toUpperCase()}
-        </Text>
-      </View>
-      <Text
-        style={{
-          marginTop: 14,
-          fontSize: 14,
-          color: theme.colors.textMuted,
-          textAlign: 'center',
-          fontFamily: theme.fonts.ui,
-        }}
-      >
-        {t('record.previousContext', { exName, previous: displayedPrevious, unit: loadUnit })}{' '}
-        <Text style={{ color: theme.colors.primaryEmphasis, fontFamily: theme.fonts.uiBold }}>
-          {t('record.gain', { delta: displayedDelta, unit: loadUnit })}
-        </Text>
-      </Text>
     </View>
   );
 }
@@ -4429,59 +4582,18 @@ function ExerciseDoneOverlay({
   const { theme } = useTheme();
   const { t } = useTranslation('workout');
   return (
-    <View
-      style={{
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        backgroundColor: theme.colors.workoutOverlayStrong,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingHorizontal: 28,
-        zIndex: 26,
-      }}
-    >
-      <View
-        style={{
-          width: 120,
-          height: 120,
-          marginBottom: 32,
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <PulseRings />
-        <PopBadge>
-          <Icon name="check" size={48} color={theme.colors.primaryForeground} stroke={3} />
-        </PopBadge>
-      </View>
-      <Slash style={{ marginBottom: 12 }}>
-        {(completedLabel ?? t('exerciseDone.completed')).toUpperCase()}
-      </Slash>
-      <Display size={30} style={{ textAlign: 'center' }}>
-        {name}
-      </Display>
-      <View
-        style={{
-          marginTop: 26,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 10,
-          paddingVertical: 12,
-          paddingHorizontal: 18,
-          borderRadius: 14,
-          backgroundColor: theme.colors.controlBackground,
-          borderWidth: 1,
-          borderColor: theme.colors.primaryBorderSubtle,
-        }}
-      >
-        <MonoLabel color={theme.colors.primaryEmphasis}>
-          {t('exerciseDone.nextLabel').toUpperCase()}
-        </MonoLabel>
-        <Icon name="arrow-right" size={15} color={theme.colors.primaryEmphasis} />
-        <Text style={{ fontSize: 15, fontFamily: theme.fonts.uiBold, color: theme.colors.textPrimary }}>{nextName}</Text>
+    <View pointerEvents="none" style={{ position: 'absolute', top: 88, left: 16, right: 16,
+      padding: 16, borderRadius: 16, backgroundColor: theme.colors.surfaceElevated,
+      borderWidth: 1, borderColor: theme.colors.primaryBorderSubtle, zIndex: 26 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+        <View style={{ width: 96, height: 96, alignItems: 'center', justifyContent: 'center' }}><PulseRings /><PopBadge><Icon name="check" size={30} color={theme.colors.primaryForeground} stroke={3} /></PopBadge></View>
+        <View style={{ flex: 1 }}>
+          <Slash>{(completedLabel ?? t('exerciseDone.completed')).toUpperCase()}</Slash>
+          <Display size={22}>{name}</Display>
+          <Text style={{ color: theme.colors.primaryEmphasis, fontSize: 12 }}>
+            {t('exerciseDone.nextLabel').toUpperCase()} → {nextName}
+          </Text>
+        </View>
       </View>
     </View>
   );

@@ -1,7 +1,7 @@
 import {
   doc,
   collection,
-  getDocs,
+  getDocs as navSdkGetDocs,
   setDoc,
   query,
   orderBy,
@@ -11,6 +11,7 @@ import {
   type DocumentData,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
+import { instrumentFirestoreRead } from '../lib/navigationPerfFirestore';
 import { db } from '../lib/firebase';
 import {
   isPlausibleBodyFat,
@@ -23,6 +24,9 @@ import {
   type SiteKey,
   type SkinfoldProtocolId,
 } from '../lib/skinfoldCalculator';
+
+const getDocs = instrumentFirestoreRead('assessments', undefined, navSdkGetDocs);
+
 
 /**
  * Physical-assessment repository — the only place that touches

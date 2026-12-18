@@ -1,11 +1,17 @@
 import {
-  collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, where,
+  collection, doc, getDoc as navSdkGetDoc, getDocs as navSdkGetDocs, limit, onSnapshot as navSdkOnSnapshot, orderBy, query, where,
   type Timestamp, type Unsubscribe,
 } from 'firebase/firestore';
+import { instrumentFirestoreRead, instrumentFirestoreSnapshot } from '../lib/navigationPerfFirestore';
 import { httpsCallable } from 'firebase/functions';
 import { db } from '../lib/firebase';
 import { functions } from '../lib/firebaseFunctions';
 import type { NutritionPlan } from '../types/nutrition';
+
+const getDoc = instrumentFirestoreRead('nutrition-plans', 'nutrition', navSdkGetDoc);
+const getDocs = instrumentFirestoreRead('nutrition-plans', 'nutrition', navSdkGetDocs);
+const onSnapshot = instrumentFirestoreSnapshot('nutrition-plans', 'nutrition', navSdkOnSnapshot);
+
 
 export type NutritionPlanDoc = NutritionPlan<Timestamp>;
 

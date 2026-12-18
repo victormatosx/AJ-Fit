@@ -1,3 +1,4 @@
+import { NAV_PERF_BUILD, navigationPerf } from '../../lib/navigationPerf';
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, Pressable, Text, View } from 'react-native';
 import { HudCorners } from '../ui/Card';
@@ -118,6 +119,7 @@ export function SelectableChip({
 export function SkeletonBlock({ height = 60, style }: { height?: number; style?: object }) {
   const opacity = useRef(new Animated.Value(0.55)).current;
   useEffect(() => {
+    const finishTrace = NAV_PERF_BUILD ? navigationPerf.loop('nutrition', 'skeleton-loop') : undefined;
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(opacity, { toValue: 1, duration: 700, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
@@ -125,7 +127,7 @@ export function SkeletonBlock({ height = 60, style }: { height?: number; style?:
       ]),
     );
     loop.start();
-    return () => loop.stop();
+    return () => { finishTrace?.(); loop.stop(); };
   }, [opacity]);
   return (
     <Animated.View

@@ -11,18 +11,19 @@ describe('WorkoutScreen cardio finisher structure', () => {
     expect(source).toContain('resolveCardioFinisherPresentation');
   });
 
-  it('plays the final exercise completion transition before revealing cardio', () => {
-    const advanceStart = source.indexOf('const advanceAfterRest = (');
+  it('reveals cardio immediately with a nonblocking completion banner', () => {
+    const advanceStart = source.indexOf('const advanceAfterRest = async (');
     const advanceBody = source.slice(advanceStart, source.indexOf('useEffect(() => {', advanceStart));
-    const transitionRender = source.indexOf('if (exComplete?.continuesToCardio)');
+    const transitionRender = source.indexOf('{exComplete && <ExerciseDoneOverlay', source.indexOf('if (showCardioFinisher'));
     const cardioRender = source.indexOf('if (showCardioFinisher && cardioFinisher)');
 
     expect(advanceBody).toContain("nextName: t('cardioFinisher.title')");
     expect(advanceBody).toContain('continuesToCardio: true');
-    expect(advanceBody).toContain('setExComplete(null);');
+    expect(advanceBody).not.toContain('setTimeout');
+    expect(source).toContain('setTimeout(() => setExComplete(null), 2000)');
     expect(advanceBody).toContain('setShowCardioFinisher(true);');
     expect(transitionRender).toBeGreaterThan(-1);
-    expect(transitionRender).toBeLessThan(cardioRender);
+    expect(transitionRender).toBeGreaterThan(cardioRender);
   });
 
   it('opens the summary immediately and leaves authoritative completion running without an artificial delay', () => {

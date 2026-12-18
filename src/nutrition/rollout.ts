@@ -1,7 +1,12 @@
-import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc as navSdkGetDoc, onSnapshot as navSdkOnSnapshot } from 'firebase/firestore';
+import { instrumentFirestoreRead, instrumentFirestoreSnapshot } from '../lib/navigationPerfFirestore';
 import { db } from '../lib/firebase';
 import { isValidNutritionRolloutConfig, NUTRITION_ROLLOUT_FAIL_SAFE_CONFIG,
   type NutritionRolloutConfig } from './rolloutCore';
+
+const getDoc = instrumentFirestoreRead('nutrition-rollout', undefined, navSdkGetDoc);
+const onSnapshot = instrumentFirestoreSnapshot('nutrition-rollout', undefined, navSdkOnSnapshot);
+
 export * from './rolloutCore';
 
 /** Keeps gates current after an offline cold start, using Firestore's reconnecting listener. */

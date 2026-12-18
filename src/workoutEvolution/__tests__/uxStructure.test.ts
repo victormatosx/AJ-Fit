@@ -161,7 +161,7 @@ describe('Home-only evolution HUD replaces the shared EvolutionTicker/EvolutionC
   });
 
   it('routes the pending-evolution press through the same onOpenEvolution/EvolutionUnlockScreen flow', () => {
-    expect(shell).toContain('onOpenEvolution={() => setShowEvolutionUnlock(true)}');
+    expect(shell).toContain('onOpenEvolution={screenActions.openEvolutionUnlock}');
     expect(home).toContain('<PendingEvolutionBanner viewModel={evolutionViewModel} diff={evolutionDiff} onPress={onOpenEvolution} />');
   });
 

@@ -1,3 +1,4 @@
+import { NAV_PERF_BUILD, navigationPerf } from '../../lib/navigationPerf';
 import { useEffect } from 'react';
 import { View } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient, Path, RadialGradient, Stop } from 'react-native-svg';
@@ -74,6 +75,7 @@ export function StreakFlame({
       rotate.value = 0;
       return;
     }
+    const finishTrace = NAV_PERF_BUILD ? navigationPerf.loop('home', 'flame-loop') : undefined;
     const ease = Easing.inOut(Easing.ease);
     scaleX.value = withRepeat(
       withSequence(
@@ -100,6 +102,7 @@ export function StreakFlame({
       -1,
     );
     return () => {
+      finishTrace?.();
       // Unmount/disable must stop the loops — no animation keeps running for
       // a flame that is gone or off screen.
       scaleX.value = 1;

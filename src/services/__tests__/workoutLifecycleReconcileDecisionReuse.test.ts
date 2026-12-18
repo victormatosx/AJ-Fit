@@ -36,6 +36,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('firebase/firestore', () => ({
+  onSnapshot: vi.fn(),
+  getDoc: vi.fn(),
+  getDocs: vi.fn(),
   doc: vi.fn((...segments: string[]) => ({ path: segments.join('/') })),
   runTransaction: mocks.runTransaction,
   serverTimestamp: vi.fn(() => 'SERVER_TIMESTAMP'),

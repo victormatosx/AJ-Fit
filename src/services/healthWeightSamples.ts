@@ -2,7 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDocs,
+  getDocs as navSdkGetDocs,
   limit,
   orderBy,
   query,
@@ -13,6 +13,7 @@ import {
   type DocumentData,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
+import { instrumentFirestoreRead } from '../lib/navigationPerfFirestore';
 
 import { db } from '../lib/firebase';
 import {
@@ -21,6 +22,9 @@ import {
   type HealthWeightSample,
   type HealthWeightSampleDoc,
 } from '../types/healthWeightSync';
+
+const getDocs = instrumentFirestoreRead('health-weights', 'progress', navSdkGetDocs);
+
 
 /**
  * Persistence for imported, independent weight readings — Fase 3.

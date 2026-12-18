@@ -1,4 +1,7 @@
-import { useEffect, useState } from 'react';
+import { Profiler, useState } from 'react';
+import { ScreenContent } from './ScreenContent';
+import { NAV_PERF_BUILD, type NavScreen } from '../../lib/navigationPerf';
+import { createNavigationProfilerObserver } from './useNavigationPerf';
 import { StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 import { ScreenActivityProvider } from '../../state/ScreenActivity';
 import { computeShouldMount } from '../../lib/tabLifecycle';
@@ -64,7 +67,9 @@ export function PersistentScreen({
   activeStyle,
   inactiveMode = 'detached',
   children,
+  traceScreen,
 }: {
+  traceScreen?: NavScreen;
   active: boolean;
   prewarm?: boolean;
   activeStyle?: StyleProp<ViewStyle>;
@@ -72,12 +77,14 @@ export function PersistentScreen({
   children: React.ReactNode;
 }) {
   const [mounted, setMounted] = useState(() => computeShouldMount(false, active, prewarm));
-  useEffect(() => {
-    const next = computeShouldMount(mounted, active, prewarm);
-    if (next !== mounted) setMounted(next);
-  }, [active, prewarm, mounted]);
+  const shouldMount = computeShouldMount(mounted, active, prewarm);
+  // Latch during render, not after an empty commit. React retries this
+  // component before committing its children; the first active commit already
+  // contains the screen. State (rather than a render-mutated ref) remains safe
+  // if React abandons a concurrent render.
+  if (shouldMount && !mounted) setMounted(true);
 
-  if (!mounted) return null;
+  if (!shouldMount) return null;
 
   const resolvedActiveStyle = activeStyle ?? styles.active;
   const style = active
@@ -93,7 +100,11 @@ export function PersistentScreen({
       accessibilityElementsHidden={!active}
       importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
     >
-      <ScreenActivityProvider active={active}>{children}</ScreenActivityProvider>
+      <ScreenActivityProvider active={active}>
+        {NAV_PERF_BUILD && traceScreen
+          ? <Profiler id={traceScreen} onRender={createNavigationProfilerObserver(active)}><ScreenContent>{children}</ScreenContent></Profiler>
+          : <ScreenContent>{children}</ScreenContent>}
+      </ScreenActivityProvider>
     </View>
   );
 }

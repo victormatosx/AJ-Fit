@@ -1,3 +1,4 @@
+import { useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
 import React from 'react';
 import { View, Text, Image, ScrollView, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -55,6 +56,8 @@ export function ProfileScreen({
   const { t } = useTranslation('profile');
   const { theme } = useTheme();
   const { user, profile, linkedProviders, logout } = useAuth();
+
+  useScreenNavigationPerf('profile', profile ? 'ready' : 'loading');
 
   const email = profile?.profile.email ?? user?.email ?? '';
   const athleteFallback = t('fallback.athlete');

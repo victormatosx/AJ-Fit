@@ -3,7 +3,9 @@ import { isValidNutritionRolloutConfig, nutritionFlagEnabled, nutritionRolloutBu
   NUTRITION_ROLLOUT_FAIL_SAFE_CONFIG, onboardingAutomaticGenerationEnabled, subscribeToNutritionRolloutConfig } from '../rollout';
 
 const snapshots = vi.hoisted(() => vi.fn());
-vi.mock('firebase/firestore', () => ({ doc: vi.fn(), onSnapshot: snapshots }));
+vi.mock('firebase/firestore', () => ({
+  getDoc: vi.fn(),
+  getDocs: vi.fn(), doc: vi.fn(), onSnapshot: snapshots }));
 
 vi.mock('../../lib/firebase', () => ({ db: {} }));
 

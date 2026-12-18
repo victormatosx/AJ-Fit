@@ -38,12 +38,12 @@ describe('AppShell — ConnectedAppsScreen wiring', () => {
     const block = APP_SHELL_CODE.slice(renderIndex, APP_SHELL_CODE.indexOf('<ConnectedAppsScreen', renderIndex) + 400);
     expect(block).toContain('<ConnectedAppsScreen');
     expect(block).toContain("key={user?.uid ?? 'signed-out'}");
-    expect(block).toContain('onBack={() => setShowConnectedApps(false)}');
+    expect(block).toContain('onBack={screenActions.closeConnectedApps}');
     expect(block).toContain('onOpenHealthIntegration={() => setShowHealthIntegration(true)}');
   });
 
   it('passes onOpenConnectedApps into SettingsScreen', () => {
-    expect(APP_SHELL_CODE).toContain('onOpenConnectedApps={() => setShowConnectedApps(true)}');
+    expect(APP_SHELL_CODE).toContain('onOpenConnectedApps={screenActions.openConnectedApps}');
   });
 });
 

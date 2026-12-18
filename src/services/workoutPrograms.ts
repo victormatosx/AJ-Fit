@@ -1,10 +1,11 @@
 import {
   doc,
-  getDoc,
+  getDoc as navSdkGetDoc,
   runTransaction,
   serverTimestamp,
   type Timestamp,
 } from 'firebase/firestore';
+import { instrumentFirestoreRead } from '../lib/navigationPerfFirestore';
 
 import { EXERCISES_SEED } from '../data/exercisesSeedData';
 import { db } from '../lib/firebase';
@@ -67,6 +68,9 @@ import {
   loadWorkoutLifecycleRolloutConfig,
   recoverWorkoutLifecyclePartialState,
 } from './workoutLifecycle';
+
+const getDoc = instrumentFirestoreRead('workout-programs', undefined, navSdkGetDoc);
+
 
 const USERS = 'users';
 const PROGRAMS = 'workoutPrograms';

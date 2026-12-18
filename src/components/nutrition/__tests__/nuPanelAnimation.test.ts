@@ -29,6 +29,7 @@ vi.mock('react-native', () => ({
 }));
 vi.mock('expo-linear-gradient', () => ({ LinearGradient: 'LinearGradient' }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle' }));
+vi.mock('react-native-reanimated', () => ({ default: { createAnimatedComponent: (component: unknown) => component } }));
 vi.mock('../../ui/Icon', () => ({ Icon: 'Icon' }));
 // Etapa 10 (B4.2) — `NuPanel`/`NuSheetHeader` now resolve their "Fechar"
 // accessibility label via i18n instead of a hardcoded string; this test

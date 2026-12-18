@@ -17,19 +17,13 @@ describe('real load-progress wiring', () => {
   });
 
   it('publishes an invalidation only after the queued set write resolves', () => {
-    const recordBlock = workoutHook.slice(
-      workoutHook.indexOf('const recordSet = useCallback'),
-      workoutHook.indexOf('const skipSet = useCallback'),
-    );
-    const enqueue = recordBlock.indexOf('mutationQueueRef.current.enqueue(mutationKey, async () => {');
-    const persisted = recordBlock.indexOf('await recordSetExecution(', enqueue);
-    const published = recordBlock.indexOf('publishWorkoutLoadRefresh(uid, executionId)', persisted);
-    const callbackEnd = recordBlock.indexOf('\n      });', persisted);
-    expect(enqueue).toBeGreaterThan(-1);
-    expect(persisted).toBeGreaterThan(enqueue);
-    expect(published).toBeGreaterThan(persisted);
-    expect(published).toBeLessThan(callbackEnd);
-    expect(recordBlock.indexOf('setExecution((current)', callbackEnd)).toBeGreaterThan(callbackEnd);
+    const recordBlock = workoutHook.slice(workoutHook.indexOf('const queueJournalSet ='), workoutHook.indexOf('const restoreJournal ='));
+    const persisted = recordBlock.indexOf('await recordSetExecution(');
+    const acknowledged = recordBlock.indexOf('await workoutJournal.acknowledge(', persisted);
+    const published = recordBlock.indexOf('publishWorkoutLoadRefresh(', acknowledged);
+    expect(persisted).toBeGreaterThan(-1);
+    expect(acknowledged).toBeGreaterThan(persisted);
+    expect(published).toBeGreaterThan(acknowledged);
   });
 
   it('offers the requested search, record list and four time ranges', () => {

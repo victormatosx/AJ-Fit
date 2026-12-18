@@ -58,6 +58,8 @@
     "body": "Estamos confirmando sua sessão. Isso deve levar só um instante."
   },
   "persistence": {
+    "terminalConflict": "Alguns registros locais não puderam ser sincronizados com este treino já encerrado. Os valores foram preservados neste aparelho.",
+    "syncing": "Salvo neste aparelho. Sincronizando…",
     "pending": "Uma alteração ainda não foi sincronizada. Mantenha o treino aberto; tentaremos novamente ao finalizar."
   },
   "sessionRecovery": {

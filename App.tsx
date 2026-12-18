@@ -1,4 +1,5 @@
 import { NutritionReadyBanner } from './src/components/NutritionReadyBanner';
+import { NavigationPerfRuntime } from './src/components/navigation/NavigationPerfRuntime';
 import { OnboardingNutritionRuntime } from './src/components/OnboardingNutritionRuntime';
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
@@ -732,6 +733,7 @@ function AppContent() {
                             navigator can consume them. It never changes auth,
                             prescription or schedule authority. */}
                         <DeepLinkProvider>
+                          <NavigationPerfRuntime />
                           <StatusBar style={theme.statusBar.style} />
                           <NativeThemeSync />
                           {/* Business providers mount immediately so Firebase profile

@@ -21,7 +21,7 @@ function block(startMarker: string, endMarker: string): string {
 
 describe('WorkoutScreen — actual reps capture', () => {
   it('prefills regReps from another already-logged set of the same exercise, mirroring regWeight', () => {
-    const completeSetBlock = block('const completeSet = () => {', 'const skipRest = () => {');
+    const completeSetBlock = block('const completeSet = async (acceptedAt: number) => {', 'const skipRest = () => {');
     expect(completeSetBlock).toContain('lastEnteredForExercise(ex, setIdx).reps');
     expect(completeSetBlock).toContain('setRegReps(prefilledReps);');
     // Never pulled from the prescription itself — only from logged data.
@@ -29,7 +29,7 @@ describe('WorkoutScreen — actual reps capture', () => {
   });
 
   it('sanitizes and gates reps by doseKind before persisting, never overwriting the prescription', () => {
-    const advanceBlock = block('const advanceAfterRest = (', 'const finishedSet = setIdx + 1;');
+    const advanceBlock = block('const advanceAfterRest = async (', 'const finishedSet = transitionPending.setIdx + 1;');
     expect(advanceBlock).toContain("exercises[transitionPending.exIdx].doseKind === 'reps'");
     expect(advanceBlock).toContain('sanitizeActualReps(transitionReps)');
     expect(advanceBlock).toContain('setLoggedReps((current) => (');
@@ -37,12 +37,12 @@ describe('WorkoutScreen — actual reps capture', () => {
   });
 
   it('threads actualReps through onSetLogged, same transition as weight', () => {
-    const advanceBlock = block('const advanceAfterRest = (', 'const finishedSet = setIdx + 1;');
-    expect(advanceBlock).toContain('onSetLogged?.(transitionPending.exIdx, transitionPending.setIdx, finalWeight, finalReps);');
+    const advanceBlock = block('const advanceAfterRest = async (', 'const finishedSet = transitionPending.setIdx + 1;');
+    expect(advanceBlock).toContain('await onSetLogged?.(transitionPending.exIdx, transitionPending.setIdx, transitionWeight, finalReps);');
   });
 
   it('resets regReps alongside regWeight when a transition completes', () => {
-    const advanceBlock = block('const advanceAfterRest = (', 'if (finishedSet >= ex.sets.length)');
+    const advanceBlock = block('const advanceAfterRest = async (', 'if (settledSetCount >= ex.sets.length)');
     const weightResetIdx = advanceBlock.indexOf('setRegWeight(0);');
     const repsResetIdx = advanceBlock.indexOf('setRegReps(null);', weightResetIdx);
     expect(weightResetIdx).toBeGreaterThan(-1);
@@ -121,7 +121,7 @@ describe('WorkoutScreen — RestOverlay reps input (one block with the load, sym
     const callSiteEnd = source.indexOf('/>', source.indexOf('<RestOverlay', callSiteStart));
     const callSite = source.slice(callSiteStart, callSiteEnd);
     expect(callSite).toContain('regReps={regReps}');
-    expect(callSite).toContain('setRegReps={setRegReps}');
+    expect(callSite).toContain('onDraftChanged={(weightKg, actualReps) =>');
     expect(callSite).toContain('doseKind={ex.doseKind}');
     expect(callSite).toContain('prescribedReps={ex.sets[pending ? pending.setIdx : setIdx].r}');
     // The user's own last-registered load for this exact exercise/set — same

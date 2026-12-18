@@ -1,12 +1,13 @@
+import { recordPendingSetOnce } from '../workoutExecution/setRecording';
 import {
   collection,
   doc,
-  getDoc,
-  getDocs,
+  getDoc as navSdkGetDoc,
+  getDocs as navSdkGetDocs,
   limit as fsLimit,
   orderBy,
   query,
-  onSnapshot,
+  onSnapshot as navSdkOnSnapshot,
   runTransaction,
   serverTimestamp,
   startAfter,
@@ -18,6 +19,7 @@ import {
   type QuerySnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { instrumentFirestoreRead, instrumentFirestoreSnapshot } from '../lib/navigationPerfFirestore';
 
 import { db } from '../lib/firebase';
 import { errorClass, errorCode, logInfo, logWarn } from '../lib/logger';
@@ -62,6 +64,11 @@ import {
   applyCompletedSetEdit,
   type CompletedSetEditPatch,
 } from '../workoutExecution/setEdit';
+
+const getDoc = instrumentFirestoreRead('workout-executions', undefined, navSdkGetDoc);
+const getDocs = instrumentFirestoreRead('workout-executions', undefined, navSdkGetDocs);
+const onSnapshot = instrumentFirestoreSnapshot('workout-executions', undefined, navSdkOnSnapshot);
+
 
 const USERS = 'users';
 const WORKOUT_EXECUTIONS = 'workoutExecutions';
@@ -827,15 +834,16 @@ async function mutateInProgressExecution(
   uid: string,
   executionId: string,
   mutate: (exercises: ExerciseExecution[]) => ExerciseExecution[],
-): Promise<void> {
+): Promise<ExerciseExecution[]> {
   const ref = executionRef(uid, executionId);
-  await runTransaction(db, async (transaction) => {
+  return runTransaction(db, async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists()) throw new Error('EXECUTION_NOT_FOUND');
     const data = snapshot.data();
     if (data.status !== 'IN_PROGRESS') throw new Error('EXECUTION_NOT_IN_PROGRESS');
     const exercises = mutate(data.exercises as ExerciseExecution[]);
     transaction.update(ref, { exercises, updatedAt: serverTimestamp() });
+    return exercises;
   });
 }
 
@@ -848,15 +856,14 @@ export async function recordSetExecution(input: {
   actualReps?: number | null;
   weightKg?: number | null;
   actualDurationSeconds?: number | null;
-}): Promise<void> {
-  await mutateInProgressExecution(input.uid, input.executionId, (exercises) =>
-    replaceSet(exercises, input.exerciseIndex, input.setIndex, {
-      status: 'COMPLETED',
-      actualReps: input.actualReps ?? null,
-      weightKg: input.weightKg ?? null,
+}): Promise<SetExecution> {
+  const exercises = await mutateInProgressExecution(input.uid, input.executionId, exercises =>
+    recordPendingSetOnce(exercises, input.exerciseIndex, input.setIndex, {
+      actualReps: input.actualReps ?? null, weightKg: input.weightKg ?? null,
       actualDurationSeconds: input.actualDurationSeconds ?? null,
     }),
   );
+  return exercises.find(e => e.exerciseIndex === input.exerciseIndex)!.sets.find(set => set.setIndex === input.setIndex)!;
 }
 
 /**

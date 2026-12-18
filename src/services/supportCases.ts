@@ -4,9 +4,10 @@ import { File } from 'expo-file-system';
 import { getLocales } from 'expo-localization';
 import { Platform } from 'react-native';
 import {
-  collection, doc, limit, onSnapshot, orderBy, query, where,
+  collection, doc, limit, onSnapshot as navSdkOnSnapshot, orderBy, query, where,
   type DocumentData, type QueryDocumentSnapshot, type Unsubscribe,
 } from 'firebase/firestore';
+import { instrumentFirestoreSnapshot } from '../lib/navigationPerfFirestore';
 import { httpsCallable } from 'firebase/functions';
 import { ref, uploadBytes } from 'firebase/storage';
 
@@ -17,6 +18,9 @@ import {
   openSupportAttachmentUploadBlob,
 } from './supportAttachmentUploadBlob';
 import type { CreateSupportTicketInput } from '../types/support';
+
+const onSnapshot = instrumentFirestoreSnapshot('support-inbox', undefined, navSdkOnSnapshot);
+
 
 export type SupportCaseState = 'SUBMITTED' | 'CLOSED_SINGLE' | 'CHAT_OPEN' | 'CHAT_CLOSED' | 'ACCOUNT_DELETION';
 export type SupportCaseMode = null | 'SINGLE_REPLY' | 'CHAT';

@@ -1,3 +1,4 @@
+import { NAV_PERF_BUILD, navigationPerf } from '../../lib/navigationPerf';
 import type { AjBotPhase } from '../aj/AjBot';
 import { AJ_BOT_HOP, AJ_BOT_NOD } from '../aj/ajBotMotion';
 
@@ -28,12 +29,13 @@ const READY_POSES = [
 
 /** All timers belong to this presentation and are cancelled on mode change/unmount. */
 export function startGenerationMascotSequence(settled: boolean, emit: (pose: GenerationMascotPose) => void) {
+  const finishTrace = NAV_PERF_BUILD ? navigationPerf.loop('nutrition', 'generation-pose') : undefined;
   let cancelled = false;
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const later = (callback: () => void, delay: number) => {
     const timer = setTimeout(() => {
       timers.delete(timer);
-      if (!cancelled) callback();
+      if (!cancelled) { if (NAV_PERF_BUILD) navigationPerf.work('nutrition', 'generation-pose'); callback(); }
     }, delay);
     timers.add(timer);
   };
@@ -47,6 +49,7 @@ export function startGenerationMascotSequence(settled: boolean, emit: (pose: Gen
   };
   play();
   return () => {
+    finishTrace?.();
     cancelled = true;
     timers.forEach(clearTimeout);
     timers.clear();

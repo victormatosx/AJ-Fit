@@ -18,7 +18,7 @@ describe('WorkoutScreen header layout', () => {
   it('renders elapsed time and set progress below the workout name', () => {
     const headerStart = source.indexOf('{/* header */}');
     const workoutName = source.indexOf('resolveSessionDisplayName(', headerStart);
-    const elapsed = source.indexOf('{fmt(elapsed)}', workoutName);
+    const elapsed = source.indexOf('<WorkoutSessionClock startedAt={workoutStartedAtMs}', workoutName);
     const progress = source.indexOf("{t('sets.progress'", elapsed);
 
     expect(workoutName).toBeGreaterThan(-1);

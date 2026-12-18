@@ -1,9 +1,11 @@
 import React from 'react';
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import Reanimated from 'react-native-reanimated';
 import { NU, NuRing } from './NuKit';
 import { displayLineHeight } from '../../theme/tokens';
 import type { NutritionTotals } from '../../types/nutrition';
+import { calorieRingPresentation } from './calorieRing';
 
 /** One macro ring — reusable for protein/carbs/fat/fiber. Never punitive (`components.md` §2). */
 export function MacroProgress({ label, value, goal, unit }: { label: string; value: number; goal: number; unit: string }) {
@@ -30,22 +32,25 @@ export function MacroProgress({ label, value, goal, unit }: { label: string; val
 export function DailyNutritionSummary({ totals, goals }: { totals: NutritionTotals; goals: NutritionTotals }) {
   const { t } = useTranslation('nutrition');
   const left = goals.kcal - totals.kcal;
+  const calorieRing = calorieRingPresentation(totals.kcal, goals.kcal, NU);
   return (
     <View>
       <View style={{ alignItems: 'center', paddingVertical: 12 }}>
-        <NuRing size={212} stroke={12} pct={goals.kcal > 0 ? (totals.kcal / goals.kcal) * 100 : 0} accessibilityLabel={t('home.summary.kcalGoal')}>
+        <NuRing size={212} stroke={12} pct={calorieRing.pct} color={calorieRing.color} animateColor accessibilityLabel={t('home.summary.kcalGoal')}>
+          {(colorStyle) => <>
           <Text style={{ fontFamily: 'JetBrainsMono_400Regular', fontSize: 10, letterSpacing: 1.6, color: NU.legend, textTransform: 'uppercase' }}>
             {left >= 0 ? t('home.summary.remaining') : t('home.summary.over')}
           </Text>
-          <Text style={{ fontFamily: 'Anton_400Regular', fontSize: 46, lineHeight: displayLineHeight(46), color: left >= 0 ? NU.white : NU.warn, marginTop: 10, textTransform: 'uppercase' }}>
+          <Reanimated.Text style={[{ fontFamily: 'Anton_400Regular', fontSize: 46, lineHeight: displayLineHeight(46), marginTop: 10, textTransform: 'uppercase' }, colorStyle]}>
             {Math.round(Math.abs(left))}
-          </Text>
+          </Reanimated.Text>
           <Text style={{ fontFamily: 'JetBrainsMono_400Regular', fontSize: 10, letterSpacing: 1.6, color: NU.legend, marginTop: 10, textTransform: 'uppercase' }}>
             {t('units.kcal')}
           </Text>
           <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 12, color: NU.faint, marginTop: 12 }}>
             {Math.round(totals.kcal)} {t('home.summary.of')} {Math.round(goals.kcal)}
           </Text>
+          </>}
         </NuRing>
       </View>
       <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 18, marginTop: 28 }}>

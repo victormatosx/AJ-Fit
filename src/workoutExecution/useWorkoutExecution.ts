@@ -1,4 +1,8 @@
+import { recordPerfTrace } from '../lib/perf';
+import { workoutJournal, reconcileTerminalWorkoutJournal } from '../services/workoutJournal';
+import { type PendingSet, type SetDraft, setKey } from './localJournal';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { useAuth } from '../state/AuthContext';
 import { errorClass, errorCode, errorReason, logInfo, logWarn } from '../lib/logger';
 import { localDateInTimezone } from '../scheduleEngine/localDate';
@@ -98,6 +102,7 @@ export interface WorkoutExecutionController {
   startError: WorkoutExecutionStartError | null;
   /** A mutation failed and remains queued for the finish-barrier retry. */
   hasUnreconciledMutations: boolean;
+  syncingSets: boolean;
   /**
    * Start instant for the session's UI timer, epoch ms. It uses the persisted
    * `serverTimestamp()` once reconciled; until then it uses one `Date.now()`
@@ -128,13 +133,15 @@ export interface WorkoutExecutionController {
   /**
    * Adopts an already-verified `IN_PROGRESS` execution directly into this
    * hook's state — used by Workout Recovery once the bootstrap check
-   * (`useWorkoutSessionRecovery`) has loaded and validated it. Never writes
-   * to Firestore (the execution and its `current` pointer already exist and
-   * are already consistent) and never renews `startedAt` — this is resume,
+   * (`useWorkoutSessionRecovery`) has loaded and validated it. Replays only
+   * locally accepted pending set writes; never recreates the execution or
+   * its pointer and never renews `startedAt` — this is resume,
    * not restart, so the session timer keeps counting from the original
    * instant.
    */
-  adoptExecution: (execution: PersistedWorkoutExecution) => void;
+  adoptExecution: (execution: PersistedWorkoutExecution) => Promise<PersistedWorkoutExecution>;
+  recoveredDraft: SetDraft | null;
+  reconciliationRevision: number;
   recordSet: (exerciseIndex: number, setIndex: number, weightKg: number | null, actualReps?: number | null) => Promise<void>;
   /** Updates actual values on one persisted COMPLETED set while the execution remains IN_PROGRESS. */
   editCompletedSet: (
@@ -208,11 +215,112 @@ export function useWorkoutExecution(
   const [execution, setExecution] = useState<PersistedWorkoutExecution | null>(null);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<WorkoutExecutionStartError | null>(null);
+  const [syncingSets, setSyncingSets] = useState(false);
   const [hasUnreconciledMutations, setHasUnreconciledMutations] = useState(false);
   const startInFlightRef = useRef<WorkoutStartFlight<WorkoutExecutionStartResult> | null>(null);
   const mutationQueueRef = useRef(new WorkoutMutationQueue());
   const recordSetFlightsRef = useRef(new Map<string, Promise<void>>());
   const editSetFlightsRef = useRef(new Map<string, Promise<EditCompletedSetResult>>());
+  const localFlightsRef = useRef(new Map<string, Promise<void>>());
+  const [recoveredDraft, setRecoveredDraft] = useState<SetDraft | null>(null);
+  const [reconciliationRevision, setReconciliationRevision] = useState(0);
+
+  const executionIdentityRef = useRef<string | null>(null);
+  const disposedExecutionsRef = useRef(new Set<string>());
+  const currentUidRef = useRef(uid);
+  currentUidRef.current = uid;
+  const queueJournalSet = useCallback((owner: string, target: PersistedWorkoutExecution, entry: PendingSet) => {
+    const key = setKey(entry);
+    const queue = mutationQueueRef.current;
+    const identity = `${owner}:${target.executionId}`;
+    const isCurrent = () => currentUidRef.current === owner && executionIdentityRef.current === identity
+      && !disposedExecutionsRef.current.has(identity);
+    const projection = projectSetCompleted(target.exercises, entry.exerciseIndex, entry.setIndex,
+      { weightKg: entry.weightKg, actualReps: entry.actualReps, actualDurationSeconds: null });
+    const acceptedAtMs = Date.now();
+    return beginSetRecordFlight(recordSetFlightsRef.current, `${identity}:${key}`, () => {
+      if (isCurrent()) setSyncingSets(true);
+      const persistence = queue.enqueue(key, async () => {
+        try {
+          const confirmed = await recordSetExecution({ uid: owner, executionId: target.executionId, ...entry });
+          recordPerfTrace('workout_set_remote_confirmed', { durationMs: Date.now() - acceptedAtMs });
+          if (isCurrent() && confirmed) setExecution(current => {
+            if (!current || current.executionId !== target.executionId) return current;
+            const existing = current.exercises.find(e => e.exerciseIndex === entry.exerciseIndex)
+              ?.sets.find(set => set.setIndex === entry.setIndex);
+            if (existing?.weightKg === confirmed.weightKg && existing.actualReps === confirmed.actualReps) return current;
+            return { ...current, exercises: projectSetCompleted(current.exercises, entry.exerciseIndex, entry.setIndex,
+              { weightKg: confirmed.weightKg, actualReps: confirmed.actualReps, actualDurationSeconds: confirmed.actualDurationSeconds }).exercises };
+          });
+        } catch (error) {
+          if (classifySetRecordFailure(error) === 'PERMANENT') {
+            queue.markFailedMutationPermanent(key, error);
+            if (!disposedExecutionsRef.current.has(identity)) {
+              try { await workoutJournal.reject(owner, target.executionId, entry); } catch (storageError) {
+                logWarn('workout_execution', 'set_rejection_checkpoint_failed', { error: storageError });
+              }
+            }
+            if (isCurrent()) {
+              setExecution(current => current?.executionId === target.executionId ? {
+                ...current, exercises: rollbackOptimisticSetCompletion(current.exercises,
+                  entry.exerciseIndex, entry.setIndex, projection.optimistic, projection.previous),
+              } : current);
+              setRecoveredDraft({ ...entry, weightKg: entry.weightKg ?? 0, rest: null });
+              setReconciliationRevision(revision => revision + 1);
+            }
+          }
+          throw error;
+        }
+        // Storage acknowledgement failure remains retryable; a replay preserves confirmed edits.
+        await workoutJournal.acknowledge(owner, target.executionId, entry);
+        publishWorkoutLoadRefresh(owner, target.executionId);
+        if (typeof __DEV__ !== 'undefined' && __DEV__) logInfo('workout_performance', 'set_persist_confirmed', {
+          durationMs: Date.now() - acceptedAtMs,
+        });
+      });
+      return persistence.then(() => {
+        if (isCurrent()) { setSyncingSets(queue.hasPendingMutations()); setHasUnreconciledMutations(queue.hasUnreconciledMutations()); }
+      }).catch(error => {
+        if (isCurrent()) { setSyncingSets(queue.hasPendingMutations()); setHasUnreconciledMutations(true); }
+        logWarn('workout_execution', 'record_set_failed', { error });
+      });
+    });
+  }, []);
+
+  const restoreJournal = useCallback(async (owner: string, target: PersistedWorkoutExecution) => {
+    executionIdentityRef.current = `${owner}:${target.executionId}`;
+    if (target.status !== 'IN_PROGRESS') {
+      setSyncingSets(false);
+      setHasUnreconciledMutations(await reconcileTerminalWorkoutJournal(owner, target));
+      setRecoveredDraft(null);
+      return target;
+    }
+    const journal = await workoutJournal.read(owner, target.executionId);
+    let restored = target;
+    for (const entry of journal.sets) {
+      const canonical = target.exercises.find(e => e.exerciseIndex === entry.exerciseIndex)
+        ?.sets.find(set => set.setIndex === entry.setIndex);
+      if (!canonical) throw new Error('INVALID_SET_COORDINATES');
+      if (canonical.status === 'COMPLETED') {
+        // A previous process may have died after server commit, before local acknowledgement.
+        await workoutJournal.acknowledge(owner, target.executionId, entry);
+      } else if (entry.state === 'pending' && canonical.status === 'PENDING') {
+        restored = { ...restored, exercises: projectSetCompleted(restored.exercises,
+          entry.exerciseIndex, entry.setIndex,
+          { weightKg: entry.weightKg, actualReps: entry.actualReps, actualDurationSeconds: null }).exercises };
+      } else {
+        if (entry.state === 'pending') await workoutJournal.reject(owner, target.executionId, entry);
+        mutationQueueRef.current.markFailedMutationPermanent(setKey(entry), new Error('SET_REJECTED'));
+        setHasUnreconciledMutations(true);
+      }
+    }
+    const firstPending = restored.exercises.flatMap(e => e.sets
+      .filter(set => set.status === 'PENDING')
+      .map(set => ({ exerciseIndex: e.exerciseIndex, setIndex: set.setIndex })))[0];
+    setRecoveredDraft(firstPending
+      ? journal.drafts.find(d => setKey(d) === setKey(firstPending)) ?? null : null);
+    return restored;
+  }, []);
   // Presentation-only start instant for a newly committed execution. It is
   // cleared only when canonical server timestamps arrive (or start fails).
   const pendingStartedAtMsRef = useRef<number | null>(null);
@@ -282,7 +390,9 @@ export function useWorkoutExecution(
     const flight = beginWorkoutStartFlight(startInFlightRef, requestKey, async (): Promise<WorkoutExecutionStartResult> => {
       setStarting(true);
       setStartError(null);
-      mutationQueueRef.current.reset();
+      mutationQueueRef.current = new WorkoutMutationQueue();
+      setSyncingSets(false);
+      setReconciliationRevision(0);
       setHasUnreconciledMutations(false);
       pendingStartedAtMsRef.current = Date.now();
       const startedAtMs = Date.now();
@@ -328,7 +438,10 @@ export function useWorkoutExecution(
             ...preparation,
           },
         });
-        setExecution(result);
+        const restored = await restoreJournal(uid, result);
+        setExecution(restored);
+        const journal = await workoutJournal.read(uid, restored.executionId);
+        for (const entry of journal.sets) if (entry.state === 'pending') void queueJournalSet(uid, result, entry);
         if (result.timestampAuthority === 'SERVER') pendingStartedAtMsRef.current = null;
         if (typeof __DEV__ !== 'undefined' && __DEV__) {
           logInfo('workout_performance', 'execution_ready', {
@@ -362,7 +475,7 @@ export function useWorkoutExecution(
           sessionIndex,
           durationMs: Date.now() - startedAtMs,
         });
-        return { execution: result, error: null };
+        return { execution: restored, error: null };
       } catch (error) {
         logWarn('workout_execution', 'start_failed', {
           error,
@@ -408,7 +521,7 @@ export function useWorkoutExecution(
       return Promise.resolve(unknownError);
     }
     return flight.promise;
-  }, [uid, program]);
+  }, [uid, program, restoreJournal, queueJournalSet]);
 
   const start = useCallback((sessionIndex: number, preparation?: {
     manualSubstitutionContext?: ManualSubstitutionUserContext | null;
@@ -438,83 +551,65 @@ export function useWorkoutExecution(
     return target ? startWithDates(target) : Promise.resolve(unknownError);
   }, [execution?.status, program, startWithDates, starting, timezone, scheduleModeOverride]);
 
-  const adoptExecution = useCallback((next: PersistedWorkoutExecution) => {
-    pendingStartedAtMsRef.current = null;
-    mutationQueueRef.current.reset();
-    setHasUnreconciledMutations(false);
-    setStartError(null);
-    setExecution(next);
-  }, []);
+  const adoptExecution = useCallback(async (next: PersistedWorkoutExecution) => {
+    if (!uid) throw new Error('NO_AUTHENTICATED_USER');
+    setStarting(true);
+    try {
+      pendingStartedAtMsRef.current = null;
+      mutationQueueRef.current = new WorkoutMutationQueue();
+      setSyncingSets(false);
+      setHasUnreconciledMutations(false);
+      const restored = await restoreJournal(uid, next);
+      setStartError(null);
+      setReconciliationRevision(0);
+      setExecution(restored);
+      const journal = await workoutJournal.read(uid, next.executionId);
+      for (const entry of journal.sets) if (entry.state === 'pending') void queueJournalSet(uid, next, entry);
+      return restored;
+    } finally { setStarting(false); }
+  }, [uid, restoreJournal, queueJournalSet]);
 
+  // Resolves at LOCAL durability. Remote confirmation remains in the serialized finish queue.
   const recordSet = useCallback((exerciseIndex: number, setIndex: number, weightKg: number | null, actualReps: number | null = null) => {
-    if (!uid || !execution) return Promise.resolve();
+    if (!uid || !execution || execution.status !== 'IN_PROGRESS'
+      || disposedExecutionsRef.current.has(`${uid}:${execution.executionId}`)) return Promise.reject(new Error('NO_ACTIVE_EXECUTION'));
     const mutationKey = `set:${exerciseIndex}:${setIndex}`;
-    const executionId = execution.executionId;
-
-    return beginSetRecordFlight(recordSetFlightsRef.current, mutationKey, () => {
-      const projection = projectSetCompleted(
-        execution.exercises,
-        exerciseIndex,
-        setIndex,
-        { weightKg, actualReps, actualDurationSeconds: null },
-      );
-      const acceptedAtMs = Date.now();
-
-      // Register the durable mutation first, then project within the same JS
-      // turn. React cannot paint a success that has no corresponding queued
-      // write, and it still never awaits Firestore before painting.
-      const persistence = mutationQueueRef.current.enqueue(mutationKey, async () => {
-        await recordSetExecution({ uid, executionId, exerciseIndex, setIndex, weightKg, actualReps });
-        publishWorkoutLoadRefresh(uid, executionId);
+    return beginSetRecordFlight(localFlightsRef.current, `${uid}:${execution.executionId}:${mutationKey}`, async () => {
+      const entry: PendingSet = { exerciseIndex, setIndex, weightKg, actualReps, state: 'pending' };
+      const startedAt = Date.now();
+      // Validate before accepting a durable operation.
+      projectSetCompleted(execution.exercises, exerciseIndex, setIndex,
+        { weightKg, actualReps, actualDurationSeconds: null });
+      await workoutJournal.accept(uid, execution.executionId, entry);
+      recordPerfTrace('workout_set_local_confirmed', { durationMs: Date.now() - startedAt });
+      if (typeof __DEV__ !== 'undefined' && __DEV__) logInfo('workout_performance', 'set_local_confirmed', {
+        durationMs: Date.now() - startedAt,
       });
+      void queueJournalSet(uid, execution, entry);
       setExecution((current) => {
-        if (!current || current.executionId !== executionId) return current;
-        return {
-          ...current,
-          exercises: projectSetCompleted(
-            current.exercises,
-            exerciseIndex,
-            setIndex,
-            { weightKg, actualReps, actualDurationSeconds: null },
-          ).exercises,
-        };
+        if (!current || current.executionId !== execution.executionId) return current;
+        return { ...current, exercises: projectSetCompleted(current.exercises, exerciseIndex, setIndex,
+          { weightKg, actualReps, actualDurationSeconds: null }).exercises };
       });
-
-      const flight = persistence.then(() => {
-        setHasUnreconciledMutations(mutationQueueRef.current.hasUnreconciledMutations());
-        if (typeof __DEV__ !== 'undefined' && __DEV__) {
-          logInfo('workout_performance', 'set_persist_confirmed', {
-            exerciseIndex,
-            setIndex,
-            durationMs: Date.now() - acceptedAtMs,
-          });
-        }
-      }).catch((error) => {
-        const failureKind = classifySetRecordFailure(error);
-        if (failureKind === 'PERMANENT') {
-          mutationQueueRef.current.markFailedMutationPermanent(mutationKey, error);
-          setExecution((current) => current && current.executionId === executionId ? {
-            ...current,
-            exercises: rollbackOptimisticSetCompletion(
-              current.exercises,
-              exerciseIndex,
-              setIndex,
-              projection.optimistic,
-              projection.previous,
-            ),
-          } : current);
-        }
-        setHasUnreconciledMutations(true);
-        logWarn('workout_execution', 'record_set_failed', {
-          error,
-          exerciseIndex,
-          setIndex,
-          failureKind,
-        });
-      });
-      return flight;
     });
-  }, [uid, execution]);
+  }, [uid, execution, queueJournalSet]);
+
+  const activeExecutionId = execution?.executionId;
+  const activeExecutionStatus = execution?.status;
+  useEffect(() => {
+    if (!uid || !activeExecutionId || activeExecutionStatus !== 'IN_PROGRESS') return;
+    const queue = mutationQueueRef.current;
+    const identity = `${uid}:${activeExecutionId}`;
+    const current = () => executionIdentityRef.current === identity && currentUidRef.current === uid;
+    const listener = AppState.addEventListener('change', state => {
+      if (state !== 'active' || !current()) return;
+      setSyncingSets(queue.hasPendingMutations() || queue.hasUnreconciledMutations());
+      void queue.flush().then(() => { if (current()) setHasUnreconciledMutations(false); })
+        .catch(() => { if (current()) setHasUnreconciledMutations(true); })
+        .finally(() => { if (current()) setSyncingSets(queue.hasPendingMutations()); });
+    });
+    return () => listener.remove();
+  }, [activeExecutionId, activeExecutionStatus, uid]);
 
   const editCompletedSet = useCallback((
     exerciseIndex: number,
@@ -532,7 +627,7 @@ export function useWorkoutExecution(
         // The optimistic projection makes the editor available before the
         // original transaction lands. Wait for that exact write, then retry
         // a transient failure before attempting the edit transaction.
-        await recordSetFlightsRef.current.get(recordMutationKey);
+        await recordSetFlightsRef.current.get(`${uid}:${executionId}:${recordMutationKey}`);
         await mutationQueueRef.current.retryFailedMutation(recordMutationKey);
         let persistedSet: SetExecution | null = null;
         await mutationQueueRef.current.enqueue(editMutationKey, async () => {
@@ -641,6 +736,7 @@ export function useWorkoutExecution(
       const flushStartedAtMs = Date.now();
       logInfo('workout_performance', 'finish_mutation_flush_start', { timestampMs: flushStartedAtMs });
       try {
+        await Promise.all([...localFlightsRef.current.values()]);
         await mutationQueueRef.current.flush();
         setHasUnreconciledMutations(false);
         try {
@@ -661,6 +757,8 @@ export function useWorkoutExecution(
         });
         throw error;
       }
+      const journal = await workoutJournal.read(uid, execution.executionId);
+      if (journal.sets.length) throw new Error('WORKOUT_JOURNAL_UNRECONCILED');
       const result = await finalizeWorkoutSession({
         executionId: execution.executionId,
         ...(progress?.attemptId ? { attemptId: progress.attemptId } : {}),
@@ -688,6 +786,7 @@ export function useWorkoutExecution(
           timestampAuthority: 'LOCAL_UI_PROJECTION',
         };
       });
+      void workoutJournal.clear(uid, execution.executionId).catch(error => logWarn('workout_execution', 'journal_cleanup_failed', { error }));
       logInfo('workout_execution', 'execution_finalization_succeeded', {
         programId: execution.programId,
         executionId: execution.executionId,
@@ -712,8 +811,11 @@ export function useWorkoutExecution(
   const abandon = useCallback(async (): Promise<{ ok: true } | { ok: false; error: unknown }> => {
     if (!uid || !execution) return { ok: false, error: new Error('no_active_execution') };
     try {
+      await Promise.allSettled([...localFlightsRef.current.values()]);
       await abandonWorkoutExecution(uid, execution.executionId);
-      mutationQueueRef.current.reset();
+      disposedExecutionsRef.current.add(`${uid}:${execution.executionId}`);
+      await workoutJournal.clear(uid, execution.executionId);
+      mutationQueueRef.current = new WorkoutMutationQueue();
       setHasUnreconciledMutations(false);
       return { ok: true };
     } catch (error) {
@@ -726,6 +828,8 @@ export function useWorkoutExecution(
     if (!uid) return;
     try {
       await abandonWorkoutExecution(uid, executionId);
+      disposedExecutionsRef.current.add(`${uid}:${executionId}`);
+      await workoutJournal.clear(uid, executionId);
       setStartError(null);
     } catch (error) {
       logWarn('workout_execution', 'abandon_by_id_failed', { error });
@@ -756,7 +860,8 @@ export function useWorkoutExecution(
     : pendingStartedAtMsRef.current;
 
   return {
-    execution, starting, startError, workoutStartedAtMs, hasUnreconciledMutations,
+    execution, starting, startError, workoutStartedAtMs, hasUnreconciledMutations, syncingSets,
+    recoveredDraft, reconciliationRevision,
     start, startAdvanced, adoptExecution, recordSet, editCompletedSet, skipSet, skipExercise, finalize, abandon, abandonExecutionById,
   };
 }

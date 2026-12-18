@@ -30,6 +30,6 @@ describe('Nutrition weekly summary wiring', () => {
 
   it('routes deep weight details to the existing Progress tab', () => {
     const nutritionShell = appShell.slice(appShell.indexOf('<NutritionShell'), appShell.indexOf('/>', appShell.indexOf('<NutritionShell')));
-    expect(nutritionShell).toContain("onOpenProgress={() => setTab('progress')}");
+    expect(nutritionShell).toContain("onOpenProgress={screenActions.openProgress}");
   });
 });

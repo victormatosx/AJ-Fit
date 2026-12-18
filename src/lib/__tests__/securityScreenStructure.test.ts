@@ -96,9 +96,9 @@ describe('SecurityScreen structure', () => {
     expect(settingsSource).toContain('onOpenSecurity?: () => void;');
     expect(settingsSource).toContain('onPress: onOpenSecurity');
     expect(appShellSource).toContain('const [showSecurity, setShowSecurity] = useState(false);');
-    expect(appShellSource).toContain('onOpenSecurity={() => setShowSecurity(true)}');
+    expect(appShellSource).toContain('onOpenSecurity={screenActions.openSecurity}');
     expect(appShellSource).toContain('<SecurityScreen');
-    expect(appShellSource).toContain('onBack={() => setShowSecurity(false)}');
+    expect(appShellSource).toContain('onBack={screenActions.closeSecurity}');
   });
 
   it('moves account deletion out of Security and into the Account settings sub-screen', () => {
@@ -106,7 +106,7 @@ describe('SecurityScreen structure', () => {
     expect(securitySource).not.toContain("t('security.items.deleteAccount')");
     expect(accountSettingsSource).toContain('onOpenDeleteAccount?: () => void;');
     expect(accountSettingsSource).toContain('onPress: onOpenDeleteAccount');
-    expect(appShellSource).toContain('onOpenDeleteAccount={() => setShowDeleteAccount(true)}');
+    expect(appShellSource).toContain('onOpenDeleteAccount={screenActions.openDeleteAccount}');
     expect(appShellSource).toContain('<DeleteAccountScreen');
   });
 

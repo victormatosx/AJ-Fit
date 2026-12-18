@@ -23,7 +23,7 @@ describe('RestSessionProvider ownership and lifecycle', () => {
   it('creates UUIDs through the already-installed Expo Crypto API', () => {
     expect(contextCode).toContain("import { randomUUID } from 'expo-crypto'");
     expect(contextCode).toContain('preferredId ?? randomUUID()');
-    expect(contextCode).toContain('restId: randomUUID()');
+    expect(contextCode).toContain('restId: input.restId ?? randomUUID()');
   });
 
   it('reconciles only on a return to active and removes the AppState listener', () => {
@@ -78,15 +78,17 @@ describe('RestSessionProvider ownership and lifecycle', () => {
 
 describe('WorkoutScreen temporal integration', () => {
   it('keeps a local visual ticker that samples Date.now instead of decrementing', () => {
-    expect(workout).toContain('const tick = () => setRestNow(Date.now())');
-    expect(workout).toContain('computeRemainingSeconds(rest, restNow)');
+    const clocks = readFileSync('src/components/workout/WorkoutClocks.tsx', 'utf8');
+    expect(clocks).toContain('setNow(Date.now())');
+    expect(clocks).toContain('computeRemainingSeconds(rest, now)');
     expect(workout).not.toMatch(/setRestLeft\(\(r\)\s*=>\s*r\s*-\s*1\)/);
   });
 
   it('+15 and skip use the Context domain operations', () => {
     expect(workout).toContain('onAdd15={() => addRestSeconds(15)}');
     expect(workout).toContain('if (cancelRest(rest.restId)) {');
-    expect(workout).toContain('publishNextAction(rest.restId);');
+    expect(workout).toContain('consumedRestIdRef.current = rest.restId;');
+    expect(workout).toContain('publishNextAction(consumedRestIdRef.current)');
   });
 
   it('reconnects a remounted screen to the active rest exercise and set', () => {
@@ -109,7 +111,7 @@ describe('rest persistence boundaries', () => {
 
   it('does not persist from the visual one-second ticker', () => {
     const ticker = workout.slice(
-      workout.indexOf('const tick = () => setRestNow(Date.now())'),
+      workout.indexOf('const tick = () => {'),
       workout.indexOf('const ovr ='),
     );
     expect(ticker).not.toContain('AsyncStorage');

@@ -5,20 +5,26 @@
  * while any mutation remains unreconciled.
  */
 export class WorkoutMutationQueue {
+  private pendingCount = 0;
   private tail: Promise<void> = Promise.resolve();
   private readonly failedKeys = new Map<string, unknown>();
+  private readonly permanentKeys = new Set<string>();
   private readonly failedOperations = new Map<string, () => Promise<void>>();
 
   enqueue(key: string, operation: () => Promise<void>): Promise<void> {
+    this.pendingCount += 1;
+    this.permanentKeys.delete(key);
     const exposed = this.tail.then(operation);
     const settled = exposed.then(
       () => {
+        this.pendingCount -= 1;
         this.failedKeys.delete(key);
         this.failedOperations.delete(key);
       },
       (error) => {
+        this.pendingCount -= 1;
         this.failedKeys.set(key, error);
-        this.failedOperations.set(key, operation);
+        if (!this.permanentKeys.has(key)) this.failedOperations.set(key, operation);
       },
     );
     this.tail = settled;
@@ -43,6 +49,8 @@ export class WorkoutMutationQueue {
     }
   }
 
+  hasPendingMutations(): boolean { return this.pendingCount > 0; }
+
   hasUnreconciledMutations(): boolean {
     return this.failedKeys.size > 0;
   }
@@ -63,6 +71,7 @@ export class WorkoutMutationQueue {
 
   /** Keeps finish blocked but prevents futile automatic retries. */
   markFailedMutationPermanent(key: string, error: unknown): void {
+    this.permanentKeys.add(key);
     this.failedKeys.set(key, error);
     this.failedOperations.delete(key);
   }
@@ -73,12 +82,14 @@ export class WorkoutMutationQueue {
    * finish from silently applying values the user subsequently cancelled.
    */
   discardFailedMutation(key: string): void {
+    this.permanentKeys.delete(key);
     this.failedKeys.delete(key);
     this.failedOperations.delete(key);
   }
 
   reset(): void {
     this.tail = Promise.resolve();
+    this.permanentKeys.clear();
     this.failedKeys.clear();
     this.failedOperations.clear();
   }

@@ -31,10 +31,10 @@ describe('WorkoutScreen — finish-workout crash (ex.sets[setIdx].r of undefined
 
   it('completeSet keeps the final set pending; only advanceAfterRest mutates final progress', () => {
     const completeSetBody = source.slice(
-      source.indexOf('const completeSet = () => {'),
+      source.indexOf('const completeSet = async (acceptedAt: number) => {'),
       source.indexOf('const skipRest = () => {'),
     );
-    const finalEntryBranch = completeSetBody.slice(0, completeSetBody.indexOf('// `0` is a deliberate'));
+    const finalEntryBranch = completeSetBody.slice(0, completeSetBody.indexOf('const nextAction ='));
     expect(finalEntryBranch).toContain('setPending(completedSet)');
     expect(finalEntryBranch).toContain('if (isLastOverall) return;');
     expect(finalEntryBranch).not.toContain('setProgress');
@@ -43,14 +43,14 @@ describe('WorkoutScreen — finish-workout crash (ex.sets[setIdx].r of undefined
 
   it('an empty order either finishes immediately or enters the guarded final-exercise transition before cardio', () => {
     const advanceBody = source.slice(
-      source.indexOf('const advanceAfterRest = ('),
+      source.indexOf('const advanceAfterRest = async ('),
       source.indexOf("useEffect(() => {\n    if (restStatus !== 'expired'"),
     );
     const emptyOrderBranch = advanceBody.slice(advanceBody.indexOf('if (nextOrder.length === 0) {'));
     expect(emptyOrderBranch).toContain('continuesToCardio: true');
     expect(emptyOrderBranch).toContain('setFinished(true)');
 
-    const transitionReturnIdx = source.indexOf('if (exComplete?.continuesToCardio)');
+    const transitionReturnIdx = source.indexOf('if (showCardioFinisher && cardioFinisher)');
     const curRepsIdx = source.indexOf('const curReps = ex.sets[setIdx].r;');
     expect(transitionReturnIdx).toBeGreaterThan(-1);
     expect(transitionReturnIdx).toBeLessThan(curRepsIdx);

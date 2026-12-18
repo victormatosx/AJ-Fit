@@ -1,3 +1,4 @@
+import { useScreenNavigationPerf } from '../../components/navigation/useNavigationPerf';
 import { NU_GENERATION_READY_HOLD_MS } from '../../components/nutrition/nuGenerationMotion';
 import { planSnapshotClientEnabled, registerPlanSnapshotOption, type PlanSnapshotOrigin } from '../../services/nutritionDiaryProtocol';
 import { randomUUID } from 'expo-crypto';
@@ -6,7 +7,8 @@ import { logCatalogMealOption } from '../../services/nutritionCatalogMeal';
 import { NutritionErrorState } from '../../components/nutrition/NutritionStates';
 import { readInitialNutritionRequest, subscribeInitialNutritionRequest, runInitialNutritionRequest, resolveInitialNutritionRequestPresentation, type InitialNutritionRequestState } from '../../services/initialNutritionRequest';
 import { requestInitialNutritionPlanGeneration } from '../../services/nutritionGeneration';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, onSnapshot as navSdkOnSnapshot } from 'firebase/firestore';
+import { instrumentFirestoreSnapshot } from '../../lib/navigationPerfFirestore';
 import { db } from '../../lib/firebase';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Keyboard, Modal } from 'react-native';
@@ -65,6 +67,9 @@ import { NutritionWeeklySummaryScreen } from './NutritionWeeklySummaryScreen';
 import { useScreenFocusEffect } from '../../state/ScreenActivity';
 import { countBucket, trackNutritionEvent } from '../../nutrition/analytics';
 import { buildFoodLogSuggestions, recentFoodLogIds } from '../../nutrition/foodLog/recent';
+
+const onSnapshot = instrumentFirestoreSnapshot('nutrition-shell', 'nutrition', navSdkOnSnapshot);
+
 
 type Route =
   | { name: 'home' } | { name: 'profile'; mode: 'create' | 'edit' } | { name: 'generating' } | { name: 'plan' }
@@ -705,11 +710,22 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
     setHistoryVisible(true);
   };
 
-  if (!uid || !baseLoaded || !profileLoaded || !enrollmentLoaded || !activeJobLoaded || generationEnabled == null) {
+  const initialSourcesReady = Boolean(uid && baseLoaded && profileLoaded && enrollmentLoaded && activeJobLoaded && generationEnabled != null);
+  // Keep this screen's existing data/empty state during background revalidation.
+  // The latch is identity-scoped, not a new cache; source snapshots still win.
+  const canRetainPresentation = initialSourcesReady && !baseError && (!profile || planLoaded);
+  const [presentationOwner, setPresentationOwner] = useState({ uid, ready: false });
+  if (presentationOwner.uid !== uid || (canRetainPresentation && !presentationOwner.ready)) {
+    setPresentationOwner({ uid, ready: canRetainPresentation });
+  }
+  const hasUsablePresentation = Boolean(uid && ((presentationOwner.uid === uid && presentationOwner.ready) || canRetainPresentation));
+  useScreenNavigationPerf('nutrition', hasUsablePresentation ? 'ready' : baseError ? 'error' : 'loading');
+
+  if (!uid || (!hasUsablePresentation && !initialSourcesReady)) {
     return <NutritionHomeScreen state={{ kind: 'loading' }} onCreateCustomFood={() => {}} onCreateRecipe={() => {}} />;
   }
 
-  if (baseError) {
+  if (baseError && !hasUsablePresentation) {
     return (
       <NutritionHomeScreen
         state={{ kind: 'error', onRetry: () => { setBaseLoaded(false); setReloadKey((key) => key + 1); } }}
@@ -751,7 +767,7 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
       />
     );
   } else if (initialPending && !plan && !generationId && !activeJob && !sawGenerationActivityRef.current) {
-    const pending = resolveInitialNutritionRequestPresentation(initialRequest, generationEnabled, Boolean(profile));
+    const pending = resolveInitialNutritionRequestPresentation(initialRequest, generationEnabled === true, Boolean(profile));
     const disabled = pending.kind === 'disabled';
     const failed = pending.kind === 'failed';
     routeContent = <NutritionErrorState
@@ -867,7 +883,7 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
     : !profile
       ? { kind: 'noProfile', onCreateProfile: () => setRoute({ name: 'profile', mode: 'create' }) }
       : !plan
-        ? (!planLoaded
+        ? (!planLoaded && !hasUsablePresentation
           ? { kind: 'loading' }
           : {
             kind: 'noPlan',

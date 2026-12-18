@@ -119,16 +119,19 @@ describe('RestSessionContext live transition wiring', () => {
       workout.indexOf("if (restStatus !== 'expired'"),
       workout.indexOf('const completeSet ='),
     );
-    expect(expirationTransition.indexOf('advanceAfterRest();')).toBeLessThan(
-      expirationTransition.indexOf('publishNextAction(rest.restId);'),
+    expect(expirationTransition.indexOf('consumeExpiration(rest.restId)')).toBeLessThan(
+      expirationTransition.indexOf('consumedRestIdRef.current = rest.restId;'),
     );
+    expect(expirationTransition).toContain('void advanceAfterRest();');
     const skipTransition = workout.slice(
       workout.indexOf('const skipRest ='),
       workout.indexOf('const skipExercise ='),
     );
-    expect(skipTransition.indexOf('advanceAfterRest();')).toBeLessThan(
-      skipTransition.indexOf('publishNextAction(rest.restId);'),
+    expect(skipTransition.indexOf('cancelRest(rest.restId)')).toBeLessThan(
+      skipTransition.indexOf('consumedRestIdRef.current = rest.restId;'),
     );
+    const advance = workout.slice(workout.indexOf('const advanceAfterRest ='), workout.indexOf('const completeSet ='));
+    expect(advance.indexOf('await onSetLogged?.(')).toBeLessThan(advance.indexOf('publishNextAction(consumedRestIdRef.current)'));
   });
 
   it('alerts only an on-time deadline transition, never +15, skip or foreground reconciliation', () => {

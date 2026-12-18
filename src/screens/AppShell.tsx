@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { workoutJournal, flushRecoveredWorkoutJournal } from '../services/workoutJournal';
+import { NAV_PERF_BUILD, navigationPerf } from '../lib/navigationPerf';
+import { useNavigationSelectionPerf, useNavbarNavigationPerf, useNavigationVisibilityPerf, useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, View, Text, Pressable, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
@@ -296,6 +299,7 @@ function AppShellContent({
   setShowPremium: (value: boolean) => void;
   onHomeReady?: () => void;
 }) {
+  useScreenNavigationPerf('shell', 'ready', true);
   const { theme } = useTheme();
   useEffect(() => {
     recordPerfMark('appshell_mount');
@@ -308,6 +312,7 @@ function AppShellContent({
   const { t, i18n } = useTranslation(['workout', 'evolution']);
   const reduceMotion = useReducedMotionPreference();
   const { tab, setTab } = useAppState();
+  useNavigationSelectionPerf(tab);
   const { user, linkedProviders } = useAuth();
   const healthWeightSync = useHealthWeightSync(user?.uid ?? null);
   const healthWorkoutExport = useHealthWorkoutExport(user?.uid ?? null);
@@ -794,8 +799,13 @@ function AppShellContent({
     homeInitialVisualReady,
     onInitialLayoutCommitted,
   } = useHomeInitialVisualReady(homeInitialReadiness.allRequiredDataSettled);
-  const cachedFrequency = homePresentationSnapshot && homePresentationSnapshot.uid === user?.uid
-    ? projectCachedFrequency(homePresentationSnapshot, new Date()) : null;
+  const snapshotToday = homePresentationSnapshot
+    ? localDateInTimezone(new Date(), homePresentationSnapshot.sections.frequency.timezone) : null;
+  const cachedFrequency = useMemo(() => homePresentationSnapshot && homePresentationSnapshot.uid === user?.uid
+    ? projectCachedFrequency(homePresentationSnapshot, new Date()) : null,
+  // snapshotToday invalidates this existing presentation projection at midnight.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [homePresentationSnapshot, user?.uid, snapshotToday]);
   const snapshotPathAvailable = Boolean(cachedFrequency && !homeInitialVisualReady);
   const onSnapshotLayoutCommitted = useCallback(() => {
     if (!snapshotPathAvailable || snapshotLayoutRef.current || snapshotVisualReady) return;
@@ -899,18 +909,20 @@ function AppShellContent({
   // NOT ENROLLED: the published computation, unchanged. A legacy account's
   // resolver still produces the REST_DAY/SESSION_READY shapes this reads, and
   // removing it would silently take the feature away from everyone.
-  const advanceTarget = !schedule.pilotEnrolled && activeProgram && schedule.config
+  const advanceToday = schedule.config ? localDateInTimezone(new Date(), schedule.config.timezone) : null;
+  const advanceTarget = useMemo(() => !schedule.pilotEnrolled && activeProgram && schedule.config
     ? advancedWorkoutTarget({
         scheduleMode: schedule.config?.scheduleMode ?? activeProgram.scheduleMode ?? 'fixed',
         resolution: schedule.resolution,
-        todayLocalDate: localDateInTimezone(new Date(), schedule.config.timezone),
+        todayLocalDate: advanceToday!,
         sessionCount: activeProgram.sessions.length,
         hasIncompatibleExecution: workoutInProgress
           || workoutStartPending
           || execution.starting
           || recovery.state.status !== 'none',
       })
-    : null;
+    : null, [schedule.pilotEnrolled, activeProgram, schedule.config, schedule.resolution, advanceToday,
+      workoutInProgress, workoutStartPending, execution.starting, recovery.state.status]);
   const overlayOpen =
     showAssessment ||
     showSettings ||
@@ -1041,7 +1053,7 @@ function AppShellContent({
       return;
     }
     setStartWorkoutFlow('confirmation');
-  }, [workoutInProgress, workoutStartPending, recoveryModalOpen, schedule.resolution, setTab]);
+  }, [workoutInProgress, workoutStartPending, recoveryModalOpen, schedule.resolution, schedule.missedNotice, setTab]);
 
   /** Separate intent for V1's one-day fixed-schedule exception. */
   const requestAdvanceWorkout = useCallback(() => {
@@ -1054,10 +1066,13 @@ function AppShellContent({
   // TREINO) — starting a workout is still reached through the SAME single
   // entry point (`requestStartWorkout`), just from the hub's own CTA instead
   // of from the tab tap itself.
-  const selectTab = (nextTab: TabId) => {
+  useNavigationVisibilityPerf(overlayOpen || !homeInitialVisualReady, workoutExecutionVisible);
+
+  const selectTab = useCallback((nextTab: TabId) => {
+    if (NAV_PERF_BUILD) navigationPerf.handler(nextTab);
     if (nextTab === 'workout' && workoutInProgress) setWorkoutExecutionVisible(false);
     setTab(nextTab);
-  };
+  }, [setTab, workoutInProgress]);
 
   /**
    * Manual sequence reposition (docs §Escolha manual de treino). The Schedule
@@ -1716,7 +1731,7 @@ function AppShellContent({
       }
       setRecoveredSessionPlan(originalPlan);
       orphanRecoveryInProgressRef.current = recovery.state.untracked === true;
-      execution.adoptExecution(fresh);
+      const restored = await execution.adoptExecution(fresh);
       workoutCompletionRef.current = null;
       workoutHomeSyncRef.current = null;
       setWorkoutCompletionResult(null);
@@ -1727,7 +1742,7 @@ function AppShellContent({
       setWorkoutInProgress(true);
       setWorkoutExecutionVisible(true);
       setTab('workout');
-      beginPersistedWorkoutSession(fresh, fresh.sessionIndex, originalPlan);
+      beginPersistedWorkoutSession(restored, restored.sessionIndex, originalPlan);
       recovery.resolve();
       void widgetSnapshotSync.resyncNow();
     } finally {
@@ -1749,6 +1764,7 @@ function AppShellContent({
       // non-IN_PROGRESS) — it never rewrites/resurrects a finished record,
       // and never touches schedule/lifecycle (docs §11).
       await abandonWorkoutExecution(user.uid, pointer.executionId);
+      void workoutJournal.clear(user.uid, pointer.executionId).catch(error => logWarn('workout_execution', 'journal_cleanup_failed', { error }));
       await recovery.recheck();
       void widgetSnapshotSync.resyncNow();
     } catch (error) {
@@ -1859,6 +1875,8 @@ function AppShellContent({
         let finalized: { ok: true; result: FinalizeWorkoutSessionResult } | { ok: false; error: unknown };
         if (recoveredExecution) {
           try {
+            if (!user) throw new Error('NO_AUTHENTICATED_USER');
+            await flushRecoveredWorkoutJournal(user.uid, recoveredExecution);
             reportCheckpoint('CLIENT_READY');
             finalized = {
               ok: true,
@@ -1916,7 +1934,7 @@ function AppShellContent({
               }),
             });
             if (terminal) {
-              if (appShellMountedRef.current) execution.adoptExecution(terminal);
+              if (appShellMountedRef.current) await execution.adoptExecution(terminal);
               finalized = {
                 ok: true,
                 result: {
@@ -2113,7 +2131,7 @@ function AppShellContent({
         // The modal snapshot may be minutes old. Re-read the exact execution
         // named by the durable pointer immediately before finalization so a
         // retry/other-device completion always converges on server state.
-        const fresh = await loadWorkoutExecution(user.uid, recoveredPointer.executionId);
+        let fresh = await loadWorkoutExecution(user.uid, recoveredPointer.executionId);
         if (!fresh || fresh.status === 'ABANDONED') {
           await recovery.recheck();
           return;
@@ -2164,6 +2182,7 @@ function AppShellContent({
             hasCardioFinisher = presence;
           }
         }
+        if (fresh.status === 'IN_PROGRESS') fresh = await flushRecoveredWorkoutJournal(user.uid, fresh);
         const mode = recoveryFinalizationMode(fresh, hasCardioFinisher);
         const result = await runWorkoutCompletion(true, undefined, mode, fresh);
         if (result !== 'COMPLETED' && result !== 'LIFECYCLE_FOLLOW_UP_FAILED') {
@@ -2184,7 +2203,7 @@ function AppShellContent({
         }
 
         if (terminal && originalPlan) {
-          execution.adoptExecution(terminal);
+          await execution.adoptExecution(terminal);
           setActiveSessionIndex(terminal.sessionIndex);
           setWorkoutInProgress(true);
           setWorkoutExecutionVisible(true);
@@ -2469,6 +2488,49 @@ function AppShellContent({
     setTab('home');
   };
 
+  // Stable setter intents keep unrelated persistent screens out of tab updates.
+  const screenActions = useMemo(() => ({
+    openAssessment: () => setShowAssessment(true),
+    closeAssessment: () => setShowAssessment(false),
+    openSettings: () => setShowSettings(true),
+    closeSettings: () => setShowSettings(false),
+    openSecurity: () => setShowSecurity(true),
+    closeSecurity: () => setShowSecurity(false),
+    openNotificationSettings: () => setShowNotificationSettings(true),
+    closeNotificationSettings: () => setShowNotificationSettings(false),
+    openConnectedApps: () => setShowConnectedApps(true),
+    closeConnectedApps: () => setShowConnectedApps(false),
+    openAccountSettings: () => setShowAccountSettings(true),
+    closeAccountSettings: () => setShowAccountSettings(false),
+    openChangePassword: () => setShowChangePassword(true),
+    closeChangePassword: () => setShowChangePassword(false),
+    openDeleteAccount: () => setShowDeleteAccount(true),
+    closeDeleteAccount: () => setShowDeleteAccount(false),
+    openEditProfile: () => setShowEditProfile(true),
+    closeEditProfile: () => setShowEditProfile(false),
+    openMyPlan: () => setShowMyPlan(true),
+    closeMyPlan: () => setShowMyPlan(false),
+    openSubscriptionCenter: () => setShowSubscriptionCenter(true),
+    closeSubscriptionCenter: () => setShowSubscriptionCenter(false),
+    openEvolutionUnlock: () => setShowEvolutionUnlock(true),
+    closeEvolutionUnlock: () => setShowEvolutionUnlock(false),
+    openProfile: () => setTab('profile'),
+    openProgress: () => setTab('progress'),
+    openAgenda: () => setAgendaEditorOpen(true),
+    closeAgenda: () => setAgendaEditorOpen(false),
+    openHomeCases: () => setSupportRoute({ name: 'cases', origin: 'home' }),
+    openHelp: () => setSupportRoute({ name: 'help' }),
+    closeSupport: () => setSupportRoute(null),
+    supportSuccess: () => setSupportRoute({ name: 'success' }),
+    reportProblem: () => { setLastFormRoute({ type: 'BUG' }); setSupportRoute({ name: 'form', type: 'BUG' }); },
+    sendSuggestion: () => { setLastFormRoute({ type: 'FEEDBACK' }); setSupportRoute({ name: 'form', type: 'FEEDBACK' }); },
+    renewSubscription: () => { setShowSubscriptionCenter(false); setShowPremium(true); },
+    openArticle: (article: HelpArticle) => { setLastArticle(article); setSupportRoute({ name: 'article', article }); },
+    openTicket: (subject: string) => { setLastFormRoute({ type: 'SUPPORT', subject }); setSupportRoute({ name: 'form', type: 'SUPPORT', subject }); },
+    openHelpCases: () => setSupportRoute({ name: 'cases', origin: 'help' }),
+    talkToSupport: () => { setLastFormRoute({ type: 'SUPPORT' }); setSupportRoute({ name: 'form', type: 'SUPPORT' }); },
+  }), [setTab, setShowPremium]);
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
       {/*
@@ -2494,10 +2556,10 @@ function AppShellContent({
         accessibilityElementsHidden={!homeVisible}
         importantForAccessibility={homeVisible ? 'auto' : 'no-hide-descendants'}
       >
-        <PersistentScreen active={tab === 'home'} activeStyle={FULL_BLEED.tab} inactiveMode="materialized">
+        <PersistentScreen traceScreen="home" active={tab === 'home'} activeStyle={FULL_BLEED.tab} inactiveMode="materialized">
           <HomeScreen
             prescription={prescription}
-            loading={prescriptionLoading}
+            loading={prescriptionLoading && prescription.status !== 'SUCCESS'}
             generating={generatingWorkout}
             scheduleResolution={schedule.resolution}
             workoutInProgress={workoutInProgress}
@@ -2507,12 +2569,12 @@ function AppShellContent({
             onStart={requestStartWorkout}
             advanceWorkoutTarget={advanceTarget}
             onAdvanceWorkout={requestAdvanceWorkout}
-            onOpenProfile={() => setTab('profile')}
-            onOpenSupportCases={() => setSupportRoute({ name: 'cases', origin: 'home' })}
+            onOpenProfile={screenActions.openProfile}
+            onOpenSupportCases={screenActions.openHomeCases}
             unreadSupportCasesCount={unreadSupportCases.count}
             evolutionViewModel={homeEvolutionViewModel}
             evolutionDiff={evolution.diff}
-            onOpenEvolution={() => setShowEvolutionUnlock(true)}
+            onOpenEvolution={screenActions.openEvolutionUnlock}
             frequencyWindow={frequencyPresentation.source === 'AUTHORITATIVE' ? frequencyPresentation.value : null}
             weeklyFrequency={activitySnapshot.weeklyFrequency}
             frequencyLoading={frequencyWindow.loading}
@@ -2542,10 +2604,10 @@ function AppShellContent({
             ajMomentsAllowed={ajMomentsAllowed}
           />
         </PersistentScreen>
-        <PersistentScreen active={tab === 'nutrition' && nutritionEnabled === true} activeStyle={FULL_BLEED.tab} inactiveMode="materialized">
+        <PersistentScreen traceScreen="nutrition" active={tab === 'nutrition' && nutritionEnabled === true} activeStyle={FULL_BLEED.tab} inactiveMode="materialized">
           <NutritionShell
             navigationRequest={nutritionNavigationRequest}
-            onOpenProgress={() => setTab('progress')}
+            onOpenProgress={screenActions.openProgress}
           />
         </PersistentScreen>
         <NutritionGenerationDevTools visible={tab === 'nutrition'} />
@@ -2579,6 +2641,9 @@ function AppShellContent({
         {tab === 'workout' && (workoutStartPending || execution.starting || (workoutInProgress && !execution.execution)) && (
           <FullScreenLoading accessibilityLabel={t('preparing.title')} />
         )}
+        {tab === 'workout' && !workoutInProgress && !workoutStartPending && !execution.starting && prescription.status !== 'SUCCESS' && (
+          <FullScreenLoading accessibilityLabel={t('preparing.title')} />
+        )}
         {/* TREINO hub: persistent+materialized like Home/Nutrition above —
             docs/23_navegacao_e_lifecycle.md §15. Previously a bare
             `tab === 'workout' && <TreinoScreen/>`, which remounted (and
@@ -2591,6 +2656,7 @@ function AppShellContent({
             `prescription` already resolves before the user can reach this
             tab from Home. */}
         <PersistentScreen
+          traceScreen="workout"
           active={tab === 'workout' && !workoutStartPending && prescription.status === 'SUCCESS'
             && (!workoutInProgress || !workoutExecutionVisible)}
           activeStyle={FULL_BLEED.tab}
@@ -2606,9 +2672,9 @@ function AppShellContent({
               workoutInProgress={workoutInProgress}
               startPending={workoutStartPending || execution.starting}
               onStart={requestStartWorkout}
-              onOpenAgendaEditor={() => setAgendaEditorOpen(true)}
+              onOpenAgendaEditor={screenActions.openAgenda}
               onReposition={requestReposition}
-              onOpenProfile={() => setTab('profile')}
+              onOpenProfile={screenActions.openProfile}
               pilotEnrolled={schedule.pilotEnrolled}
               evolutionViewModel={evolution.viewModel}
               weekOverview={activitySnapshot.week}
@@ -2646,7 +2712,7 @@ function AppShellContent({
             resolution={schedule.resolution}
             nextSessionIndex={effectiveNextSessionIndex(schedule.resolution)}
             todayLocalDate={localDateInTimezone(new Date(), schedule.config?.timezone ?? deviceTimezone())}
-            onClose={() => setAgendaEditorOpen(false)}
+            onClose={screenActions.closeAgenda}
             onSave={handleSaveAgenda}
             onChangeFrequency={handleChangeFrequency}
           />
@@ -2666,10 +2732,15 @@ function AppShellContent({
           >
             <WorkoutScreen
               sex={sex}
+              key={execution.execution.executionId}
+              navigationPerfActive={tab === 'workout' && workoutExecutionVisible}
               plan={recoveredSessionPlan ?? prescription.plan}
               sessionIndex={activeSessionIndex}
+              recoveredDraft={execution.recoveredDraft}
+              reconciliationRevision={execution.reconciliationRevision}
               execution={execution.execution}
               workoutStartedAtMs={execution.workoutStartedAtMs}
+              syncingSets={execution.syncingSets}
               hasUnreconciledMutations={execution.hasUnreconciledMutations}
               onDone={finishWorkoutSession}
               onRetryCompletion={() => { void retryWorkoutCompletion(); }}
@@ -2747,30 +2818,32 @@ function AppShellContent({
           </View>
         )}
         <PersistentScreen
+          traceScreen="progress"
           active={tab === 'progress'}
           prewarm={prewarmed.PROGRESS}
           activeStyle={FULL_BLEED.tab}
           inactiveMode="materialized"
         >
           <ProgressScreen
-            onOpenAssessment={() => setShowAssessment(true)}
+            onOpenAssessment={screenActions.openAssessment}
             onStartWorkout={requestStartWorkout}
-            onOpenProfile={() => setTab('profile')}
+            onOpenProfile={screenActions.openProfile}
           />
         </PersistentScreen>
         <PersistentScreen
+          traceScreen="profile"
           active={tab === 'profile'}
           prewarm={prewarmed.PROFILE}
           activeStyle={FULL_BLEED.tab}
           inactiveMode="materialized"
         >
           <ProfileScreen
-            onOpenAssessment={() => setShowAssessment(true)}
-            onOpenEditProfile={() => setShowEditProfile(true)}
-            onOpenSettings={() => setShowSettings(true)}
-            onOpenMyPlan={() => setShowMyPlan(true)}
+            onOpenAssessment={screenActions.openAssessment}
+            onOpenEditProfile={screenActions.openEditProfile}
+            onOpenSettings={screenActions.openSettings}
+            onOpenMyPlan={screenActions.openMyPlan}
             evolutionViewModel={evolution.viewModel}
-            onOpenEvolution={() => setShowEvolutionUnlock(true)}
+            onOpenEvolution={screenActions.openEvolutionUnlock}
           />
         </PersistentScreen>
       </View>
@@ -3033,7 +3106,7 @@ function AppShellContent({
         activeStyle={FULL_BLEED.overlayZ40}
         inactiveMode="materialized"
       >
-        <AssessmentScreen onBack={() => setShowAssessment(false)} />
+        <AssessmentScreen onBack={screenActions.closeAssessment} />
       </PersistentScreen>
       <PersistentScreen
         active={showSettings}
@@ -3042,21 +3115,15 @@ function AppShellContent({
         inactiveMode="materialized"
       >
         <SettingsScreen
-          onBack={() => setShowSettings(false)}
-          onOpenEditProfile={() => setShowEditProfile(true)}
-          onOpenSecurity={() => setShowSecurity(true)}
-          onOpenNotifications={() => setShowNotificationSettings(true)}
-          onOpenConnectedApps={() => setShowConnectedApps(true)}
-          onOpenAccount={() => setShowAccountSettings(true)}
-          onOpenHelpCenter={() => setSupportRoute({ name: 'help' })}
-          onReportProblem={() => {
-            setLastFormRoute({ type: 'BUG' });
-            setSupportRoute({ name: 'form', type: 'BUG' });
-          }}
-          onSendSuggestion={() => {
-            setLastFormRoute({ type: 'FEEDBACK' });
-            setSupportRoute({ name: 'form', type: 'FEEDBACK' });
-          }}
+          onBack={screenActions.closeSettings}
+          onOpenEditProfile={screenActions.openEditProfile}
+          onOpenSecurity={screenActions.openSecurity}
+          onOpenNotifications={screenActions.openNotificationSettings}
+          onOpenConnectedApps={screenActions.openConnectedApps}
+          onOpenAccount={screenActions.openAccountSettings}
+          onOpenHelpCenter={screenActions.openHelp}
+          onReportProblem={screenActions.reportProblem}
+          onSendSuggestion={screenActions.sendSuggestion}
         />
       </PersistentScreen>
       {/* NotificationSettingsScreen (docs/23_navegacao_e_lifecycle.md §6):
@@ -3074,13 +3141,13 @@ function AppShellContent({
         activeStyle={FULL_BLEED.overlayZ50}
         inactiveMode="materialized"
       >
-        <NotificationSettingsScreen key={user?.uid ?? 'signed-out'} onBack={() => setShowNotificationSettings(false)} />
+        <NotificationSettingsScreen key={user?.uid ?? 'signed-out'} onBack={screenActions.closeNotificationSettings} />
       </PersistentScreen>
       {showConnectedApps ? (
         <View style={FULL_BLEED.overlayZ50}>
           <ConnectedAppsScreen
             key={user?.uid ?? 'signed-out'}
-            onBack={() => setShowConnectedApps(false)}
+            onBack={screenActions.closeConnectedApps}
             onOpenHealthIntegration={() => setShowHealthIntegration(true)}
           />
         </View>
@@ -3098,9 +3165,9 @@ function AppShellContent({
       {showAccountSettings ? (
         <View style={FULL_BLEED.overlayZ50}>
           <AccountSettingsScreen
-            onBack={() => setShowAccountSettings(false)}
-            onOpenSubscription={() => setShowSubscriptionCenter(true)}
-            onOpenDeleteAccount={() => setShowDeleteAccount(true)}
+            onBack={screenActions.closeAccountSettings}
+            onOpenSubscription={screenActions.openSubscriptionCenter}
+            onOpenDeleteAccount={screenActions.openDeleteAccount}
           />
         </View>
       ) : null}
@@ -3111,8 +3178,8 @@ function AppShellContent({
         inactiveMode="materialized"
       >
         <SecurityScreen
-          onBack={() => setShowSecurity(false)}
-          onOpenChangePassword={canChangePassword ? () => setShowChangePassword(true) : undefined}
+          onBack={screenActions.closeSecurity}
+          onOpenChangePassword={canChangePassword ? screenActions.openChangePassword : undefined}
         />
       </PersistentScreen>
       {/*
@@ -3128,7 +3195,7 @@ function AppShellContent({
         activeStyle={FULL_BLEED.overlayZ60}
         inactiveMode="materialized"
       >
-        <ChangePasswordScreen onBack={() => setShowChangePassword(false)} />
+        <ChangePasswordScreen onBack={screenActions.closeChangePassword} />
       </PersistentScreen>
       {/* DeleteAccountScreen is a direct child of Security. Its shell is
           safe to prewarm because provider/password material exists only
@@ -3139,7 +3206,7 @@ function AppShellContent({
         activeStyle={FULL_BLEED.overlayZ60}
         inactiveMode="materialized"
       >
-        <DeleteAccountScreen onBack={() => setShowDeleteAccount(false)} />
+        <DeleteAccountScreen onBack={screenActions.closeDeleteAccount} />
       </PersistentScreen>
       <PersistentScreen
         active={showEditProfile}
@@ -3147,7 +3214,7 @@ function AppShellContent({
         activeStyle={FULL_BLEED.overlayZ50}
         inactiveMode="materialized"
       >
-        <EditProfileScreen onBack={() => setShowEditProfile(false)} />
+        <EditProfileScreen onBack={screenActions.closeEditProfile} />
       </PersistentScreen>
       {/*
         Meu Plano is a pure VIEW of `prescription`/`schedule` — the exact
@@ -3172,7 +3239,7 @@ function AppShellContent({
           prescription={prescription}
           loading={prescriptionLoading}
           schedule={schedule}
-          onBack={() => setShowMyPlan(false)}
+          onBack={screenActions.closeMyPlan}
           onRetry={() => { void reloadPrescription(); }}
         />
       </PersistentScreen>
@@ -3228,11 +3295,8 @@ function AppShellContent({
         inactiveMode="materialized"
       >
         <SubscriptionCenterScreen
-          onBack={() => setShowSubscriptionCenter(false)}
-          onRenew={() => {
-            setShowSubscriptionCenter(false);
-            setShowPremium(true);
-          }}
+          onBack={screenActions.closeSubscriptionCenter}
+          onRenew={screenActions.renewSubscription}
         />
       </PersistentScreen>
       {showPremium && (
@@ -3265,24 +3329,12 @@ function AppShellContent({
         inactiveMode="materialized"
       >
         <HelpCenterScreen
-          onBack={() => setSupportRoute(null)}
-          onOpenArticle={(article) => {
-            setLastArticle(article);
-            setSupportRoute({ name: 'article', article });
-          }}
-          onOpenReportProblem={() => {
-            setLastFormRoute({ type: 'BUG' });
-            setSupportRoute({ name: 'form', type: 'BUG' });
-          }}
-          onOpenSuggestion={() => {
-            setLastFormRoute({ type: 'FEEDBACK' });
-            setSupportRoute({ name: 'form', type: 'FEEDBACK' });
-          }}
-          onOpenTalkToSupport={() => {
-            setLastFormRoute({ type: 'SUPPORT' });
-            setSupportRoute({ name: 'form', type: 'SUPPORT' });
-          }}
-          onOpenMySupportCases={() => setSupportRoute({ name: 'cases', origin: 'help' })}
+          onBack={screenActions.closeSupport}
+          onOpenArticle={screenActions.openArticle}
+          onOpenReportProblem={screenActions.reportProblem}
+          onOpenSuggestion={screenActions.sendSuggestion}
+          onOpenTalkToSupport={screenActions.talkToSupport}
+          onOpenMySupportCases={screenActions.openHelpCases}
         />
       </PersistentScreen>
       {lastArticle && (
@@ -3293,11 +3345,8 @@ function AppShellContent({
         >
           <HelpArticleScreen
             article={lastArticle}
-            onBack={() => setSupportRoute({ name: 'help' })}
-            onOpenTicket={(subject) => {
-              setLastFormRoute({ type: 'SUPPORT', subject });
-              setSupportRoute({ name: 'form', type: 'SUPPORT', subject });
-            }}
+            onBack={screenActions.openHelp}
+            onOpenTicket={screenActions.openTicket}
           />
         </PersistentScreen>
       )}
@@ -3309,8 +3358,8 @@ function AppShellContent({
         <SupportFormScreen
           type={lastFormRoute.type}
           initialSubject={lastFormRoute.subject}
-          onBack={() => setSupportRoute(null)}
-          onSuccess={() => setSupportRoute({ name: 'success' })}
+          onBack={screenActions.closeSupport}
+          onSuccess={screenActions.supportSuccess}
         />
       </PersistentScreen>
       <PersistentScreen
@@ -3319,7 +3368,7 @@ function AppShellContent({
         activeStyle={FULL_BLEED.overlayZ60}
         inactiveMode="materialized"
       >
-        <SupportSuccessScreen onBack={() => setSupportRoute(null)} />
+        <SupportSuccessScreen onBack={screenActions.closeSupport} />
       </PersistentScreen>
       {supportRoute?.name === 'cases' ? (
         <View style={FULL_BLEED.overlayZ60}>
@@ -3881,10 +3930,11 @@ function WorkoutTabBlockedState({
   );
 }
 
-function TabBar({ tab, setTab, nutritionVisible }: { tab: TabId; setTab: (t: TabId) => void; nutritionVisible: boolean }) {
+const TabBar = memo(function TabBar({ tab, setTab, nutritionVisible }: { tab: TabId; setTab: (t: TabId) => void; nutritionVisible: boolean }) {
   const { theme } = useTheme();
   const { t } = useTranslation('common');
   const { profile } = useAuth();
+  useNavbarNavigationPerf(tab);
   const profilePhotoURL = profile?.profile.photoURL;
   const items: { id: TabId; icon: IconName; labelKey: 'home' | 'workout' | 'progress' | 'profile' | 'nutrition' }[] = [
     { id: 'home', icon: 'home', labelKey: 'home' },
@@ -3912,16 +3962,22 @@ function TabBar({ tab, setTab, nutritionVisible }: { tab: TabId; setTab: (t: Tab
             return (
               <Pressable
                 key={it.id}
+                onTouchStart={NAV_PERF_BUILD ? (event) => navigationPerf.touch(it.id, event.nativeEvent.timestamp) : undefined}
+                onPressIn={NAV_PERF_BUILD ? () => navigationPerf.press('press_in_js', it.id) : undefined}
+                onPressOut={NAV_PERF_BUILD ? () => navigationPerf.press('press_out_js', it.id) : undefined}
                 onPress={() => setTab(it.id)}
-                style={{
+                accessibilityRole="tab"
+                accessibilityLabel={t(`navigation.${it.labelKey}`)}
+                accessibilityState={{ selected: active }}
+                style={({ pressed }) => ({
                   flex: 1,
                   paddingTop: 9,
                   paddingBottom: 7,
                   borderRadius: 12,
                   alignItems: 'center',
                   gap: 4,
-                  backgroundColor: active ? theme.navigation.activeBackground : 'transparent',
-                }}
+                  backgroundColor: active || pressed ? theme.navigation.activeBackground : 'transparent',
+                })}
               >
                 {active && (
                   <View
@@ -3978,4 +4034,4 @@ function TabBar({ tab, setTab, nutritionVisible }: { tab: TabId; setTab: (t: Tab
       </View>
     </SafeAreaView>
   );
-}
+});

@@ -1,8 +1,8 @@
 import {
   doc,
   collection,
-  getDoc,
-  getDocs,
+  getDoc as navSdkGetDoc,
+  getDocs as navSdkGetDocs,
   setDoc,
   updateDoc,
   query,
@@ -14,6 +14,7 @@ import {
   Timestamp,
   deleteField,
 } from 'firebase/firestore';
+import { instrumentFirestoreRead } from '../lib/navigationPerfFirestore';
 import type { User } from 'firebase/auth';
 import { db } from '../lib/firebase';
 import type { Quiz } from '../state/AppState';
@@ -43,6 +44,10 @@ import {
 } from '../lib/registrationEligibility';
 import { updateProfilePresentationCache } from '../lib/profilePresentationCache';
 import { countFirestoreRead } from '../lib/perf';
+
+const getDoc = instrumentFirestoreRead('user-profile', undefined, navSdkGetDoc);
+const getDocs = instrumentFirestoreRead('user-profile', undefined, navSdkGetDocs);
+
 
 /**
  * User repository — the only place that touches `users/{userId}` and its

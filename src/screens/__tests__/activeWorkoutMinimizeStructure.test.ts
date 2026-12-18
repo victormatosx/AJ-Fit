@@ -10,8 +10,8 @@ const headerStatus = readFileSync(
 
 describe('minimized active workout UX', () => {
   it('returns to the workout hub first and continues through its explicit CTA', () => {
-    const selectTabStart = appShell.indexOf('const selectTab = (nextTab: TabId) => {');
-    const selectTabEnd = appShell.indexOf('};', selectTabStart);
+    const selectTabStart = appShell.indexOf('const selectTab = useCallback((nextTab: TabId) => {');
+    const selectTabEnd = appShell.indexOf('}, [setTab, workoutInProgress]);', selectTabStart);
     const selectTab = appShell.slice(selectTabStart, selectTabEnd);
     expect(selectTab).toContain('setWorkoutExecutionVisible(false)');
     expect(selectTab).not.toContain('requestStartWorkout();');

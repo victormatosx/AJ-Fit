@@ -15,12 +15,12 @@ describe('Subscription Center integration', () => {
   it('opens the Subscription Center only from the Account settings sub-screen', () => {
     expect(account).toContain('onPress: onOpenSubscription');
     expect(profile).not.toContain('onOpenSubscription');
-    expect(appShell).toContain('onOpenSubscription={() => setShowSubscriptionCenter(true)}');
+    expect(appShell).toContain('onOpenSubscription={screenActions.openSubscriptionCenter}');
     expect(appShell).toContain('<SubscriptionCenterScreen');
   });
 
   it('reuses the existing Paywall only from the renew action', () => {
-    expect(appShell).toContain('onRenew={() => {');
+    expect(appShell).toContain('onRenew={screenActions.renewSubscription}');
     expect(appShell).toContain('setShowPremium(true)');
     expect(appShell).toContain('<PaywallScreen');
     expect(center).toContain("model.status === 'expired'");

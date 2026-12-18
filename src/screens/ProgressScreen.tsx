@@ -1,3 +1,4 @@
+import { useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -114,6 +115,8 @@ export function ProgressScreen({
     refresh: refreshLoads,
   } = useLoadProgressState();
 
+  useScreenNavigationPerf('progress', error || loadsError || importedWeightsError ? 'error' : loading || loadsLoading || importedWeightsLoading ? 'loading' : 'ready');
+
   // i18next's generated `t` type only accepts its own literal key union —
   // the builder takes a plain string key (same `as unknown as` cast
   // `EvolutionTicker`/`LoadsEvolutionView` already use for this exact
@@ -165,7 +168,7 @@ export function ProgressScreen({
     void refreshAssessments();
     void refreshImportedWeights();
     void refreshLoads();
-  });
+  }, 'progress');
 
   /**
    * The Photo Vault session, opened with this screen and closed with it.

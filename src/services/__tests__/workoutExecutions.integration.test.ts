@@ -576,6 +576,19 @@ describe.skipIf(!enabled)('Workout Execution & History — real Firestore Emulat
     expect(resumed.timestampAuthority).toBe('SERVER');
   });
 
+  it('replays a recovered set idempotently without overwriting a later completed-set edit', async () => {
+    const started = await startOrResumeWorkoutExecution({ uid: UID, program: program(), sessionIndex: 0, scheduledLocalDate: '2026-08-25' });
+    const operation = { uid: UID, executionId: started.executionId, exerciseIndex: 0, setIndex: 0, actualReps: 8, weightKg: 30 };
+    await recordSetExecution(operation);
+    await editCompletedSetExecution({ uid: UID, executionId: started.executionId, exerciseIndex: 0, setIndex: 0,
+      patch: { actualReps: 10, weightKg: 35 } });
+    const replayed = await recordSetExecution(operation);
+    expect(replayed).toMatchObject({ status: 'COMPLETED', actualReps: 10, weightKg: 35 });
+    const fresh = await loadWorkoutExecution(UID, started.executionId);
+    expect(fresh?.exercises[0].sets.filter(set => set.status === 'COMPLETED')).toHaveLength(1);
+    expect(fresh?.exercises[0].sets[0]).toMatchObject({ actualReps: 10, weightKg: 35 });
+  });
+
   it('§81/§82 each set reproduces exactly what was actually done, independent per-set loads — prescription (3x10) untouched', async () => {
     const started = await startOrResumeWorkoutExecution({ uid: UID, program: program(), sessionIndex: 0, scheduledLocalDate: '2026-08-25' });
     await recordSetExecution({ uid: UID, executionId: started.executionId, exerciseIndex: 0, setIndex: 0, actualReps: 10, weightKg: 30 });

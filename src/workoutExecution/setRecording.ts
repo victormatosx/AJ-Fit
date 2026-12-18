@@ -7,6 +7,18 @@ export type CompletedSetValues = Pick<
 
 export type SetRecordFailureKind = 'RETRYABLE' | 'PERMANENT';
 
+/** A replay never overwrites a completed set, including a newer manual edit. */
+export function recordPendingSetOnce(
+  exercises: ExerciseExecution[], exerciseIndex: number, setIndex: number, values: CompletedSetValues,
+): ExerciseExecution[] {
+  const exercise = exercises.find(item => item.exerciseIndex === exerciseIndex);
+  const existing = exercise?.sets.find(item => item.setIndex === setIndex);
+  if (!existing) throw new Error('INVALID_SET_COORDINATES');
+  if (existing.status === 'COMPLETED') return exercises;
+  if (existing.status !== 'PENDING') throw new Error('SET_ALREADY_SETTLED');
+  return projectSetCompleted(exercises, exerciseIndex, setIndex, values).exercises;
+}
+
 const PERMANENT_FIRESTORE_CODES = new Set([
   'permission-denied',
   'invalid-argument',
@@ -20,6 +32,7 @@ const PERMANENT_DOMAIN_ERRORS = new Set([
   'EXECUTION_NOT_FOUND',
   'EXECUTION_NOT_IN_PROGRESS',
   'INVALID_SET_COORDINATES',
+  'SET_ALREADY_SETTLED',
 ]);
 
 function errorCode(error: unknown): string | null {

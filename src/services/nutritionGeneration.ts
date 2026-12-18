@@ -1,13 +1,17 @@
 import { httpsCallable } from 'firebase/functions';
 import {
-  collection, doc, limit, onSnapshot, query, where,
+  collection, doc, limit, onSnapshot as navSdkOnSnapshot, query, where,
   type Timestamp, type Unsubscribe,
 } from 'firebase/firestore';
+import { instrumentFirestoreSnapshot } from '../lib/navigationPerfFirestore';
 import { db } from '../lib/firebase';
 import { functions } from '../lib/firebaseFunctions';
 import type { NutritionGenerationJob } from '../types/nutrition';
 import { randomUUID } from 'expo-crypto';
 import { errorCode, errorReason, logOperationalInfo as logInfo, logWarn } from '../lib/logger';
+
+const onSnapshot = instrumentFirestoreSnapshot('nutrition-generation', 'nutrition', navSdkOnSnapshot);
+
 
 const REQUEST_NUTRITION_PLAN_GENERATION_CALLABLE = 'requestNutritionPlanGeneration';
 

@@ -20,7 +20,9 @@ describe('PersistentScreen mount decision', () => {
   });
 
   it('does not render children before the screen has ever been mounted (lazy mount)', () => {
-    expect(CODE).toContain('if (!mounted) return null');
+    expect(CODE).toContain('if (!shouldMount) return null');
+    expect(CODE).toContain('if (shouldMount && !mounted) setMounted(true)');
+    expect(CODE).not.toContain('useEffect(');
   });
 });
 

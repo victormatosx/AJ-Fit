@@ -3,6 +3,8 @@ import { Animated, Easing, KeyboardAvoidingView, Platform, Pressable, StyleSheet
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import Svg, { Circle } from 'react-native-svg';
+import Reanimated, { cancelAnimation, useAnimatedProps, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { palette } from '../../theme/tokens';
 import { Icon, type IconName } from '../ui/Icon';
 
 /**
@@ -21,6 +23,7 @@ export const NU = {
   blueGlow: 'rgba(11,112,249,0.45)',
   warn: '#ffb454',
   danger: '#ff8a80',
+  yellow: palette.yellow500,
   white: '#ffffff',
   strong: 'rgba(255,255,255,0.88)',
   secondary: 'rgba(255,255,255,0.65)',
@@ -36,6 +39,8 @@ export const NU = {
 export function nuMacroStatusColor(status: 'below' | 'near' | 'above'): string {
   return status === 'above' ? NU.warn : NU.secondary;
 }
+
+const AnimatedRingCircle = Reanimated.createAnimatedComponent(Circle);
 
 /** `aj2-label` — mono section legend, 10px/letter-spacing 1.6, uppercase. */
 export function NuCap({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
@@ -62,6 +67,7 @@ export function NuRing({
   stroke,
   pct,
   color = NU.blueHi,
+  animateColor = false,
   dashed = false,
   faint = false,
   accessibilityLabel,
@@ -69,18 +75,29 @@ export function NuRing({
 }: {
   size: number;
   stroke: number;
-  /** 0-100+. Clamped to [0,100] for the drawn arc; values over 110 switch to the warn color. */
+  /** 0-100+. Arc clamped to [0,100]; default rings use warn above 110. */
   pct: number;
   color?: string;
+  /** Use the supplied calorie color, smoothly transitioning over 300 ms. */
+  animateColor?: boolean;
   dashed?: boolean;
   faint?: boolean;
   accessibilityLabel?: string;
-  children?: React.ReactNode;
+  children?: React.ReactNode | ((colorStyle: ReturnType<typeof useAnimatedStyle<{ color: string }>>) => React.ReactNode);
 }) {
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const shown = useRef(new Animated.Value(0)).current;
   const [dashOffset, setDashOffset] = useState(circumference);
+  const strokeColor = useSharedValue(color);
+  const colorProps = useAnimatedProps(() => ({ stroke: strokeColor.value }));
+  const numberColorStyle = useAnimatedStyle(() => ({ color: strokeColor.value }));
+
+  useEffect(() => {
+    if (!animateColor) return;
+    strokeColor.set(withTiming(color, { duration: 300 }));
+    return () => cancelAnimation(strokeColor);
+  }, [animateColor, color, strokeColor]);
 
   useEffect(() => {
     const clamped = Math.max(0, Math.min(100, pct));
@@ -95,7 +112,10 @@ export function NuRing({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pct, circumference]);
 
-  const resolvedColor = pct > 110 ? NU.warn : color;
+  const resolvedColor = animateColor
+    ? color
+    : pct > 110 ? NU.warn : color;
+  const ArcCircle = animateColor ? AnimatedRingCircle : Circle;
 
   return (
     <View
@@ -115,7 +135,8 @@ export function NuRing({
           strokeDasharray={dashed ? '2 4' : undefined}
         />
         {pct > 0 ? (
-          <Circle
+          <ArcCircle
+            {...(animateColor ? { animatedProps: colorProps } : {})}
             cx={size / 2}
             cy={size / 2}
             r={radius}
@@ -128,7 +149,7 @@ export function NuRing({
           />
         ) : null}
       </Svg>
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>{children}</View>
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>{typeof children === 'function' ? children(numberColorStyle) : children}</View>
     </View>
   );
 }

@@ -19,7 +19,7 @@ const progress = readFileSync(
 describe('workout durable-completion visual contract', () => {
   it('opens the summary directly and removes the former timed finalization barrier', () => {
     expect(workout).not.toContain("import { FullScreenLoading } from '../components/ui/FullScreenLoading'");
-    const finishedBranch = workout.slice(workout.indexOf('if (finished) {'), workout.indexOf('// Completing the last strength exercise'));
+    const finishedBranch = workout.slice(workout.indexOf('if (finished) {'), workout.indexOf('if (showCardioFinisher'));
     expect(finishedBranch).toContain('<WorkoutSummaryScreen');
     expect(finishedBranch).not.toContain('<ExerciseDoneOverlay');
     expect(workout).not.toContain('FINAL_COMPLETION_ANIMATION_MS');

@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
+import { logWarn } from '../../lib/logger';
 import {
   Pressable,
   View,
@@ -13,7 +14,10 @@ import { useTheme, type AppTheme } from '../../theme';
 
 type Props = {
   children: React.ReactNode;
-  onPress?: () => void;
+  onPress?: () => void | Promise<void>;
+  pressFeedback?: boolean;
+  trackPending?: boolean;
+  onPressIn?: () => void;
   ghost?: boolean;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -38,13 +42,35 @@ export function CtaButton({
   children,
   onPress,
   ghost,
-  disabled,
+  pressFeedback,
+  onPressIn,
+  disabled: disabledProp,
+  trackPending,
   style,
   accessibilityState,
   accessibilityLabel,
   accessibilityHint,
   theme: themeOverride,
 }: Props) {
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const disabled = disabledProp || pending;
+  const press = () => {
+    if (!trackPending) { void onPress?.(); return; }
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    const settled = () => { pendingRef.current = false; setPending(false); };
+    try {
+      void Promise.resolve(onPress?.()).then(settled, error => {
+        settled();
+        logWarn('button', 'action_failed', { error });
+      });
+    } catch (error) {
+      settled();
+      throw error;
+    }
+  };
   const { theme: activeTheme } = useTheme();
   const theme = themeOverride ?? activeTheme;
   const a11y = {
@@ -53,6 +79,7 @@ export function CtaButton({
     accessibilityHint,
     accessibilityState: {
       ...accessibilityState,
+      busy: pending || accessibilityState?.busy,
       disabled: Boolean(disabled || accessibilityState?.disabled),
     },
   };
@@ -60,7 +87,7 @@ export function CtaButton({
     return (
       <Pressable
         {...a11y}
-        onPress={onPress}
+        onPress={press}
         disabled={disabled}
         style={[
           {
@@ -99,9 +126,10 @@ export function CtaButton({
   return (
     <Pressable
       {...a11y}
-      onPress={onPress}
+      onPress={press}
+      onPressIn={onPressIn}
       disabled={disabled}
-      style={[{ opacity: disabled ? 0.35 : 1 }, style]}
+      style={({ pressed }) => [{ opacity: disabled ? 0.35 : pressFeedback && pressed ? 0.7 : 1 }, style]}
     >
       <LinearGradient
         colors={theme.gradients.brand}

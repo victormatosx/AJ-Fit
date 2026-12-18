@@ -274,6 +274,7 @@ export function WorkoutSummaryScreen({
   completionConfirmed,
   completionFailed,
   retrying,
+  localPersistenceConflict = false,
   failureCategory,
   onResumeCardioCompletion,
   loadProgressStatus,
@@ -293,6 +294,7 @@ export function WorkoutSummaryScreen({
   completionFailed: boolean;
   /** True only while a NEW attempt (after a prior failure) is still in flight. */
   retrying: boolean;
+  localPersistenceConflict?: boolean;
   /** User-facing bucket for the failure text; `null` while `!completionFailed`. Never a raw Firebase code. */
   failureCategory: WorkoutFinalizationErrorCategory | null;
   /**
@@ -404,6 +406,11 @@ export function WorkoutSummaryScreen({
               <View style={{ width: 172, height: 12, borderRadius: 6, marginTop: spacing[2], backgroundColor: theme.colors.surfaceQuiet }} />
             )}
 
+            {localPersistenceConflict && (
+              <Text accessibilityRole="alert" style={{ color: theme.colors.danger, fontSize: 13, lineHeight: 18, marginBottom: 12 }}>
+                {t('persistence.terminalConflict')}
+              </Text>
+            )}
             <CompletionHero
               data={data}
               committed={committed}

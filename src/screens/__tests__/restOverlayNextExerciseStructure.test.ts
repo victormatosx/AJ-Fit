@@ -40,7 +40,7 @@ function overlayDecision(setIdx: number, remaining: number, resting = true) {
   return { nextExerciseAfterRest, name: expression('nextExerciseName', { ...context, nextExerciseAfterRest }) };
 }
 
-const completeStart = source.indexOf('const completeSet = () => {');
+const completeStart = source.indexOf('const completeSet = async (acceptedAt: number) => {');
 const complete = source.slice(completeStart, source.indexOf('const skipRest = () => {', completeStart));
 const overlayStart = source.indexOf('function RestOverlay({');
 const overlay = source.slice(overlayStart, source.indexOf('function PROverlay({', overlayStart));

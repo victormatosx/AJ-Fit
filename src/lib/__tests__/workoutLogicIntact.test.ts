@@ -20,6 +20,7 @@ const WORKOUT_SRC = readFileSync(
 // be unit-tested directly (no RN import needed) — see
 // `screens/__tests__/workoutScreenPlan.test.ts`. Checked here too, against
 // its new home, so this guard still catches a regression in that logic.
+const CLOCKS = readFileSync('src/components/workout/WorkoutClocks.tsx', 'utf8');
 const WORKOUT_PLAN_SRC = readFileSync(
   resolve(__dirname, '../../screens/workoutScreenPlan.ts'),
   'utf8',
@@ -35,8 +36,8 @@ describe('WorkoutScreen source — session state machine invariants', () => {
       'const [pending, setPending]',
       'const [regWeight, setRegWeight]',
       'const [substitutions, setSubstitutions]',
-      'const [finished, setFinished]',
-      'const [sessionNow, setSessionNow]',
+      'const [finished, updateFinished]',
+      'const [sessionNow]',
     ]) {
       expect(WORKOUT_SRC).toContain(symbol);
     }
@@ -54,40 +55,22 @@ describe('WorkoutScreen source — session state machine invariants', () => {
     }
   });
 
-  it('ticks display time via setSessionNow/setRestNow — never an incrementing counter (background/lock-screen duration bug fix)', () => {
-    // `elapsed` used to be `setElapsed((e) => e + 1)` — a tick counter that
-    // silently stopped advancing whenever RN suspended JS in
-    // background/locked-screen, undercounting real session duration. It is
-    // now derived from wall-clock endpoints — the interval only forces a
-    // re-render. A recovered terminal execution uses its persisted
-    // `finishedAt`, so reopening its summary cannot inflate the duration.
+  it('derives live clocks from absolute endpoints in isolated components', () => {
     expect(WORKOUT_SRC).not.toMatch(/setElapsed\(/);
-    expect(WORKOUT_SRC).toContain('const t = setInterval(() => setSessionNow(Date.now()), 1000);');
-    expect(WORKOUT_SRC).toContain('const sessionEndMs = finished && execution?.finishedAt');
+    expect(WORKOUT_SRC).not.toContain('setSessionNow');
+    expect(WORKOUT_SRC).not.toContain('setRestNow');
+    expect(CLOCKS).toContain('computeWorkoutElapsedSeconds(startedAt ?? now, now)');
+    expect(CLOCKS).toContain('computeRemainingSeconds(rest, now)');
     expect(WORKOUT_SRC).toContain('execution.finishedAt.toMillis()');
-    expect(WORKOUT_SRC).toContain(
-      'const elapsed = computeWorkoutElapsedSeconds(workoutStartedAtMs ?? sessionEndMs, sessionEndMs);',
-    );
-    expect(WORKOUT_SRC).toContain('const tick = () => setRestNow(Date.now())');
-    expect(WORKOUT_SRC).toContain('computeRemainingSeconds(rest, restNow)');
-    expect(WORKOUT_SRC).not.toMatch(/setRestLeft\(\(r\)\s*=>\s*r\s*-\s*1\)/);
   });
 
-  it('the session timer stops once finished — regression: WorkoutDone kept ticking "time" after the session ended', () => {
-    const timerEffect = WORKOUT_SRC.slice(
-      WORKOUT_SRC.indexOf('// Session duration is'),
-      WORKOUT_SRC.indexOf('const ovr = (index: number)'),
-    );
-    expect(timerEffect).toContain('if (finished) return;');
-    expect(timerEffect).toMatch(/}, \[finished\]\);/);
+  it('freezes summary duration and stops the hidden clock', () => {
+    expect(WORKOUT_SRC).toContain('setFrozenFinishMs(Date.now())');
+    expect(WORKOUT_SRC).toContain('active={navigationPerfActive && !finished}');
   });
 
-  it('reconciles the displayed duration immediately on AppState foreground return, without adding a manual background-time offset', () => {
-    const appStateEffect = WORKOUT_SRC.slice(
-      WORKOUT_SRC.indexOf("AppState.addEventListener('change'") - 200,
-      WORKOUT_SRC.indexOf("AppState.addEventListener('change'") + 300,
-    );
-    expect(appStateEffect).toContain("if (next === 'active') setSessionNow(Date.now());");
+  it('reconciles displayed clocks on foreground return', () => {
+    expect(CLOCKS).toContain("if (state === 'active') tick()");
   });
 });
 

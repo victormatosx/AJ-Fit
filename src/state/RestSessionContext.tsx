@@ -40,6 +40,8 @@ import {
 
 type StartRestInput = Readonly<{
   durationSeconds: number;
+  startedAt?: number;
+  restId?: string;
   exerciseId: string;
   /** Already resolved via `resolveSessionDisplayName`. */
   workoutName: string;
@@ -204,9 +206,9 @@ export function RestSessionProvider({ children }: { children: React.ReactNode })
       exerciseId,
       setIndex,
       totalSets,
-      restId: randomUUID(),
+      restId: input.restId ?? randomUUID(),
       workoutSessionId: ensureSessionId(),
-      startedAt: Date.now(),
+      startedAt: input.startedAt ?? Date.now(),
     });
     const next: RestTimerState = { status: 'running', rest };
     publishTimerState(next);

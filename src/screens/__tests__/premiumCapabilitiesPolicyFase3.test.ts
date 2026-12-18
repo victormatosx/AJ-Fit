@@ -71,8 +71,8 @@ describe('FASE 3 — START_WORKOUT boundary', () => {
 
   it('selectTab opens the hub while its CTA preserves the gated resume/start boundary', () => {
     const selectTabBody = appShellCode.slice(
-      appShellCode.indexOf('const selectTab = (nextTab: TabId) => {'),
-      appShellCode.indexOf('};', appShellCode.indexOf('const selectTab = (nextTab: TabId) => {')),
+      appShellCode.indexOf('const selectTab = useCallback((nextTab: TabId) => {'),
+      appShellCode.indexOf('}, [setTab, workoutInProgress]);', appShellCode.indexOf('const selectTab = useCallback((nextTab: TabId) => {')),
     );
     expect(selectTabBody).not.toContain('requestStartWorkout();');
     expect(selectTabBody).toContain('setWorkoutExecutionVisible(false)');

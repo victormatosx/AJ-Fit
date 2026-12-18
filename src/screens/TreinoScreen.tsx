@@ -1,3 +1,4 @@
+import { useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -324,6 +325,8 @@ export function TreinoScreen({
       onPress: () => setDetailWorkout(workout),
     };
   });
+
+  useScreenNavigationPerf('workout', 'ready');
 
   return (
     <ScreenBg>

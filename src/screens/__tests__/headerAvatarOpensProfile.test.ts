@@ -38,8 +38,9 @@ describe('header avatar opens Perfil on every tab', () => {
 
   it('AppShell resolves every one of those intents to the Perfil tab', () => {
     const appShell = readFileSync('src/screens/AppShell.tsx', 'utf8');
+    expect(appShell).toContain("openProfile: () => setTab('profile')");
     // Home, Treino and Evolução.
-    expect(appShell.match(/onOpenProfile=\{\(\) => setTab\('profile'\)\}/g) ?? []).toHaveLength(3);
+    expect(appShell.match(/onOpenProfile=\{screenActions\.openProfile\}/g) ?? []).toHaveLength(3);
   });
 
   it('ProfileAvatar keeps the hit slop the Home header used to add on its own', () => {

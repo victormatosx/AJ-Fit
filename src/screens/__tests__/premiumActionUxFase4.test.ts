@@ -136,7 +136,7 @@ describe('FASE 4 — AppShell wiring reuses the existing on-demand Paywall (no s
       '<PremiumActionProvider onRequestUpgrade={() => setShowPremium(true)}>',
     );
     // Same trigger as the pre-existing renew flow from SubscriptionCenterScreen.
-    expect(appShell).toContain('onRenew={() => {');
+    expect(appShell).toContain('onRenew={screenActions.renewSubscription}');
     expect(appShell).toContain('setShowPremium(true);');
   });
 

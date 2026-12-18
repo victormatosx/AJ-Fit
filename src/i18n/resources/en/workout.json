@@ -58,6 +58,8 @@
     "body": "We're confirming your session. This should only take a moment."
   },
   "persistence": {
+    "terminalConflict": "Some local records could not be synced to this finished workout. The values have been kept on this device.",
+    "syncing": "Saved on this device. Syncing…",
     "pending": "A change hasn't synced yet. Keep the workout open; we'll try again when you finish."
   },
   "sessionRecovery": {

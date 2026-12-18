@@ -1,3 +1,4 @@
+import { useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
 import { useEffect, useRef, useState } from 'react';
 import { Modal, View, Text, ScrollView, Pressable } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -343,6 +344,8 @@ export function HomeScreen({
     day: new Intl.DateTimeFormat(locale, { day: '2-digit' }).format(today),
     month: new Intl.DateTimeFormat(locale, { month: 'short' }).format(today),
   });
+
+  useScreenNavigationPerf('home', snapshotPresentationActive || homeInitialVisualReady ? 'ready' : homeInitialDataSettled ? 'partial' : 'loading');
 
   return (
     <ScreenBg>

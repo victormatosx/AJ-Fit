@@ -1,3 +1,4 @@
+import { navigationPerf } from '../../lib/navigationPerf';
 import { useEffect, useState } from 'react';
 import { schedulePrewarm } from '../../lib/prewarmScheduler';
 import { nextPrewarmRoute, withCompletedRoute } from '../../lib/prewarmQueue';
@@ -21,9 +22,12 @@ export function usePrewarmQueue(): Record<PrewarmRouteId, boolean> {
   useEffect(() => {
     const next = nextPrewarmRoute(PREWARM_ROUTE_IDS, completed);
     if (next === null) return;
-    return schedulePrewarm(() => {
+    navigationPerf.emit({ kind: 'prewarm_scheduled', route: next });
+    const cancel = schedulePrewarm(() => {
+      navigationPerf.emit({ kind: 'prewarm_dispatch', route: next });
       setCompleted((prev) => withCompletedRoute(prev, next));
     });
+    return () => { navigationPerf.emit({ kind: 'prewarm_cancel', route: next }); cancel(); };
     // `completed` drives its own next iteration — each commit re-runs this
     // effect, schedules the next id, and the cycle continues until the
     // queue is exhausted.
