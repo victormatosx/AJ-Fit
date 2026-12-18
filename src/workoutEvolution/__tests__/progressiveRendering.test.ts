@@ -18,13 +18,16 @@ const card = read('src/components/evolution/EvolutionCard.tsx');
  * and `loadReducer.test.ts` (pure functions, real assertions).
  */
 describe('useWorkoutEvolution — provisional SUMMARY_READY commit ordering', () => {
-  it('commits the provisional summary only after lifecycle+pending+decision are known, before the events/notice tail', () => {
-    const promiseAllIndex = hook.indexOf('const [lifecycle, pendingAfter, decision, progressionFull] = await Promise.all(');
+  it('commits the provisional summary only after lifecycle+pending+decision are known, before the notice tail', () => {
+    // `loadEvolutionState` resolves lifecycle, pending, decision AND events in
+    // one pass, so what remains of the "tail" is the activation notice lookup.
+    const loadStateIndex = hook.indexOf('await loadEvolutionState(');
     const provisionalCommitIndex = hook.indexOf('buildProvisionalEvolutionViewModel(');
-    const eventsIndex = hook.indexOf('listWorkoutLifecycleEventsForProgramInstance(');
-    expect(promiseAllIndex).toBeGreaterThan(-1);
-    expect(provisionalCommitIndex).toBeGreaterThan(promiseAllIndex);
-    expect(provisionalCommitIndex).toBeLessThan(eventsIndex);
+    const noticeIndex = hook.indexOf('await loadUnacknowledgedAutoActivationNotice(');
+    expect(loadStateIndex).toBeGreaterThan(-1);
+    expect(noticeIndex).toBeGreaterThan(-1);
+    expect(provisionalCommitIndex).toBeGreaterThan(loadStateIndex);
+    expect(provisionalCommitIndex).toBeLessThan(noticeIndex);
   });
 
   it('gates the provisional commit behind the same isCurrent() race guard as every other commit', () => {

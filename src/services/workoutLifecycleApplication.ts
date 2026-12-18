@@ -57,6 +57,11 @@ import {
 } from '../workoutLifecycle/telemetry';
 import { PrepareStateConflict, originalPrepareError, prepareErrorCategory, prepareErrorIsRetryable } from '../workoutLifecycle/prepareErrors';
 import {
+  ACTIVATION_EVENT_TYPES,
+  EARNED_EVENT_TYPES,
+  classifyPendingForReconcile,
+} from '../workoutLifecycle/reconcilePlan';
+import {
   authorizeWorkoutLifecycleMutation,
   requireWorkoutLifecycleCanonical,
   WORKOUT_LIFECYCLE_AUTHORITY_GRANT_ID,
@@ -141,11 +146,11 @@ async function loadOutstandingEarnedFact(uid: string): Promise<EarnedEvolutionFa
   const stopLocal = startPerfTimer('evolution_prepare.outstanding.local');
   try {
   const activationEvents = events
-    .filter((event) => ['LEVEL_PROMOTED', 'EVOLUTION_ACTIVATED', 'MOTIVATIONAL_RENEWAL_ACTIVATED'].includes(event.type));
+    .filter((event) => ACTIVATION_EVENT_TYPES.has(event.type));
   const activations = new Set(activationEvents
     .map((event) => event.idempotencyKey));
   const earnedCandidates = events
-    .filter((event) => event.type === 'EVOLUTION_EARNED' || event.type === 'MOTIVATIONAL_RENEWAL_OFFERED')
+    .filter((event) => EARNED_EVENT_TYPES.has(event.type))
     .sort((a, b) => timestampMillis(b.occurredAt) - timestampMillis(a.occurredAt));
   const outstandingCandidates = earnedCandidates
     .filter((event) => !activations.has(`activation:${event.idempotencyKey}`));
@@ -1151,7 +1156,10 @@ export async function reconcileWorkoutLifecycle(input: {
       return response;
     }
 
-  if (lifecycle.lifecycle.activeProgramInstanceId === pending.targetProgramInstanceId) {
+  // The same rules the Home uses to prove a reconcile is a no-op
+  // (`reconcileIsNoOp`) — one classifier, so the two can never drift apart.
+  const pendingClass = classifyPendingForReconcile({ lifecycle, pending, now });
+  if (pendingClass.kind === 'ALREADY_ACTIVATED') {
     // Activation already succeeded; only its own cleanup didn't run for some
     // external reason — clear it now (docs §77/§87).
       await authorizeWorkoutLifecycleMutation({
@@ -1169,19 +1177,8 @@ export async function reconcileWorkoutLifecycle(input: {
       return response;
     }
 
-  const currentSnapshotId = lifecycle.programInstance.prescriptionInputSnapshot?.snapshotId
-    ?? `legacy:${lifecycle.programInstance.programInstanceId}`;
-  const pendingIsStale = lifecycle.programInstance.programInstanceId !== pending.sourceProgramInstanceId
-    || lifecycle.cycle.cycleId !== pending.sourceCycleId
-    || (pending.sourcePrescriptionInputSnapshotId != null
-      && pending.sourcePrescriptionInputSnapshotId !== currentSnapshotId);
-    if (pendingIsStale) {
-      const staleReason = lifecycle.programInstance.programInstanceId !== pending.sourceProgramInstanceId
-        ? 'PROGRAM_INSTANCE'
-        : lifecycle.cycle.cycleId !== pending.sourceCycleId
-          ? 'CYCLE'
-          : 'INPUT_SNAPSHOT';
-      logWorkoutLifecycleEvent({ name: 'lifecycle_stale_prepare_rejected', reason: staleReason });
+    if (pendingClass.kind === 'STALE') {
+      logWorkoutLifecycleEvent({ name: 'lifecycle_stale_prepare_rejected', reason: pendingClass.reason });
     // Compare-and-delete: never clear a newer pending that another caller may
     // have installed while this reconciliation was reading.
     await authorizeWorkoutLifecycleMutation({
@@ -1209,14 +1206,7 @@ export async function reconcileWorkoutLifecycle(input: {
       return response;
     }
 
-  const view = toDeferralView({
-    pendingEvolutionId: pending.pendingEvolutionId,
-    status: pending.status,
-    deferralCount: pending.deferralCount,
-    nextPromptAt: pending.nextPromptAt ? pending.nextPromptAt.toDate() : null,
-    autoActivateAt: pending.autoActivateAt ? pending.autoActivateAt.toDate() : null,
-  });
-    if (!isAutoActivationDue(view, now)) {
+    if (pendingClass.kind === 'IDLE') {
       recordPerfMark('evolution_reconcile_not_due');
       const response = { prepared: false, autoActivated: false, staleClearedPendingEvolution: false };
       logWorkoutLifecycleEvent({ name: 'lifecycle_reconcile_completed', trigger, outcome: 'NO_ACTION' });

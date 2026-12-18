@@ -21,18 +21,18 @@ import {
   pendingEvolutionRef,
 } from '../services/workoutLifecycle';
 import { loadActiveWorkoutProgram, loadWorkoutProgramSnapshot } from '../services/workoutPrograms';
-import { evaluateProgressionV2ForUser, evaluateProgressionV2ForUserFull } from '../services/workoutProgressionV2';
+import { evaluateProgressionV2ForUserFull } from '../services/workoutProgressionV2';
 import {
   activatePendingEvolution,
   deferPendingEvolution,
   reconcileWorkoutLifecycle,
 } from '../services/workoutLifecycleApplication';
-import type { ProgressionDecision } from '../progressionEngineV2/types';
 import type { CurrentTrainingLevel, PendingEvolution } from '../workoutLifecycle/types';
 import type { FinalWorkoutPlan } from '../workoutPrescription/types';
 import { computePrescriptionDiff, type PrescriptionDiffSummary } from './diff';
 import { buildEvolutionViewModel, buildProvisionalEvolutionViewModel, type LifecycleContext } from './viewModel';
 import { deriveConsolidatedProgress } from './consolidatedProgress';
+import { loadEvolutionState, type EvolutionLoadDeps } from './loadEvolutionState';
 import { nextViewModelAfterLoad } from './loadReducer';
 import type { EvolutionViewModel, PendingEvolutionSummary } from './types';
 import {
@@ -44,6 +44,20 @@ import {
   acknowledgeAutoActivationNotice,
   loadUnacknowledgedAutoActivationNotice,
 } from './autoActivationNotice';
+
+/**
+ * The real collaborators of `loadEvolutionState`. `loadLifecycle` MUST stay the
+ * deduped read: the progression evaluation reads the same bundle itself, and
+ * the dedupe is what lets the two share ONE round trip.
+ */
+const evolutionLoadDeps: EvolutionLoadDeps = {
+  now: () => new Date(),
+  loadLifecycle: loadWorkoutLifecycleDeduped,
+  loadPending: loadPendingEvolution,
+  evaluateFull: evaluateProgressionV2ForUserFull,
+  listEvents: listWorkoutLifecycleEventsForProgramInstance,
+  reconcile: reconcileWorkoutLifecycle,
+};
 
 function toPendingSummary(pending: PendingEvolution<Timestamp>): PendingEvolutionSummary {
   return {
@@ -187,39 +201,24 @@ export function useWorkoutEvolution(activeProgramInstanceId: string | null = nul
     const isCurrent = () => loadGenerationRef.current === generation &&
       programScopeGenerationRef.current === programScopeGeneration;
     try {
-      let reconciledDecision: ProgressionDecision | null | undefined;
-      let reconciledLifecycle: Awaited<ReturnType<typeof loadWorkoutLifecycleDeduped>> | undefined;
-      if (!options?.skipReconcile) {
-        const reconcileResult = await reconcileWorkoutLifecycle({
-          uid: user.uid,
-          trigger: options?.trigger ?? (hasLoadedOnce.current ? 'RECOVERY' : 'COLD_START'),
-        });
-        reconciledDecision = reconcileResult.progressionDecision;
-        reconciledLifecycle = reconcileResult.lifecycle;
-      }
+      // The Home leaves its loading screen only once this reaches a terminal
+      // state, so the number of SEQUENTIAL round trips here is the cold-start
+      // time. In the steady state — nothing earned, nothing pending, nothing
+      // due, which is where almost every load lands — this is ONE read-only
+      // pass (lifecycle, pending, a single full progression evaluation and the
+      // events, in parallel); the reconcile, which writes nothing there, is
+      // skipped. When the state shows the reconcile has work to do it still
+      // runs FIRST, and the state is read again afterwards. See
+      // `loadEvolutionState`.
+      const evolutionState = await loadEvolutionState(evolutionLoadDeps, {
+        uid: user.uid,
+        trigger: options?.trigger ?? (hasLoadedOnce.current ? 'RECOVERY' : 'COLD_START'),
+        skipReconcile: options?.skipReconcile,
+      });
+      const { lifecycle, pending: pendingAfter, decision, progressionFull, events: instanceEvents } = evolutionState;
       recordPerfMark('evolution_reconcile_ready');
-
-      const [lifecycle, pendingAfter, decision, progressionFull] = await Promise.all([
-        reconciledLifecycle !== undefined
-          ? Promise.resolve(reconciledLifecycle)
-          : loadWorkoutLifecycleDeduped(user.uid),
-        loadPendingEvolution(user.uid),
-        reconciledDecision !== undefined
-          ? Promise.resolve(reconciledDecision)
-          : evaluateProgressionV2ForUser(user.uid),
-        // Home redesign (2026-10-07): the only place that reads
-        // `ProgressionSnapshotV2.activeTime.pausedAt`/`earnedIntermediateCycleCount`
-        // for display. Deliberately a SEPARATE call from `decision` above —
-        // `reconcileWorkoutLifecycle`'s own internal evaluation (inside the
-        // protected prepare/persist chain) never returns the full snapshot,
-        // and this hook must not reach into that chain to get it.
-        // Known cost: this duplicates the reconcile path's read batch on
-        // every load in the common case; avoiding that would require
-        // extending workoutLifecycleApplication.ts's ReconcileResult, which
-        // this plan deliberately does not touch — see Task 6's rationale.
-        evaluateProgressionV2ForUserFull(user.uid),
-      ]);
       recordPerfMark('evolution_lifecycle_pending_progression_ready');
+      recordPerfMark('evolution_events_ready');
       // `ActiveTime.pausedAt` is typed `unknown` at the shared-types level
       // (it is persisted as a Firestore Timestamp elsewhere), but the pure
       // V2 resolver (`computeActiveTimeTrace`) only ever assigns it a
@@ -254,16 +253,14 @@ export function useWorkoutEvolution(activeProgramInstanceId: string | null = nul
       // Progress facts already earned, independent of whether a NEW
       // evolution may be evaluated right now (docs: Home indicators hidden
       // during active workout — root cause + fix audit). `progressionFull`
-      // is its OWN independent read (NOT the same in-flight-deduped call as
-      // `lifecycle` above whenever `!options?.skipReconcile` — in that common
-      // path `lifecycle` comes from `reconcileWorkoutLifecycle`'s own raw
-      // `loadWorkoutLifecycle`, see `workoutLifecycleApplication.ts`). The
-      // two agree on which cycle they describe because `reconcileWorkoutLifecycle`
-      // is fully awaited — including any mutation it makes — BEFORE this
-      // `Promise.all` (and therefore `progressionFull`'s own read) ever
-      // starts; see `deriveConsolidatedProgress`'s doc comment
-      // (`consolidatedProgress.ts`) for exactly what the `cycleNumber` check
-      // inside it does and does not guard against. Computed exactly once
+      // and `lifecycle` come out of the SAME `loadEvolutionState` pass, and the
+      // evaluation reads its lifecycle bundle through the in-flight dedupe, so
+      // both describe one bundle read. Whenever a reconcile ran first, it was
+      // fully awaited — including any mutation it made — BEFORE the state was
+      // read, so the two still agree on which cycle they describe; see
+      // `deriveConsolidatedProgress`'s doc comment (`consolidatedProgress.ts`)
+      // for exactly what the `cycleNumber` check inside it does and does not
+      // guard against. Computed exactly once
       // here and reused, unchanged, by BOTH the provisional and the
       // authoritative view-model builders below — never recompute it a
       // second time for either call.
@@ -284,15 +281,11 @@ export function useWorkoutEvolution(activeProgramInstanceId: string | null = nul
         recordPerfMark('evolution_current_summary_visible');
         visibleProgramInstanceIdRef.current = lifecycle.programInstance.programInstanceId;
       }
-      // Started here (Fase 2 — validated), before events/notice, so it
-      // overlaps with that work instead of running strictly after it; only
-      // ever awaited below, only when `pendingAfter` is truthy.
+      // Started here (Fase 2 — validated), before the notice, so it overlaps
+      // with that work instead of running strictly after it; only ever awaited
+      // below, only when `pendingAfter` is truthy. The events were already read
+      // by `loadEvolutionState`.
       const pendingProgramPromise = pendingAfter ? loadActiveWorkoutProgram(user.uid) : null;
-      const instanceEvents = await listWorkoutLifecycleEventsForProgramInstance(
-        user.uid,
-        lifecycle.programInstance.programInstanceId,
-      );
-      recordPerfMark('evolution_events_ready');
       const autoActivationNotice = await loadUnacknowledgedAutoActivationNotice(user.uid, instanceEvents);
       recordPerfMark('evolution_activation_notice_ready');
       if (isCurrent()) {

@@ -16,9 +16,11 @@ const hook = readFileSync(new URL('../useWorkoutEvolution.ts', import.meta.url),
  */
 describe('useWorkoutEvolution — consolidatedProgress wiring', () => {
   it('derives consolidatedProgress via the pure, already-extracted deriveConsolidatedProgress — no new Firestore read', () => {
-    // Exactly one call site for evaluateProgressionV2ForUserFull: the
-    // existing Promise.all entry. A second call site would mean a NEW read.
-    expect(hook.match(/evaluateProgressionV2ForUserFull\(/g)?.length).toBe(1);
+    // Exactly one wiring of evaluateProgressionV2ForUserFull: the
+    // `evaluateFull` dependency of `loadEvolutionState`, which calls it once
+    // per load. A second wiring (or a direct call) would mean a NEW read.
+    expect(hook.match(/evaluateFull:\s*evaluateProgressionV2ForUserFull/g)?.length).toBe(1);
+    expect(hook.match(/evaluateProgressionV2ForUserFull\(/g)).toBeNull();
     const consolidatedIndex = hook.indexOf('const consolidatedProgress = deriveConsolidatedProgress({');
     expect(consolidatedIndex).toBeGreaterThan(-1);
     const pausedAtIndex = hook.indexOf('const pausedAtLocalDate =');
