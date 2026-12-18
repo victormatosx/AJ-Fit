@@ -1,7 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
-  assertFails,
   assertSucceeds,
   initializeTestEnvironment,
   type RulesTestEnvironment,
@@ -48,8 +47,18 @@ beforeAll(async () => {
 afterAll(async () => testEnv.cleanup());
 beforeEach(async () => testEnv.clearFirestore());
 
-describe('Email/Password verification boundary', () => {
-  it('allows only the minimum unverified provisioning batch and gate reads', async () => {
+/**
+ * A verificação de e-mail foi removida do produto: o app não tem mais tela,
+ * fluxo nem envio de verificação, logo nenhuma conta de e-mail/senha chega a
+ * ter a claim `email_verified`.
+ *
+ * Estes testes fixam a consequência: a claim deixou de influenciar o acesso, e
+ * uma identidade de senha é tratada como qualquer dona da própria conta. O par
+ * verificado/não verificado é mantido de propósito — se alguém reintroduzir a
+ * exigência em `hasVerifiedEmailForPrivateAccess`, o primeiro caso falha.
+ */
+describe('acesso de identidade Email/Senha — independente de email_verified', () => {
+  it('a claim email_verified não influencia o acesso do dono da conta', async () => {
     const db = passwordDb(false);
     const user = doc(db, 'users', UID);
     const questionnaire = doc(db, 'users', UID, 'questionnaires', 'initial');
@@ -60,7 +69,9 @@ describe('Email/Password verification boundary', () => {
     await assertSucceeds(batch.commit());
     await assertSucceeds(getDoc(user));
     await assertSucceeds(getDoc(questionnaire));
-    await assertFails(setDoc(doc(db, 'users', UID, 'questionnaires', 'later'), {
+    // Antes negado por falta de verificação; agora liberado como para
+    // qualquer dono.
+    await assertSucceeds(setDoc(doc(db, 'users', UID, 'questionnaires', 'later'), {
       answers: { goal: 'strength', birthDate: BIRTH_DATE }, version: 1, createdAt: serverTimestamp(),
     }));
   });

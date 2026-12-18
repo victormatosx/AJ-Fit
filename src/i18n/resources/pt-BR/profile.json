@@ -1,4 +1,10 @@
 {
+  "notifications": {
+    "logoutFailed": {
+      "title": "Não foi possível sair",
+      "body": "Tente novamente."
+    }
+  },
   "fallback": {
     "athlete": "Atleta"
   },

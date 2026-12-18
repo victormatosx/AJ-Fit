@@ -66,9 +66,9 @@ describe('a single destinationReady signal, fed by whichever destination is actu
     expect(appSource).toContain('onReady={onDestinationReady}');
   });
 
-  it('auth/emailVerification/onboardingFunnel — and both terminal read-error branches — report ready immediately, no internal gate of their own', () => {
+  it('auth/onboardingFunnel — and both terminal read-error branches — report ready immediately, no internal gate of their own', () => {
     expect(appSource).toMatch(
-      /resolvedScreen === 'auth'[\s\S]{0,40}\|\|[\s\S]{0,40}resolvedScreen === 'emailVerification'[\s\S]{0,40}\|\|[\s\S]{0,40}resolvedScreen === 'onboardingFunnel'/,
+      /resolvedScreen === 'auth'[\s\S]{0,40}\|\|[\s\S]{0,40}resolvedScreen === 'onboardingFunnel'/,
     );
     expect(appSource).toContain('questionnaireReadError');
     expect(appSource).toContain('subscriptionReadError');

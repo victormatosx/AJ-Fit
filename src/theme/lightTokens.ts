@@ -157,6 +157,10 @@ export const lightColors = {
   toastWarningBorder: '#B57917',
   toastErrorBorder: '#C94A3D',
   toastWarning: '#F4B63D',
+  notificationSurface: '#FFFFFF',
+  notificationBorder: '#D8DFE9',
+  notificationBody: '#5B6475',
+  notificationAction: '#101522',
   statusForeground: '#020010',
   statusSuccessText: '#176B38',
   statusSuccessBackground: '#EAF8EF',
@@ -339,6 +343,15 @@ export const lightShadows = {
     shadowColor: '#101522',
     shadowOffset: { width: 0, height: -8 },
     shadowOpacity: 0.16,
+    shadowRadius: 30,
+    elevation: 12,
+  },
+  /** In-app notification. Softer than Dark's: a heavy drop on a light
+   *  background reads as dirt rather than elevation. */
+  notification: {
+    shadowColor: '#0B1220',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.14,
     shadowRadius: 30,
     elevation: 12,
   },

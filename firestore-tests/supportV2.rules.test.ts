@@ -136,8 +136,10 @@ describe('supportCases — owner reads', () => {
     await assertFails(getDoc(doc(anonymous, 'supportCases', CASE_ID)));
   });
 
-  it('denies a password identity whose email is not verified', async () => {
-    await assertFails(getDoc(doc(unverifiedPasswordDbFor(OWNER_UID), 'supportCases', CASE_ID)));
+  // Verificação de e-mail removida do produto — ver `hasVerifiedEmailForPrivateAccess`
+  // em firestore.rules.
+  it('permite uma identidade de senha com e-mail não verificado', async () => {
+    await assertSucceeds(getDoc(doc(unverifiedPasswordDbFor(OWNER_UID), 'supportCases', CASE_ID)));
   });
 
   it('denies the owner once an account deletion lock exists (accountActive)', async () => {

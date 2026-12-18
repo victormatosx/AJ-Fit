@@ -374,14 +374,17 @@ export function HomeScreen({
             {onOpenSupportCases && unreadSupportCasesCount > 0 && (
               <SupportInboxButton unreadCasesCount={unreadSupportCasesCount} onPress={onOpenSupportCases} />
             )}
-            <Pressable onPress={onOpenProfile} hitSlop={8}>
-              <ProfileAvatar
-                displayName={profile?.profile.name || firstName}
-                photoURL={profile?.profile.photoURL}
-                photoVersion={profile?.profile.photoVersion}
-                size={46}
-              />
-            </Pressable>
+            {/* The avatar carries its own press (same as Treino/Dieta/Evolução
+                and `EditProfileScreen`) instead of an outer `Pressable`, so
+                every header avatar in the app opens Perfil and announces
+                itself as a button. */}
+            <ProfileAvatar
+              displayName={profile?.profile.name || firstName}
+              photoURL={profile?.profile.photoURL}
+              photoVersion={profile?.profile.photoVersion}
+              size={46}
+              onPress={onOpenProfile}
+            />
           </View>
 
           {/* Real Training Level/Cycle/progress state from Workout Lifecycle V2 —

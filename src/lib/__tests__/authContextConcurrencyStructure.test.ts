@@ -31,7 +31,7 @@ describe('AuthContext concurrency wiring', () => {
     const logoutStart = authContext.lastIndexOf('logout: () =>');
     const logout = authContext.slice(
       logoutStart,
-      authContext.indexOf('refreshEmailVerification:', logoutStart),
+      authContext.indexOf('refreshProfile:', logoutStart),
     );
     expect(logout).toContain('identityOperationFlight.run(async () =>');
     expect(logout.indexOf('await cleanupRestSessionArtifacts()')).toBeLessThan(
@@ -98,7 +98,7 @@ describe('AuthContext concurrency wiring', () => {
     const logoutStart = authContext.lastIndexOf('logout: () =>');
     const logout = authContext.slice(
       logoutStart,
-      authContext.indexOf('refreshEmailVerification:', logoutStart),
+      authContext.indexOf('refreshProfile:', logoutStart),
     );
     const clearUserStateIndex = logout.indexOf('clearUserState()');
     const firstAwaitIndex = logout.indexOf('await ');

@@ -131,9 +131,11 @@ describe('exercise videos storage — read', () => {
     await assertFails(anonStorage().ref(VERTICAL_PATH).getDownloadURL());
   });
 
-  it('blocks an unverified Email/Password user from reading', async () => {
+  // A verificação de e-mail foi removida do produto — ver
+  // `hasVerifiedEmailForPrivateAccess` em storage.rules.
+  it('permite leitura de usuário Email/Senha não verificado', async () => {
     await seedVideo();
-    await assertFails(passwordStorage(false).ref(VERTICAL_PATH).getDownloadURL());
+    await assertSucceeds(passwordStorage(false).ref(VERTICAL_PATH).getDownloadURL());
   });
 
   it.each(['google.com', 'apple.com'] as const)('preserves social-only %s reads', async (provider) => {
@@ -141,7 +143,7 @@ describe('exercise videos storage — read', () => {
     await assertSucceeds(socialStorage(provider).ref(VERTICAL_PATH).getDownloadURL());
   });
 
-  it('blocks an unverified linked password + social identity', async () => {
+  it('permite identidade vinculada senha + social não verificada', async () => {
     await seedVideo();
     const storage = testEnv.authenticatedContext(UID, {
       email_verified: false,
@@ -150,7 +152,7 @@ describe('exercise videos storage — read', () => {
         sign_in_provider: 'google.com',
       },
     }).storage();
-    await assertFails(storage.ref(VERTICAL_PATH).getDownloadURL());
+    await assertSucceeds(storage.ref(VERTICAL_PATH).getDownloadURL());
   });
 });
 

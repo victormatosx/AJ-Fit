@@ -1,4 +1,10 @@
 {
+  "notifications": {
+    "logoutFailed": {
+      "title": "No se pudo cerrar sesión",
+      "body": "Inténtalo de nuevo."
+    }
+  },
   "fallback": {
     "athlete": "Atleta"
   },

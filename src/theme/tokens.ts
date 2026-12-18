@@ -243,6 +243,15 @@ const semanticDarkColors = {
   toastWarningBorder: 'rgba(245,166,35,0.40)',
   toastErrorBorder: 'rgba(240,86,63,0.40)',
   toastWarning: palette.yellow500,
+  // ── In-app notification (docs/19_design_system.md §8 "Notificação interna") ──
+  // Deliberately opaque and flat: the surface sits over arbitrary screen
+  // content, so a translucent/gradient card would read differently on the
+  // Home poster than on a white sheet. The tone of a notification lives
+  // ONLY in `notificationDot` — never in this background or border.
+  notificationSurface: '#0c0c17',
+  notificationBorder: 'rgba(255,255,255,0.07)',
+  notificationBody: 'rgba(255,255,255,0.5)',
+  notificationAction: 'rgba(255,255,255,0.85)',
   statusForeground: palette.ink950,
   statusSuccessText: palette.green400,
   statusSuccessBackground: 'rgba(34,197,94,0.12)',
@@ -539,6 +548,14 @@ export const shadows = {
     shadowColor: palette.black,
     shadowOffset: { width: 0, height: -8 },
     shadowOpacity: 0.5,
+    shadowRadius: 30,
+    elevation: 12,
+  },
+  /** In-app notification: lifts the card off arbitrary screen content. */
+  notification: {
+    shadowColor: palette.black,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.4,
     shadowRadius: 30,
     elevation: 12,
   },

@@ -75,3 +75,6 @@ perf-runs/
 # Local-only rollback evidence from production deploys (Cloud Functions/
 # Firestore Rules snapshots before/after) — never committed, no secrets.
 .deploy-rollback-evidence/
+
+# Visual brainstorming companion (superpowers)
+.superpowers/

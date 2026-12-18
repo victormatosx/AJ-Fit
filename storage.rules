@@ -36,10 +36,12 @@ service firebase.storage {
              .get('email', []).size() > 0;
     }
 
+    // A verificação de e-mail foi removida do produto — ver a mesma função em
+    // firestore.rules. Sem fluxo de verificação no app, nenhuma conta de
+    // e-mail/senha obtém a claim `email_verified`, e exigi-la aqui bloquearia
+    // todo acesso privado desses usuários.
     function hasVerifiedEmailForPrivateAccess() {
-      return request.auth != null
-        && (!hasPasswordIdentity()
-            || request.auth.token.get('email_verified', false) == true);
+      return request.auth != null;
     }
 
     // Support V2 attachment capabilities are minted by a callable. A user
