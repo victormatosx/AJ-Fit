@@ -1096,7 +1096,9 @@ export function WorkoutScreen({
       if (nextOrder.length === 0) {
         if (cardioFinisher) {
           // The final strength exercise deserves the same completion beat as
-          // every exercise before it. Cardio mounts immediately alongside the banner.
+          // every exercise before it. Cardio stays behind the standalone
+          // full-screen banner (early render below) until its 2 s lifetime
+          // ends; the state is set now so a resume never loses the hand-off.
           setExComplete({
             name: completedName,
             nextName: t('cardioFinisher.title'),
@@ -1532,9 +1534,21 @@ export function WorkoutScreen({
     );
   }
 
+  // Completing the last strength exercise empties `order`. Render its
+  // completion transition as a standalone full-screen state until cardio is
+  // revealed, so the normal exercise body cannot index past the final set.
+  if (exComplete?.continuesToCardio) {
+    return (
+      <ScreenBg>
+        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+          <ExerciseDoneOverlay name={exComplete.name} nextName={exComplete.nextName} />
+        </SafeAreaView>
+      </ScreenBg>
+    );
+  }
+
   if (showCardioFinisher && cardioFinisher) {
     return (
-      <View style={{ flex: 1 }}>
       <CardioScreen
         cardioFinisher={cardioFinisher}
         ownerKey={String(workoutStartedAtMs ?? `${plan.templateId}-${sessionIndex}`)}
@@ -1564,9 +1578,6 @@ export function WorkoutScreen({
             : onCardioCompleted(actualDurationSeconds ?? 0);
         }}
       />
-      {exComplete && <ExerciseDoneOverlay name={exComplete.name} nextName={exComplete.nextName} />}
-      {pr && <PROverlay weight={pr.weight} exName={pr.exName} prev={pr.prev} />}
-      </View>
     );
   }
 
@@ -4393,21 +4404,65 @@ function PROverlay({
   const displayedPrevious = formatWorkoutLoadFromKg(prev, resolvedUnits);
   const displayedDelta = Math.round(workoutLoadFromKg(weight - prev, resolvedUnits) * 10) / 10;
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', top: 88, left: 16, right: 16,
-      borderRadius: 16, padding: 16, backgroundColor: theme.colors.surfaceElevated,
-      borderWidth: 1, borderColor: theme.colors.primaryEmphasis, zIndex: 28, overflow: 'hidden' }}>
+    <View
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: theme.colors.workoutOverlay,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 28,
+        overflow: 'hidden',
+        zIndex: 28,
+      }}
+    >
       <Confetti />
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-        <View style={{ width: 96, height: 96, alignItems: 'center', justifyContent: 'center' }}><PulseRings /><PopBadge><Icon name="trophy" size={30} color={theme.colors.primaryForeground} stroke={2.2} /></PopBadge></View>
-        <View style={{ flex: 1 }}>
-          <Slash>{t('record.new').toUpperCase()}</Slash>
-          <Display size={28}>{displayedWeight} {loadUnit.toUpperCase()}</Display>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
-            {t('record.previousContext', { exName, previous: displayedPrevious, unit: loadUnit })}{' '}
-            {t('record.gain', { delta: displayedDelta, unit: loadUnit })}
-          </Text>
-        </View>
+      <View
+        style={{
+          width: 120,
+          height: 120,
+          marginBottom: 30,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <PulseRings />
+        <PopBadge>
+          <Icon name="trophy" size={46} color={theme.colors.primaryForeground} stroke={2.2} />
+        </PopBadge>
       </View>
+      <Slash style={{ marginBottom: 12 }}>{t('record.new').toUpperCase()}</Slash>
+      <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
+        <Display size={46}>{displayedWeight}</Display>
+        <Text
+          style={{
+            fontFamily: theme.fonts.display,
+            fontSize: 22,
+            color: theme.colors.primaryEmphasis,
+            marginLeft: 6,
+            transform: [{ skewX: '-8deg' }],
+          }}
+        >
+          {loadUnit.toUpperCase()}
+        </Text>
+      </View>
+      <Text
+        style={{
+          marginTop: 14,
+          fontSize: 14,
+          color: theme.colors.textMuted,
+          textAlign: 'center',
+          fontFamily: theme.fonts.ui,
+        }}
+      >
+        {t('record.previousContext', { exName, previous: displayedPrevious, unit: loadUnit })}{' '}
+        <Text style={{ color: theme.colors.primaryEmphasis, fontFamily: theme.fonts.uiBold }}>
+          {t('record.gain', { delta: displayedDelta, unit: loadUnit })}
+        </Text>
+      </Text>
     </View>
   );
 }
@@ -4582,18 +4637,59 @@ function ExerciseDoneOverlay({
   const { theme } = useTheme();
   const { t } = useTranslation('workout');
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', top: 88, left: 16, right: 16,
-      padding: 16, borderRadius: 16, backgroundColor: theme.colors.surfaceElevated,
-      borderWidth: 1, borderColor: theme.colors.primaryBorderSubtle, zIndex: 26 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-        <View style={{ width: 96, height: 96, alignItems: 'center', justifyContent: 'center' }}><PulseRings /><PopBadge><Icon name="check" size={30} color={theme.colors.primaryForeground} stroke={3} /></PopBadge></View>
-        <View style={{ flex: 1 }}>
-          <Slash>{(completedLabel ?? t('exerciseDone.completed')).toUpperCase()}</Slash>
-          <Display size={22}>{name}</Display>
-          <Text style={{ color: theme.colors.primaryEmphasis, fontSize: 12 }}>
-            {t('exerciseDone.nextLabel').toUpperCase()} → {nextName}
-          </Text>
-        </View>
+    <View
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: theme.colors.workoutOverlayStrong,
+        alignItems: 'center',
+        justifyContent: 'center',
+        paddingHorizontal: 28,
+        zIndex: 26,
+      }}
+    >
+      <View
+        style={{
+          width: 120,
+          height: 120,
+          marginBottom: 32,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <PulseRings />
+        <PopBadge>
+          <Icon name="check" size={48} color={theme.colors.primaryForeground} stroke={3} />
+        </PopBadge>
+      </View>
+      <Slash style={{ marginBottom: 12 }}>
+        {(completedLabel ?? t('exerciseDone.completed')).toUpperCase()}
+      </Slash>
+      <Display size={30} style={{ textAlign: 'center' }}>
+        {name}
+      </Display>
+      <View
+        style={{
+          marginTop: 26,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 10,
+          paddingVertical: 12,
+          paddingHorizontal: 18,
+          borderRadius: 14,
+          backgroundColor: theme.colors.controlBackground,
+          borderWidth: 1,
+          borderColor: theme.colors.primaryBorderSubtle,
+        }}
+      >
+        <MonoLabel color={theme.colors.primaryEmphasis}>
+          {t('exerciseDone.nextLabel').toUpperCase()}
+        </MonoLabel>
+        <Icon name="arrow-right" size={15} color={theme.colors.primaryEmphasis} />
+        <Text style={{ fontSize: 15, fontFamily: theme.fonts.uiBold, color: theme.colors.textPrimary }}>{nextName}</Text>
       </View>
     </View>
   );

@@ -11,19 +11,23 @@ describe('WorkoutScreen cardio finisher structure', () => {
     expect(source).toContain('resolveCardioFinisherPresentation');
   });
 
-  it('reveals cardio immediately with a nonblocking completion banner', () => {
+  it('plays the final exercise completion transition before revealing cardio', () => {
     const advanceStart = source.indexOf('const advanceAfterRest = async (');
     const advanceBody = source.slice(advanceStart, source.indexOf('useEffect(() => {', advanceStart));
-    const transitionRender = source.indexOf('{exComplete && <ExerciseDoneOverlay', source.indexOf('if (showCardioFinisher'));
+    // The banner is a standalone full-screen state rendered AHEAD of the
+    // cardio screen, so cardio is only visible once the banner has played.
+    const transitionRender = source.indexOf('if (exComplete?.continuesToCardio)');
     const cardioRender = source.indexOf('if (showCardioFinisher && cardioFinisher)');
 
     expect(advanceBody).toContain("nextName: t('cardioFinisher.title')");
     expect(advanceBody).toContain('continuesToCardio: true');
+    // Progression state is set right away; the banner's 2 s lifetime is owned
+    // by the presentation effect, never by a timer inside the transition.
     expect(advanceBody).not.toContain('setTimeout');
     expect(source).toContain('setTimeout(() => setExComplete(null), 2000)');
     expect(advanceBody).toContain('setShowCardioFinisher(true);');
     expect(transitionRender).toBeGreaterThan(-1);
-    expect(transitionRender).toBeGreaterThan(cardioRender);
+    expect(transitionRender).toBeLessThan(cardioRender);
   });
 
   it('opens the summary immediately and leaves authoritative completion running without an artificial delay', () => {
