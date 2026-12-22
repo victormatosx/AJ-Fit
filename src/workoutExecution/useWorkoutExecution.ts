@@ -227,14 +227,27 @@ export function useWorkoutExecution(
 
   const executionIdentityRef = useRef<string | null>(null);
   const disposedExecutionsRef = useRef(new Set<string>());
+  // Restarting a discarded workout re-uses the abandoned document: same
+  // `executionId`, same journal key. The identity alone therefore cannot tell
+  // the discarded attempt from the new one, so every discard also moves this
+  // counter. A write still in flight from the old attempt compares the value it
+  // started with and turns inert instead of touching the new attempt.
+  const executionAttemptsRef = useRef(new Map<string, number>());
+  const disposeExecution = useCallback((identity: string) => {
+    disposedExecutionsRef.current.add(identity);
+    executionAttemptsRef.current.set(identity, (executionAttemptsRef.current.get(identity) ?? 0) + 1);
+  }, []);
   const currentUidRef = useRef(uid);
   currentUidRef.current = uid;
   const queueJournalSet = useCallback((owner: string, target: PersistedWorkoutExecution, entry: PendingSet) => {
     const key = setKey(entry);
     const queue = mutationQueueRef.current;
     const identity = `${owner}:${target.executionId}`;
+    const attempt = executionAttemptsRef.current.get(identity) ?? 0;
+    const isSameAttempt = () => !disposedExecutionsRef.current.has(identity)
+      && (executionAttemptsRef.current.get(identity) ?? 0) === attempt;
     const isCurrent = () => currentUidRef.current === owner && executionIdentityRef.current === identity
-      && !disposedExecutionsRef.current.has(identity);
+      && isSameAttempt();
     const projection = projectSetCompleted(target.exercises, entry.exerciseIndex, entry.setIndex,
       { weightKg: entry.weightKg, actualReps: entry.actualReps, actualDurationSeconds: null });
     const acceptedAtMs = Date.now();
@@ -255,7 +268,7 @@ export function useWorkoutExecution(
         } catch (error) {
           if (classifySetRecordFailure(error) === 'PERMANENT') {
             queue.markFailedMutationPermanent(key, error);
-            if (!disposedExecutionsRef.current.has(identity)) {
+            if (isSameAttempt()) {
               try { await workoutJournal.reject(owner, target.executionId, entry); } catch (storageError) {
                 logWarn('workout_execution', 'set_rejection_checkpoint_failed', { error: storageError });
               }
@@ -271,6 +284,9 @@ export function useWorkoutExecution(
           }
           throw error;
         }
+        // A write of a discarded attempt has nothing left to acknowledge: its
+        // journal is gone, and the key now belongs to the new attempt's set.
+        if (!isSameAttempt()) return;
         // Storage acknowledgement failure remains retryable; a replay preserves confirmed edits.
         await workoutJournal.acknowledge(owner, target.executionId, entry);
         publishWorkoutLoadRefresh(owner, target.executionId);
@@ -294,6 +310,17 @@ export function useWorkoutExecution(
       setHasUnreconciledMutations(await reconcileTerminalWorkoutJournal(owner, target));
       setRecoveredDraft(null);
       return target;
+    }
+    // This id was discarded earlier in this session and is now running again
+    // (restart after abandon re-uses the document). Whatever the discarded
+    // attempt left in the local journal is thrown away, never replayed or
+    // pre-filled, and the identity accepts sets again. Un-disposing happens
+    // only once the journal is gone, so a failed cleanup is retried on the
+    // next start instead of resurrecting the old values.
+    const identity = `${owner}:${target.executionId}`;
+    if (disposedExecutionsRef.current.has(identity)) {
+      await workoutJournal.clear(owner, target.executionId);
+      disposedExecutionsRef.current.delete(identity);
     }
     const journal = await workoutJournal.read(owner, target.executionId);
     let restored = target;
@@ -813,7 +840,7 @@ export function useWorkoutExecution(
     try {
       await Promise.allSettled([...localFlightsRef.current.values()]);
       await abandonWorkoutExecution(uid, execution.executionId);
-      disposedExecutionsRef.current.add(`${uid}:${execution.executionId}`);
+      disposeExecution(`${uid}:${execution.executionId}`);
       await workoutJournal.clear(uid, execution.executionId);
       mutationQueueRef.current = new WorkoutMutationQueue();
       setHasUnreconciledMutations(false);
@@ -822,20 +849,20 @@ export function useWorkoutExecution(
       logWarn('workout_execution', 'abandon_failed', { error });
       return { ok: false, error };
     }
-  }, [uid, execution]);
+  }, [uid, execution, disposeExecution]);
 
   const abandonExecutionById = useCallback(async (executionId: string) => {
     if (!uid) return;
     try {
       await abandonWorkoutExecution(uid, executionId);
-      disposedExecutionsRef.current.add(`${uid}:${executionId}`);
+      disposeExecution(`${uid}:${executionId}`);
       await workoutJournal.clear(uid, executionId);
       setStartError(null);
     } catch (error) {
       logWarn('workout_execution', 'abandon_by_id_failed', { error });
       throw error;
     }
-  }, [uid]);
+  }, [uid, disposeExecution]);
 
   /**
    * Start instant of the session in wall-clock millis, or `null`.
