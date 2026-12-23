@@ -1541,9 +1541,9 @@ export function WorkoutScreen({
   if (exComplete?.continuesToCardio) {
     return (
       <ScreenBg>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <ExerciseDoneOverlay name={exComplete.name} nextName={exComplete.nextName} />
-        </SafeAreaView>
+        </View>
       </ScreenBg>
     );
   }
