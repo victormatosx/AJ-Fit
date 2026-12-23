@@ -26,6 +26,7 @@ import { WorkoutScreen } from './WorkoutScreen';
 import { ProgressScreen } from './ProgressScreen';
 import { NutritionShell } from './nutrition/NutritionShell';
 import { useNutritionEnabled } from '../nutrition/useNutritionEnabled';
+import { useHomeDiet } from '../hooks/useHomeDiet';
 import { ProfileScreen } from './ProfileScreen';
 import { AssessmentScreen } from './AssessmentScreen';
 import { SettingsScreen } from './SettingsScreen';
@@ -327,6 +328,9 @@ function AppShellContent({
   useEffect(() => {
     if (tab === 'nutrition' && nutritionEnabled === false) setTab('home');
   }, [tab, nutritionEnabled, setTab]);
+  // The Home's "DIETA · HOJE" block: same documents the Dieta tab reads, and
+  // nothing is read while nutrition is off for the account.
+  const homeDiet = useHomeDiet(user?.uid ?? null, nutritionEnabled);
   const {
     prescription,
     loading: prescriptionLoading,
@@ -503,7 +507,7 @@ function AppShellContent({
     : { current: streakFlamePreviewDays, complete: true };
   const { pendingIntent, consumeIntent } = useDeepLinkIntent();
   const [nutritionNavigationRequest, setNutritionNavigationRequest] = useState<{
-    destination: 'plan' | 'diary' | 'weekly';
+    destination: 'plan' | 'diary' | 'weekly' | 'register';
     nonce: number;
   } | null>(null);
   const {
@@ -2583,6 +2587,18 @@ function AppShellContent({
             frequencyCanGoNext={frequencyWindow.canGoNext}
             onFrequencyPrev={frequencyWindow.goPrev}
             onFrequencyNext={frequencyWindow.goNext}
+            dietState={homeDiet.state}
+            onOpenDiet={() => selectTab('nutrition')}
+            onLogMeal={() => {
+              // Straight into the Dieta tab's own register-meal flow, through
+              // the same navigation request deep links and notifications use.
+              setNutritionNavigationRequest((current) => ({
+                destination: 'register',
+                nonce: (current?.nonce ?? 0) + 1,
+              }));
+              selectTab('nutrition');
+            }}
+            onRetryDiet={homeDiet.retry}
             snapshotFrequencyWindow={frequencyPresentation.source === 'CACHE' ? frequencyPresentation.value : null}
             snapshotFrequencyThrough={cachedFrequency ? homePresentationSnapshot?.sections.frequency.throughLocalDate : undefined}
             snapshotPresentationActive={snapshotPresentationActive}

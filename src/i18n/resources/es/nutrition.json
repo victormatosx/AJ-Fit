@@ -50,6 +50,18 @@
         "above": "ALTO"
       }
     },
+    "todayBlock": {
+      "title": "Dieta · Hoy",
+      "viewDiet": "Ver dieta",
+      "nextWithSlot": "Próxima · {{slot}}",
+      "allLogged": "Todas las comidas registradas",
+      "registerExtra": "Registrar comida extra",
+      "macros": {
+        "protein": "Proteína",
+        "carbs": "Carbo",
+        "fat": "Grasa"
+      }
+    },
     "nextMeal": {
       "showAllFoods": "Ver todos los alimentos (+{{count}})",
       "collapseFoods": "Contraer lista",
