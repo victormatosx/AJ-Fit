@@ -1,16 +1,37 @@
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ProviderCredentialError,
   SocialAuthCancelledError,
 } from '../types';
 
-const mocks = vi.hoisted(() => ({
-  configure: vi.fn(),
-  firebaseCredential: vi.fn(),
-  hasPlayServices: vi.fn(),
-  revokeAccess: vi.fn(),
-  signIn: vi.fn(),
-}));
+const mocks = vi.hoisted(() => {
+  const configure = vi.fn();
+  const hasPlayServices = vi.fn();
+  const revokeAccess = vi.fn();
+  const signIn = vi.fn();
+  return {
+    configure,
+    firebaseCredential: vi.fn(),
+    hasPlayServices,
+    revokeAccess,
+    signIn,
+    logWarn: vi.fn(),
+    requireModule: vi.fn(),
+    // The installed library's surface, as the provider consumes it.
+    googleLib: {
+      GoogleSignin: { configure, hasPlayServices, revokeAccess, signIn },
+      isErrorWithCode: (error: unknown) =>
+        typeof error === 'object' && error !== null && 'code' in error,
+      isSuccessResponse: (response: { type?: string }) => response.type === 'success',
+      statusCodes: {
+        SIGN_IN_CANCELLED: 'SIGN_IN_CANCELLED',
+        IN_PROGRESS: 'IN_PROGRESS',
+        PLAY_SERVICES_NOT_AVAILABLE: 'PLAY_SERVICES_NOT_AVAILABLE',
+      },
+    },
+  };
+});
 
 vi.mock('react-native', () => ({
   NativeModules: { RNGoogleSignin: {} },
@@ -25,21 +46,10 @@ vi.mock('../../authConfig', () => ({
   GOOGLE_IOS_CLIENT_ID: 'ios.apps.googleusercontent.com',
   assertGoogleConfig: vi.fn(),
 }));
-vi.mock('@react-native-google-signin/google-signin', () => ({
-  GoogleSignin: {
-    configure: mocks.configure,
-    hasPlayServices: mocks.hasPlayServices,
-    revokeAccess: mocks.revokeAccess,
-    signIn: mocks.signIn,
-  },
-  isErrorWithCode: (error: unknown) =>
-    typeof error === 'object' && error !== null && 'code' in error,
-  isSuccessResponse: (response: { type?: string }) => response.type === 'success',
-  statusCodes: {
-    SIGN_IN_CANCELLED: 'SIGN_IN_CANCELLED',
-    IN_PROGRESS: 'IN_PROGRESS',
-    PLAY_SERVICES_NOT_AVAILABLE: 'PLAY_SERVICES_NOT_AVAILABLE',
-  },
+vi.mock('../../../lib/logger', () => ({ logWarn: mocks.logWarn }));
+// The JS wrapper of the native library is obtained through this one seam.
+vi.mock('../googleSigninModule', () => ({
+  requireGoogleSigninModule: mocks.requireModule,
 }));
 
 import { getGoogleCredential, revokeGoogleAccess } from '../google.native';
@@ -47,6 +57,7 @@ import { getGoogleCredential, revokeGoogleAccess } from '../google.native';
 describe('Google credential acquisition', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.requireModule.mockReturnValue(mocks.googleLib);
     mocks.hasPlayServices.mockResolvedValue(true);
     mocks.firebaseCredential.mockImplementation((idToken) => ({ idToken }));
     mocks.signIn.mockResolvedValue({
@@ -110,6 +121,7 @@ describe('Google credential acquisition', () => {
 describe('revokeGoogleAccess (Fase 3 — account deletion provider revocation)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.requireModule.mockReturnValue(mocks.googleLib);
     mocks.hasPlayServices.mockResolvedValue(true);
     mocks.firebaseCredential.mockImplementation((idToken) => ({ idToken }));
     mocks.signIn.mockResolvedValue({
@@ -161,5 +173,74 @@ describe('revokeGoogleAccess (Fase 3 — account deletion provider revocation)',
   it('never throws — always resolves to a taxonomy value, so a UI never needs a try/catch for this', async () => {
     mocks.revokeAccess.mockRejectedValue({ weird: 'shape', not: 'an Error instance' });
     await expect(revokeGoogleAccess()).resolves.toBe('failed');
+  });
+});
+
+describe('Google availability (the login screen decides "Google indisponível" from this)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.resetModules();
+    // Earlier suites swap this mock; every test here starts from "registered".
+    vi.doMock('react-native', () => ({
+      NativeModules: { RNGoogleSignin: {} },
+      Platform: { OS: 'android' },
+      TurboModuleRegistry: { get: vi.fn(() => ({})) },
+    }));
+    mocks.requireModule.mockReturnValue(mocks.googleLib);
+  });
+
+  it('is available when the native module is registered and its JS wrapper loads', async () => {
+    const fresh = await import('../google.native');
+    await expect(fresh.isGoogleSigninAvailable()).resolves.toBe(true);
+    expect(mocks.logWarn).not.toHaveBeenCalled();
+  });
+
+  it('reports the module as missing from the binary, with the reason logged, and never loads the wrapper', async () => {
+    vi.doMock('react-native', () => ({
+      NativeModules: {},
+      Platform: { OS: 'ios' },
+      TurboModuleRegistry: { get: vi.fn(() => null) },
+    }));
+    const fresh = await import('../google.native');
+    await expect(fresh.isGoogleSigninAvailable()).resolves.toBe(false);
+    expect(mocks.requireModule).not.toHaveBeenCalled();
+    expect(mocks.logWarn).toHaveBeenCalledWith('auth', 'google_signin_unavailable',
+      expect.objectContaining({ reason: 'native_module_missing' }));
+  });
+
+  it('logs WHY the wrapper failed to load, and a failure is never cached: the next check can succeed', async () => {
+    const failure = new Error('could not load module');
+    mocks.requireModule.mockImplementationOnce(() => { throw failure; });
+    const fresh = await import('../google.native');
+
+    await expect(fresh.isGoogleSigninAvailable()).resolves.toBe(false);
+    expect(mocks.logWarn).toHaveBeenCalledWith('auth', 'google_signin_unavailable',
+      expect.objectContaining({ reason: 'module_load_failed', error: failure }));
+
+    await expect(fresh.isGoogleSigninAvailable()).resolves.toBe(true);
+  });
+});
+
+describe('Google module loading never depends on the dev server', () => {
+  // In a dev client the bundle is requested with `lazy=true`, and Expo then
+  // turns every `import()` into a separate chunk fetched from Metro when it
+  // runs. A failed fetch was swallowed into "Google indisponível" on the login
+  // screen. The wrapper is therefore obtained with a synchronous `require`.
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8');
+
+  it('has no dynamic import() of the Google Sign-In package', () => {
+    const provider = read('../google.native.ts');
+    const seam = read('../googleSigninModule.ts');
+    // `typeof import('…')` is a type, erased at build time; only a runtime import() splits a chunk.
+    const runtimeImport = /(?<!typeof\s)import\(\s*['"]@react-native-google-signin/;
+    expect(provider).not.toMatch(runtimeImport);
+    expect(seam).not.toMatch(runtimeImport);
+  });
+
+  it('obtains the wrapper only inside a function (evaluated on first use, never at startup)', () => {
+    const provider = read('../google.native.ts');
+    const seam = read('../googleSigninModule.ts');
+    expect(seam).toMatch(/export function requireGoogleSigninModule\(\)[^{]*\{\s*(?:\/\/[^\n]*\s*)?return require\('@react-native-google-signin\/google-signin'\)/);
+    expect(provider).not.toMatch(/^import .* from '@react-native-google-signin\/google-signin'/m);
   });
 });

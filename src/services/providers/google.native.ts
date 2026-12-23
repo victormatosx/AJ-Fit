@@ -1,6 +1,8 @@
 import { NativeModules, Platform, TurboModuleRegistry } from 'react-native';
 import { GoogleAuthProvider } from 'firebase/auth';
 import { GOOGLE_WEB_CLIENT_ID, GOOGLE_IOS_CLIENT_ID, assertGoogleConfig } from '../authConfig';
+import { logWarn } from '../../lib/logger';
+import { requireGoogleSigninModule, type GoogleSigninModule } from './googleSigninModule';
 import {
   ProviderCredentialError,
   SocialAuthCancelledError,
@@ -8,18 +10,18 @@ import {
 } from './types';
 
 /**
- * The Google Sign-In native module is loaded LAZILY (dynamic import) instead of
- * a top-level static import. Reason: the library calls
+ * The Google Sign-In JS wrapper is loaded LAZILY, on first use, instead of
+ * through a top-level static import. Reason: the library calls
  * `TurboModuleRegistry.getEnforcing('RNGoogleSignin')` during module
  * evaluation, which throws when the native module is absent (Expo Go, or a
  * development build created before the package was added). A static import
  * would crash the whole app at startup; the lazy load defers (and catches)
- * that so Google simply reports itself unavailable instead.
+ * that so Google simply reports itself unavailable instead. See
+ * `googleSigninModule.ts` for why it is a `require` and not an `import()`.
  *
  * The fix for actually USING Google is a fresh dev/EAS build:
  *   npx expo run:ios | run:android   (or `eas build --profile development`).
  */
-type GoogleSigninModule = typeof import('@react-native-google-signin/google-signin');
 
 let cached: GoogleSigninModule | null = null;
 let configured = false;
@@ -41,12 +43,19 @@ function nativeModulePresent(): boolean {
 
 async function loadGoogleSignin(): Promise<GoogleSigninModule | null> {
   if (cached) return cached;
-  if (!nativeModulePresent()) return null; // avoid the getEnforcing crash entirely
+  if (!nativeModulePresent()) {
+    // avoid the getEnforcing crash entirely
+    logWarn('auth', 'google_signin_unavailable', { reason: 'native_module_missing' });
+    return null;
+  }
   try {
-    cached = await import('@react-native-google-signin/google-signin');
+    cached = requireGoogleSigninModule();
     return cached;
-  } catch {
-    return null; // native module not in the binary
+  } catch (error) {
+    // Never cached: the next call tries again. The reason is logged because
+    // this used to surface only as a generic "Google indisponível".
+    logWarn('auth', 'google_signin_unavailable', { reason: 'module_load_failed', error });
+    return null;
   }
 }
 
