@@ -24,6 +24,8 @@ import { PendingEvolutionBanner } from '../components/home/PendingEvolutionBanne
 import type { EvolutionViewModel } from '../workoutEvolution/types';
 import type { PrescriptionDiffSummary } from '../workoutEvolution/diff';
 import { FrequencyHeatmap } from '../components/home/FrequencyHeatmap';
+import { HomeDietSection } from '../components/home/HomeDietSection';
+import type { HomeDietState } from '../nutrition/ui/homeDiet';
 import type { FrequencyWindowViewModel } from '../home/frequencyHeatmap';
 import type { WeeklyFrequency } from '../home/weeklyFrequency';
 import type { InitialSectionStatus } from '../home/homeInitialReadiness';
@@ -71,6 +73,10 @@ export function HomeScreen({
   frequencyCanGoNext,
   onFrequencyPrev,
   onFrequencyNext,
+  dietState,
+  onOpenDiet,
+  onLogMeal,
+  onRetryDiet,
   snapshotFrequencyWindow = null,
   snapshotFrequencyThrough,
   snapshotPresentationActive = false,
@@ -135,6 +141,13 @@ export function HomeScreen({
   frequencyCanGoNext?: boolean;
   onFrequencyPrev?: () => void;
   onFrequencyNext?: () => void;
+  /** "DIETA · HOJE" — the diet block between Treino and Sua frequência. Same data the Dieta tab reads (`useHomeDiet`); omitted/`hidden` renders nothing. */
+  dietState?: HomeDietState;
+  /** "Ver dieta" (and the status call to action): opens the Dieta tab. */
+  onOpenDiet?: () => void;
+  /** The block's "+": opens the Dieta tab's register-meal flow. */
+  onLogMeal?: () => void;
+  onRetryDiet?: () => void;
   snapshotFrequencyWindow?: FrequencyWindowViewModel | null;
   snapshotFrequencyThrough?: string;
   snapshotPresentationActive?: boolean;
@@ -569,6 +582,12 @@ export function HomeScreen({
               </CtaButton>
             )}
           </View>
+
+          {dietState && dietState.kind !== 'hidden' && onOpenDiet && onLogMeal && onRetryDiet ? (
+            <View style={{ paddingHorizontal: 22 }}>
+              <HomeDietSection state={dietState} onOpenDiet={onOpenDiet} onLogMeal={onLogMeal} onRetry={onRetryDiet} />
+            </View>
+          ) : null}
 
           {(frequencyWindow || snapshotFrequencyWindow) && onFrequencyPrev && onFrequencyNext ? (
             <View style={{ marginTop: 28, marginBottom: 8 }}>

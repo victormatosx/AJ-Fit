@@ -58,6 +58,18 @@
         "above": "HIGH"
       }
     },
+    "todayBlock": {
+      "title": "Diet · Today",
+      "viewDiet": "View diet",
+      "nextWithSlot": "Next · {{slot}}",
+      "allLogged": "All meals logged",
+      "registerExtra": "Log an extra meal",
+      "macros": {
+        "protein": "Protein",
+        "carbs": "Carbs",
+        "fat": "Fat"
+      }
+    },
     "nextMeal": {
       "showAllFoods": "Show all foods (+{{count}})",
       "collapseFoods": "Collapse list",

@@ -58,6 +58,18 @@
         "above": "ACIMA"
       }
     },
+    "todayBlock": {
+      "title": "Dieta · Hoje",
+      "viewDiet": "Ver dieta",
+      "nextWithSlot": "Próxima · {{slot}}",
+      "allLogged": "Todas as refeições registradas",
+      "registerExtra": "Registrar refeição extra",
+      "macros": {
+        "protein": "Proteína",
+        "carbs": "Carbo",
+        "fat": "Gordura"
+      }
+    },
     "nextMeal": {
       "showAllFoods": "Ver todos os alimentos (+{{count}})",
       "collapseFoods": "Recolher lista",

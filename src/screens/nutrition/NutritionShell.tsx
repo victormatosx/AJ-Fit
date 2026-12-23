@@ -94,7 +94,7 @@ type Route =
  * 'nutrition'}>`; everything below is local state, not a new router.
  */
 export function NutritionShell({ navigationRequest, onOpenProgress }: {
-  navigationRequest?: { destination: 'plan' | 'diary' | 'weekly'; nonce: number } | null;
+  navigationRequest?: { destination: 'plan' | 'diary' | 'weekly' | 'register'; nonce: number } | null;
   onOpenProgress?: () => void;
 } = {}) {
   const { user } = useAuth();
@@ -284,6 +284,12 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
     }
     if (navigationRequest.destination === 'weekly') {
       setRoute({ name: 'weekly', weekStartLocalDate: startOfLocalWeek() });
+      return;
+    }
+    if (navigationRequest.destination === 'register') {
+      // From the Home's "DIETA · HOJE" "+": the same flow as this tab's floating "+".
+      setRoute({ name: 'home' });
+      setRegisteringMealVisible(true);
       return;
     }
     setDiaryDate(todayLocalDate());
