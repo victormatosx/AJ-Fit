@@ -1,7 +1,9 @@
 import { useEffect, type ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import Animated, { Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
+import Animated, {
+  cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming,
+} from 'react-native-reanimated';
 
 import { Card } from '../ui/Card';
 import { Icon } from '../ui/Icon';
@@ -10,6 +12,7 @@ import { useTheme } from '../../theme';
 import { spacing } from '../../theme/tokens';
 import { exerciseDisplayName } from '../../services/exerciseSubstitutionCandidates';
 import { useUnits } from '../../state/UnitsContext';
+import { useIsScreenActive } from '../../state/ScreenActivity';
 import { formatWorkoutLoadFromKg, workoutLoadUnit } from '../../units/workoutLoadConversions';
 import type { WorkoutSummaryCurrentBest, WorkoutSummaryPersonalRecord } from '../../workoutSummary/buildWorkoutSummaryData';
 import type { WorkoutSummaryLoadProgressStatus } from '../../loadProgress/workoutSummaryRefresh';
@@ -20,7 +23,16 @@ import type { WorkoutSummaryLoadProgressStatus } from '../../loadProgress/workou
 function SkeletonBlock({ width, height }: { width: number | `${number}%`; height: number }) {
   const { theme } = useTheme();
   const opacity = useSharedValue(0.75);
+  // `WorkoutScreen` keeps the workout tab mounted (opacity:0/pointerEvents
+  // none) rather than unmounting when the user leaves it — without this
+  // guard, an infinite `withRepeat(-1)` loop started while a PR was still
+  // loading kept running indefinitely off-screen. Same guard/contract
+  // `NutritionPrimitives.tsx`'s `SkeletonBlock` already uses for the exact
+  // same reason (`docs/audits/visual-integrity-foundation-hardening.md`
+  // §27, Etapa 3).
+  const isActive = useIsScreenActive();
   useEffect(() => {
+    if (!isActive) { cancelAnimation(opacity); opacity.value = 0.75; return; }
     opacity.value = withRepeat(
       withSequence(
         withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.ease) }),
@@ -28,7 +40,8 @@ function SkeletonBlock({ width, height }: { width: number | `${number}%`; height
       ),
       -1,
     );
-  }, [opacity]);
+    return () => cancelAnimation(opacity);
+  }, [opacity, isActive]);
   const animatedStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return (
     <Animated.View

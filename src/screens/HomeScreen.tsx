@@ -1,7 +1,7 @@
 import { useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
 import { useEffect, useRef, useState } from 'react';
 import { Modal, View, Text, ScrollView, Pressable } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { Display, MonoLabel } from '../components/ui/Display';
@@ -152,6 +152,17 @@ export function HomeScreen({
   ajMomentsAllowed?: boolean;
 }) {
   const { theme } = useTheme();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`. Home is active "from the very
+  // first render" of `AppShell` (`AppShell.tsx`'s own comment) — no
+  // `prewarm` buffer, no invisible-but-laid-out phase — so this screen's
+  // very first mount is ALWAYS the user's very first visible frame of the
+  // whole app, on every cold start. Confirmed as the same mechanism
+  // already fixed for `TreinoScreen.tsx`/Nutrition's route screens
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.2).
+  const insets = useSafeAreaInsets();
   const scrollRef = useRef<ScrollView>(null);
   useEffect(() => {
     if (!ringCelebrationRequest) return;
@@ -349,13 +360,13 @@ export function HomeScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <ScrollView ref={scrollRef} contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
           {/* greeting */}
           <View
             style={{
               paddingHorizontal: 22, // matches HomeEvoTicker's own hardcoded gutter below, and Treino's/Dieta's header
-              paddingTop: 50 - 10, // screen padding target is 50 total; SafeAreaView already contributes top inset
+              paddingTop: 50 - 10, // screen padding target is 50 total; the wrapping View's paddingTop: insets.top already contributes the safe-area portion
               paddingBottom: 12,
               flexDirection: 'row',
               alignItems: 'flex-end',
@@ -574,7 +585,7 @@ export function HomeScreen({
             </View>
           ) : null}
         </ScrollView>
-      </SafeAreaView>
+      </View>
 
       <Modal
         visible={showMissedPendingInfo}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ReauthenticationMethods } from '../components/auth/ReauthenticationMethods';
@@ -36,6 +36,11 @@ import { radii, sizes, spacing, typography } from '../theme/tokens';
  */
 export function DeleteAccountScreen({ onBack }: { onBack: () => void }) {
   const { t } = useTranslation('settings');
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
   const flow = useAccountDeletionFlow();
   const { isPremium, loading: subscriptionLoading, customerInfo, manageSubscription } = useSubscription();
   // UI-only (not sensitive by itself — mirrors whether the password TEXT is
@@ -62,7 +67,7 @@ export function DeleteAccountScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <SupportScreenHeader
           title={t('security.deleteAccountFlow.screenTitle')}
           onBack={onBack}
@@ -113,7 +118,7 @@ export function DeleteAccountScreen({ onBack }: { onBack: () => void }) {
             <ReconciliationStep onContinue={() => void flow.completeAcceptedDeletion()} />
           )}
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

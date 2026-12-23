@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -30,6 +30,7 @@ export function NotificationPermissionOnboardingScreen({ onChoose, progress, onB
 }) {
   const { t } = useTranslation(['onboarding', 'common']);
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [busy, setBusy] = useState(false);
   const aj = useAjFunnelDirector();
   const [jotinhaVisible, setJotinhaVisible] = useState(true);
@@ -49,7 +50,7 @@ export function NotificationPermissionOnboardingScreen({ onChoose, progress, onB
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View style={{ paddingHorizontal: sizes.screenGutter, paddingTop: 12, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           <Pressable
             onPress={onBack ?? undefined}
@@ -152,7 +153,7 @@ export function NotificationPermissionOnboardingScreen({ onChoose, progress, onB
             </Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </View>
       <JotinhaPlanDropdown aj={aj} reduceMotion={aj.reduceMotion} visible={jotinhaVisible} />
     </View>
   );

@@ -111,12 +111,49 @@ export function subscribeToDiaryDay(
   uid: string, localDate: string, onDay: (day: NutritionDailyLogDoc | null) => void, onError?: (error: unknown) => void,
 ): Unsubscribe {
   let dayData: Omit<NutritionDailyLogDoc, 'meals'> | null = null;
+  // The day doc and its meals subcollection are independent listeners with
+  // no ordering guarantee between them. Without this flag, a meals snapshot
+  // that resolves first would call `onDay` through the `!dayData` branch
+  // below — reporting "no entries logged" (or an incomplete item list) even
+  // though items already exist, then silently replacing that with the real
+  // content once the day doc's own first snapshot lands a moment later.
+  // Withholding every `onDay` call until the day doc has been heard from at
+  // least once makes the first call ALWAYS the authoritative resolution —
+  // callers (`NutritionShell`'s `todayDiary`/`diaryLoaded`) can treat "onDay
+  // was called" as "this identity is loaded" with no separate race to guard.
+  let dayReceived = false;
+  // A THIRD instance of the same shape of race, one level up from
+  // `mealItemsReceived`: `dayReceived` alone does not guarantee the meals
+  // COLLECTION listener has delivered its own first snapshot yet. If the
+  // day doc resolves (e.g. from cache, near-instant) before the meals
+  // collection query completes (e.g. requires a server round-trip),
+  // `mealMeta` is simply EMPTY at that moment — indistinguishable, without
+  // this flag, from "this day genuinely has no meals". `emit()` would
+  // otherwise report `meals: []` (a real meal's data momentarily reported
+  // as zero/absent) until the meals-collection listener catches up.
+  let mealsReceived = false;
   const mealMeta = new Map<string, { totals: NutritionTotals; followedRecommendedOptionId: string | null }>();
   const mealItems = new Map<string, LoggedItemDoc[]>();
+  // A SECOND, deeper instance of the same race `dayReceived` guards against:
+  // the meals-collection listener can resolve a slot (with real totals)
+  // before THAT slot's own items sub-collection listener has delivered its
+  // first snapshot. Without this set, `emit()` would read
+  // `mealItems.get(slot) ?? []` as a genuine "0 items" for that slot —
+  // `.filter((meal) => meal.items.length > 0)` then drops it from the
+  // output entirely, so a meal that DOES have logged items is reported as
+  // not-logged for one or more intermediate emits, then "pops in" once its
+  // item listener catches up. Withholding `emit()` until every slot
+  // currently in `mealMeta` has an entry here makes every ACTUAL `onDay`
+  // call reflect the full, consistent picture — never a partial one.
+  const mealItemsReceived = new Set<string>();
   const itemUnsubs = new Map<string, Unsubscribe>();
 
   function emit() {
+    if (!dayReceived || !mealsReceived) return;
     if (!dayData) { onDay(null); return; }
+    for (const slot of mealMeta.keys()) {
+      if (!mealItemsReceived.has(slot)) return;
+    }
     const meals = [...mealMeta.entries()]
       .map(([slot, meta]) => ({ slot: slot as NutritionMealSlot, items: mealItems.get(slot) ?? [], ...meta }))
       .filter((meal) => meal.items.length > 0);
@@ -125,10 +162,12 @@ export function subscribeToDiaryDay(
 
   const unsubDay = onSnapshot(dayRef(uid, localDate), (snap) => {
     dayData = snap.exists() ? (snap.data() as Omit<NutritionDailyLogDoc, 'meals'>) : null;
+    dayReceived = true;
     emit();
   }, onError);
 
   const unsubMeals = onSnapshot(mealsColl(uid, localDate), (snap) => {
+    mealsReceived = true;
     const seenSlots = new Set<string>();
     for (const mealDoc of snap.docs) {
       const slot = mealDoc.id;
@@ -138,6 +177,7 @@ export function subscribeToDiaryDay(
       if (!itemUnsubs.has(slot)) {
         itemUnsubs.set(slot, onSnapshot(itemsColl(uid, localDate, slot as NutritionMealSlot), (itemsSnap) => {
           mealItems.set(slot, itemsSnap.docs.map((item) => item.data() as LoggedItemDoc));
+          mealItemsReceived.add(slot);
           emit();
         }, onError));
       }
@@ -148,6 +188,11 @@ export function subscribeToDiaryDay(
         itemUnsubs.delete(slot);
         mealMeta.delete(slot);
         mealItems.delete(slot);
+        // A slot that disappears and later reappears (same fixed enum
+        // value, e.g. 'breakfast') must wait for its OWN fresh item
+        // snapshot again before being considered ready — not be treated as
+        // already-received from its previous occurrence.
+        mealItemsReceived.delete(slot);
       }
     }
     emit();

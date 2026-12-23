@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, Pressable, ScrollView, Keyboard, Platform, useWindowDimensions } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { SegBar } from '../ui/SegBar';
 import { Icon } from '../ui/Icon';
@@ -436,7 +436,7 @@ export function QuestionStepScreen({
     <View style={{ flex: 1, backgroundColor: theme.colors.background, overflow: 'hidden' }}>
       <StepOutlineNumber value={stepNumber} />
 
-      <SafeAreaView style={{ flex: 1 }} edges={keyboardVisible ? ['top'] : ['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: keyboardVisible ? 0 : insets.bottom }}>
         <View
           style={{
             paddingHorizontal: 22,
@@ -747,7 +747,7 @@ export function QuestionStepScreen({
             )}
           </View>
         </View>
-      </SafeAreaView>
+      </View>
       {centerAnswerControlOnScreen && answerControl ? (
         <View
           pointerEvents={titleDone ? 'box-none' : 'none'}

@@ -4,7 +4,7 @@ import {
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { Timestamp } from 'firebase/firestore';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../components/ui/Icon';
 import { NU, NuButton, NuCap, NuPanel, NuSelectPill, NuStepper } from '../../components/nutrition/NuKit';
 import { useAuth } from '../../state/AuthContext';
@@ -87,6 +87,7 @@ export function CreateRecipeScreen({
   const { t } = useTranslation('nutrition');
   const { t: tCommon } = useTranslation('common');
   const { user } = useAuth();
+  const insets = useSafeAreaInsets();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [ingredients, setIngredients] = useState<DraftIngredient[]>([]);
@@ -123,7 +124,18 @@ export function CreateRecipeScreen({
 
   useEffect(() => {
     if (!visible) {
-      setGramsStep(null); setGramsText('100'); setSelectedServingId(null);
+      // Etapa 3.1 — this used to reset only `gramsStep`/`gramsText`/
+      // `selectedServingId`, leaving `name`/`description`/`ingredients`/
+      // `servingsText`/`finalWeightText` behind whenever the sheet was
+      // dismissed via the Android back button or iOS swipe (both fire
+      // `onRequestClose`/hide `visible` directly, bypassing the X button's
+      // own `reset()` call) — the next "Criar receita" open showed the
+      // abandoned draft instead of a blank form
+      // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+      // Calling the SAME `reset()` the X button already uses, instead of a
+      // second, incomplete copy of it, so there's only one place that
+      // needs to list every field.
+      reset();
       return;
     }
     if (user) getAllCustomFoodsCached(user.uid).then(setCustomFoods).catch(() => setCustomFoods([]));
@@ -264,7 +276,7 @@ export function CreateRecipeScreen({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
       <View style={{ flex: 1, backgroundColor: NU.bg }}>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             {/* A. Cabeçalho — compacto, título + subtítulo discreto, controle de fechar preservado. */}
             <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, paddingHorizontal: 22, paddingTop: 10 }}>
@@ -511,7 +523,7 @@ export function CreateRecipeScreen({
               </NuButton>
             </View>
           </KeyboardAvoidingView>
-        </SafeAreaView>
+        </View>
 
         <NuPanel visible={gramsStep != null} avoidKeyboard onClose={() => {
           if (gramsInputRef.current?.isFocused()) Keyboard.dismiss();

@@ -216,6 +216,41 @@ export function buildNutritionWeeklyWeightSummary(input: {
   };
 }
 
+/**
+ * Collapses `NutritionShell`'s raw `weeklyLogs`/`weeklyLoaded`/`weeklyError`
+ * + owner-key comparison into the safe values every consumer
+ * (`NutritionWeeklySummaryScreen`, `NutritionHomeState`) actually reads —
+ * extracted as a pure function so this composition (identical shape to
+ * `resolveTodayDiarySource`, kept separate rather than unified with it to
+ * avoid touching that already-stable, already-tested code for this round)
+ * is directly testable with controlled inputs, no Firestore/React needed
+ * (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+ *
+ * - `logs`/`loaded` read as "pending for this week" (`EMPTY_WEEKLY_LOGS`,
+ *   `loaded: false`) whenever `isCurrentOwner` is false — a stale/previous
+ *   week's data can never be mislabeled as the current week's.
+ * - `error` is shown ONLY when nothing has ever resolved for the current
+ *   week (never discards an already-retained, valid summary just because a
+ *   LATER revalidation attempt failed transiently).
+ * - `stale` is the complementary signal: resolved AND the listener behind
+ *   it has since died — the retained `logs` stay visible, but a retry must
+ *   still be reachable (same gap `todayDiary` had before its own `stale`
+ *   field, Etapa 3).
+ */
+export function resolveWeeklyLogsSource<T>(args: {
+  logs: readonly T[];
+  loaded: boolean;
+  error: boolean;
+  isCurrentOwner: boolean;
+  emptyLogs: readonly T[];
+}): { logs: readonly T[]; loaded: boolean; error: boolean; stale: boolean } {
+  const logs = args.isCurrentOwner ? args.logs : args.emptyLogs;
+  const loaded = args.loaded && args.isCurrentOwner;
+  const error = args.error && args.isCurrentOwner && !loaded;
+  const stale = args.error && loaded;
+  return { logs, loaded, error, stale };
+}
+
 export function previousNutritionWeek(weekStartLocalDate: string): string {
   return shiftLocalDate(weekStartLocalDate, -7);
 }

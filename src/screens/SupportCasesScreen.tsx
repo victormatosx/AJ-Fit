@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -36,7 +36,13 @@ export function SupportCasesScreen({ onBack, onOpenCase }: { onBack: () => void;
     return observeOwnSupportCases(user.uid, value => { setCases(value); setLoading(false); setError(false); }, () => { setLoading(false); setError(true); });
   }, [user]);
 
-  return <ScreenBg><SafeAreaView style={{ flex: 1 }} edges={['top']}>
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component re-measures insets on
+  // every mount, which can paint stale/zero insets on this screen's first
+  // frame.
+  const insets = useSafeAreaInsets();
+
+  return <ScreenBg><View style={{ flex: 1, paddingTop: insets.top }}>
     <SupportScreenHeader title={t('cases.title')} onBack={onBack} />
     <ScrollView contentContainerStyle={{ padding: spacing[5.5], paddingBottom: 40 }}>
       <TextInput
@@ -142,5 +148,5 @@ export function SupportCasesScreen({ onBack, onOpenCase }: { onBack: () => void;
         </Pressable>;
       })}
     </ScrollView>
-  </SafeAreaView></ScreenBg>;
+  </View></ScreenBg>;
 }

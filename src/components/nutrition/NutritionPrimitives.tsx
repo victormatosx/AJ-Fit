@@ -4,6 +4,9 @@ import { Animated, Easing, Pressable, Text, View } from 'react-native';
 import { HudCorners } from '../ui/Card';
 import { Icon } from '../ui/Icon';
 import { useTheme } from '../../theme';
+import { useIsScreenActive } from '../../state/ScreenActivity';
+import { useReducedMotionPreference } from '../../lib/reducedMotion';
+import { restingSkeletonOpacity, shouldAnimateSkeleton } from './skeletonMotion';
 import { NU } from './NuKit';
 
 /**
@@ -118,7 +121,19 @@ export function SelectableChip({
  */
 export function SkeletonBlock({ height = 60, style }: { height?: number; style?: object }) {
   const opacity = useRef(new Animated.Value(0.55)).current;
+  // Nutrition stays mounted (keep-alive tab), so a loop left unguarded here
+  // would keep animating forever on an invisible screen — same reasoning as
+  // `NutritionTicker`'s own `isActive` guard in `NutritionHomeScreen.tsx`,
+  // just never applied to this primitive until now
+  // (`docs/audits/visual-integrity-and-navigation-audit.md` §8).
+  const isActive = useIsScreenActive();
+  const reduceMotion = useReducedMotionPreference();
   useEffect(() => {
+    if (!shouldAnimateSkeleton(isActive, reduceMotion)) {
+      opacity.stopAnimation();
+      opacity.setValue(restingSkeletonOpacity(reduceMotion));
+      return;
+    }
     const finishTrace = NAV_PERF_BUILD ? navigationPerf.loop('nutrition', 'skeleton-loop') : undefined;
     const loop = Animated.loop(
       Animated.sequence([
@@ -128,7 +143,7 @@ export function SkeletonBlock({ height = 60, style }: { height?: number; style?:
     );
     loop.start();
     return () => { finishTrace?.(); loop.stop(); };
-  }, [opacity]);
+  }, [opacity, isActive, reduceMotion]);
   return (
     <Animated.View
       style={[{ height, borderRadius: 6, backgroundColor: NU.surfaceSubtleStrong, opacity }, style]}

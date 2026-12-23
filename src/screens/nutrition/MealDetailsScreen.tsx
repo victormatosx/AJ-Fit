@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MealOptionCard } from '../../components/nutrition/MealOptionCard';
 import { NU, NuCap, NuSheetHeader } from '../../components/nutrition/NuKit';
 import { recommendedOption } from '../../nutrition/ui/planView';
@@ -38,6 +38,12 @@ export function MealDetailsScreen({
 }) {
   const { t } = useTranslation('nutrition');
   const [confirmation, setConfirmation] = useState<string | null>(null);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — this modal mounts fresh every time it opens, and the
+  // native `<SafeAreaView>` host component performs its own native-side
+  // inset measurement on every MOUNT, independent of the already-warm root
+  // `SafeAreaProvider`, which could paint one frame with stale/zero insets.
+  const insets = useSafeAreaInsets();
 
   // Local confirmation text belongs to one open session of this screen —
   // without this, closing (meal -> null) and reopening the same or a
@@ -63,7 +69,7 @@ export function MealDetailsScreen({
   return (
     <Modal visible={meal != null} animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
       <View style={{ flex: 1, backgroundColor: NU.bg }}>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <NuSheetHeader title={meal ? t(`mealSlots.${meal.slot}`) : t('mealDetails.title')} onBack={onClose} />
 
           {meal ? (
@@ -129,7 +135,7 @@ export function MealDetailsScreen({
               ) : null}
             </ScrollView>
           ) : null}
-        </SafeAreaView>
+        </View>
       </View>
       {overlay}
     </Modal>

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { ScrollView } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { SupportScreenHeader } from '../components/support/SupportScreenHeader';
 import { ScreenBg } from '../components/ui/ScreenBg';
@@ -31,6 +31,11 @@ export function SecurityScreen({
   const { t, i18n } = useTranslation('settings');
   const { user, linkedProviders } = useAuth();
   const canChangePassword = linkedProviders.includes(PASSWORD_PROVIDER_ID);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
 
   // `user` (and therefore `providerData`) comes straight from AuthContext,
   // which replaces it wholesale on every auth-state change — no stale
@@ -85,7 +90,7 @@ export function SecurityScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <SupportScreenHeader title={t('security.screenTitle')} onBack={onBack} />
         <ScrollView
           contentContainerStyle={{ paddingTop: spacing[3.5], paddingBottom: spacing[10] }}
@@ -105,7 +110,7 @@ export function SecurityScreen({
             />
           )}
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

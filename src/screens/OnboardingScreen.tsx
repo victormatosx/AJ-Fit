@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, {
   Defs,
   RadialGradient,
@@ -37,6 +37,7 @@ export function OnboardingScreen({
 }) {
   const { t } = useTranslation(['onboarding', 'common']);
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const [step, setStep] = useState(0);
   const next = () => (step < 2 ? setStep(step + 1) : onDone());
 
@@ -81,7 +82,7 @@ export function OnboardingScreen({
 
       <StepOutlineNumber value="AJ" />
 
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View
           style={{
             paddingHorizontal: 28,
@@ -175,7 +176,7 @@ export function OnboardingScreen({
             </Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import type { Store } from 'react-native-purchases';
 import { ScreenBg } from '../components/ui/ScreenBg';
@@ -66,6 +66,11 @@ export function SubscriptionCenterScreen({
   const { theme } = useTheme();
   const { t, i18n } = useTranslation('profile');
   const { profile } = useAuth();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
   const {
     loading,
     customerInfo,
@@ -165,7 +170,7 @@ export function SubscriptionCenterScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <SubscriptionHeader onBack={onBack} />
         {viewState === 'ready' ? (
           <ScrollView
@@ -223,7 +228,7 @@ export function SubscriptionCenterScreen({
             onRetry={() => void retry()}
           />
         )}
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

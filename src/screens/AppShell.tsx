@@ -3,7 +3,7 @@ import { NAV_PERF_BUILD, navigationPerf } from '../lib/navigationPerf';
 import { useNavigationSelectionPerf, useNavbarNavigationPerf, useNavigationVisibilityPerf, useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, View, Text, Pressable, Modal } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { randomUUID } from 'expo-crypto';
@@ -69,6 +69,7 @@ import {
   localDateInTimezone,
   advancedWorkoutTarget,
   useWorkoutSchedule,
+  isWorkoutScheduleLoading,
   weekdayOfLocalDate,
   type MissDecision,
   type MissedSessionDecisionIdentity,
@@ -781,7 +782,7 @@ function AppShellContent({
     prescriptionLoading,
     generatingWorkout,
     prescriptionStatus: prescription.status,
-    scheduleLoading: schedule.loading || !schedule.matchesActiveProgram,
+    scheduleLoading: isWorkoutScheduleLoading(schedule),
     scheduleStatus: schedule.resolution.status,
     scheduleRefreshFailed: schedule.refreshError !== null,
     evolutionKind: evolution.viewModel.kind,
@@ -2605,7 +2606,15 @@ function AppShellContent({
           />
         </PersistentScreen>
         <PersistentScreen traceScreen="nutrition" active={tab === 'nutrition' && nutritionEnabled === true} activeStyle={FULL_BLEED.tab} inactiveMode="materialized">
+          {/* Keyed on uid, same reasoning as `RestSessionProvider`/
+              `NotificationSettingsScreen` above: an account switch must fully
+              unmount/remount this subtree so no profile/plan/diary data from
+              the previous account can ever be visible under the new one —
+              structural guarantee via React's mount contract, not a
+              render-phase workaround (`docs/audits/
+              visual-integrity-foundation-hardening.md` §2, Etapa 2.2). */}
           <NutritionShell
+            key={user?.uid ?? 'signed-out'}
             navigationRequest={nutritionNavigationRequest}
             onOpenProgress={screenActions.openProgress}
           />
@@ -2641,7 +2650,23 @@ function AppShellContent({
         {tab === 'workout' && (workoutStartPending || execution.starting || (workoutInProgress && !execution.execution)) && (
           <FullScreenLoading accessibilityLabel={t('preparing.title')} />
         )}
-        {tab === 'workout' && !workoutInProgress && !workoutStartPending && !execution.starting && prescription.status !== 'SUCCESS' && (
+        {/* Covers TreinoScreen until BOTH `prescription` AND `schedule` have
+            settled — not just `prescription`. `schedule.resolution` starts
+            at a placeholder (`PROGRAM_NOT_AVAILABLE`, see
+            `useWorkoutSchedule.ts`) and only resolves after `reload()`'s own
+            `await loadScheduleConfig(uid)` — a real async gap, same shape as
+            every other source Home's `homeInitialReadiness` already waits
+            for (`scheduleLoading: schedule.loading || !schedule.matchesActiveProgram`,
+            identical expression reused here on purpose). Without this,
+            TreinoScreen activated as soon as `prescription` alone succeeded,
+            rendering `TreinoTodayBlock` from the placeholder resolution
+            first (no session, no muscle map, generic card) and visibly
+            swapping to the real session/muscle representation a moment
+            later — the confirmed Treino artifact from manual validation
+            (`docs/audits/visual-integrity-foundation-hardening.md`,
+            validação pós-Etapa-2.2). */}
+        {tab === 'workout' && !workoutInProgress && !workoutStartPending && !execution.starting
+          && (prescription.status !== 'SUCCESS' || isWorkoutScheduleLoading(schedule)) && (
           <FullScreenLoading accessibilityLabel={t('preparing.title')} />
         )}
         {/* TREINO hub: persistent+materialized like Home/Nutrition above —
@@ -3152,16 +3177,30 @@ function AppShellContent({
           />
         </View>
       ) : null}
-      {showHealthIntegration ? (
-        <View style={FULL_BLEED.overlayZ50}>
-          <HealthIntegrationScreen
-            key={user?.uid ?? 'signed-out'}
-            weightSync={healthWeightSync}
-            workoutExport={healthWorkoutExport}
-            onBack={() => setShowHealthIntegration(false)}
-          />
-        </View>
-      ) : null}
+      {/* Migrated from the bare conditional below to `PersistentScreen`
+          (Etapa 3.1, `docs/audits/visual-integrity-global-adoption.md`) —
+          confirmed on every reopen the screen's own `useHealthIntegration`
+          hook unconditionally re-ran two native round-trips
+          (`checkHealthAvailability`/`getGrantedHealthPermissions`) before
+          `loading` flipped false, so a full-screen spinner covered a
+          screen whose state was already known a second earlier. The
+          screen already calls `refresh()` via its own `useScreenFocusEffect`
+          (see `useHealthIntegration.ts`'s own doc comment), so it was
+          already prepared for keep-alive — only the mount strategy lagged
+          behind. `key={uid}` stays on the screen itself for identity
+          safety, same convention as `NotificationSettingsScreen`. */}
+      <PersistentScreen
+        active={showHealthIntegration}
+        activeStyle={FULL_BLEED.overlayZ50}
+        inactiveMode="materialized"
+      >
+        <HealthIntegrationScreen
+          key={user?.uid ?? 'signed-out'}
+          weightSync={healthWeightSync}
+          workoutExport={healthWorkoutExport}
+          onBack={() => setShowHealthIntegration(false)}
+        />
+      </PersistentScreen>
       {showAccountSettings ? (
         <View style={FULL_BLEED.overlayZ50}>
           <AccountSettingsScreen
@@ -3853,6 +3892,11 @@ function WorkoutTabBlockedState({
   const { theme } = useTheme();
   const { t } = useTranslation('home');
   const tLoose = t as unknown as LooseTranslate;
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component remeasures insets on
+  // every mount (`docs/audits/visual-integrity-global-adoption.md`, Etapa
+  // 3.2).
+  const insets = useSafeAreaInsets();
 
   // For an ENROLLED account only `TODAY_COMPLETED` is reachable — the daily
   // limit's friendly state — and it gets the forward-looking copy, because
@@ -3874,7 +3918,7 @@ function WorkoutTabBlockedState({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View style={{ flex: 1, paddingHorizontal: 26, paddingTop: 20, paddingBottom: 36 }}>
           <OutlineNumber
             size={280}
@@ -3925,7 +3969,7 @@ function WorkoutTabBlockedState({
             </Text>
           </CtaButton>
         </View>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }
@@ -3935,6 +3979,14 @@ const TabBar = memo(function TabBar({ tab, setTab, nutritionVisible }: { tab: Ta
   const { t } = useTranslation('common');
   const { profile } = useAuth();
   useNavbarNavigationPerf(tab);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component remeasures insets on
+  // every mount. The tab bar mounts once, at the very start of `AppShell`,
+  // with no earlier invisible/prewarm phase — the highest-impact instance
+  // of this bug class, since it's present on literally every screen, every
+  // cold start (`docs/audits/visual-integrity-global-adoption.md`, Etapa
+  // 3.2).
+  const insets = useSafeAreaInsets();
   const profilePhotoURL = profile?.profile.photoURL;
   const items: { id: TabId; icon: IconName; labelKey: 'home' | 'workout' | 'progress' | 'profile' | 'nutrition' }[] = [
     { id: 'home', icon: 'home', labelKey: 'home' },
@@ -3944,7 +3996,7 @@ const TabBar = memo(function TabBar({ tab, setTab, nutritionVisible }: { tab: Ta
     { id: 'profile', icon: 'user', labelKey: 'profile' },
   ];
   return (
-    <SafeAreaView edges={['bottom']} style={{ backgroundColor: 'transparent' }}>
+    <View style={{ backgroundColor: 'transparent', paddingBottom: insets.bottom }}>
       <View style={{ paddingHorizontal: 14, paddingBottom: 6, paddingTop: 8 }}>
         <View
           style={{
@@ -4032,6 +4084,6 @@ const TabBar = memo(function TabBar({ tab, setTab, nutritionVisible }: { tab: Ta
           })}
         </View>
       </View>
-    </SafeAreaView>
+    </View>
   );
 });

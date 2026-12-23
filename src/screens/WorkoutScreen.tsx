@@ -22,7 +22,7 @@ import {
   Platform,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
@@ -316,6 +316,7 @@ export function WorkoutScreen({
     if (NAV_PERF_BUILD) navigationPerf.emit({ kind: 'handler', screen: 'execution' });
   };
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const exitDialogTheme = darkTheme;
   const substitutionDialogTheme = darkTheme;
   const { t, i18n } = useTranslation('workout');
@@ -1592,7 +1593,7 @@ export function WorkoutScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         {/* header */}
         <View
           style={{
@@ -2160,9 +2161,15 @@ export function WorkoutScreen({
           animationType="fade"
           onRequestClose={() => setVideoOpen(false)}
         >
-          <SafeAreaView
-            edges={['top', 'bottom']}
-            style={{ flex: 1, backgroundColor: theme.colors.background, alignItems: 'center', justifyContent: 'center' }}
+          <View
+            style={{
+              flex: 1,
+              backgroundColor: theme.colors.background,
+              alignItems: 'center',
+              justifyContent: 'center',
+              paddingTop: insets.top,
+              paddingBottom: insets.bottom,
+            }}
           >
             <View
               style={{
@@ -2267,7 +2274,7 @@ export function WorkoutScreen({
                 {ex.doseDetail ? <Text style={{ color: theme.colors.textPrimary, marginTop: 8 }}>{t('prescription.duration')}: {ex.doseDetail}</Text> : null}
               </View>
             </View>
-          </SafeAreaView>
+          </View>
         </Modal>
 
         {/* SUB SHEET */}
@@ -3127,7 +3134,7 @@ export function WorkoutScreen({
             </Pressable>
           </Pressable>
         </Modal>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }
@@ -3189,6 +3196,7 @@ function CardioScreen({
   ) => Promise<{ ok: true } | { ok: false; error: unknown }>;
 }) {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const { t } = useTranslation('workout');
   const tLoose = t as unknown as LooseT;
   const cardio = resolveCardioFinisherPresentation(tLoose, cardioFinisher);
@@ -3390,7 +3398,7 @@ function CardioScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <CardioSessionContent
           cardio={cardio}
           ready={session.status === 'READY'}
@@ -3427,7 +3435,7 @@ function CardioScreen({
             </Animated.View>
           ) : null}
         />
-      </SafeAreaView>
+      </View>
 
       <Modal
         visible={finishModalVisible}

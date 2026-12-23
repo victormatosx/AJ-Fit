@@ -36,4 +36,14 @@ describe('NutritionLibraryScreen — etapa 9', () => {
     expect(source).toMatch(/showToast\(t\('library\.deleteFoodSuccess'\)\);/);
     expect(source).toMatch(/showToast\(t\('library\.deleteRecipeSuccess'\)\);/);
   });
+
+  it('Etapa 3: the Foods/Recipes "mine" source loading condition goes through the pure, independently-tested librarySourceLoading, not an inline re-derivation', () => {
+    // Regression for a confirmed Etapa 3 finding (`docs/audits/
+    // visual-integrity-foundation-hardening.md` §27) — behavioral coverage
+    // of the decision itself lives in
+    // `src/nutrition/ui/__tests__/libraryModel.test.ts` (`librarySourceLoading`);
+    // this only checks the wiring.
+    expect(source).toMatch(/const foodsSourceLoading = librarySourceLoading\(\{ loaded: myFoodsLoaded, error: myFoodsError, itemCount: myFoods\.length \}\)/);
+    expect(source).toMatch(/const recipesSourceLoading = librarySourceLoading\(\{ loaded: myRecipesLoaded, error: myRecipesError, itemCount: myRecipes\.length \}\)/);
+  });
 });

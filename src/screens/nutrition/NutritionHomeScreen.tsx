@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, Pressable, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Icon, type IconName } from '../../components/ui/Icon';
 import { ProfileAvatar } from '../../components/ui/ProfileAvatar';
@@ -13,13 +13,12 @@ import { EmptyNutritionState, NutritionErrorState } from '../../components/nutri
 import { SkeletonBlock } from '../../components/nutrition/NutritionPrimitives';
 import { WeeklySummaryCard } from '../../components/nutrition/WeeklySummaryCard';
 import { NU, NuCap, NuRing } from '../../components/nutrition/NuKit';
-import { nextPlanMeal } from '../../nutrition/ui/planView';
-import { diaryFollowedCount, diarySlotSummary } from '../../nutrition/ui/diaryModel';
+import { deriveNutritionHomePresentation, type TodayDiarySource } from '../../nutrition/ui/homePresentation';
 import { isFutureLocalDate, todayLocalDate } from '../../nutrition/ui/localDate';
 import { isGenerationRequestErrorRetryable, type GenerationRequestErrorKey } from '../../nutrition/ui/generationStage';
-import { NUTRITION_MEAL_SLOTS, type NutritionMealSlot, type NutritionTotals } from '../../types/nutrition';
+import type { NutritionMealSlot, NutritionTotals } from '../../types/nutrition';
 import type { NutritionPlanDoc } from '../../services/nutritionPlans';
-import type { NutritionDailyLogDoc } from '../../services/nutritionDiary';
+import type { Timestamp } from 'firebase/firestore';
 import { displayLineHeight } from '../../theme/tokens';
 import type { NutritionWeeklySummary, NutritionWeeklyWeightSummary } from '../../nutrition/weekly';
 
@@ -34,7 +33,21 @@ export type NutritionHomeState =
   | { kind: 'noPlan'; onCreatePlan: () => void; onEditProfile: () => void }
   | { kind: 'generating'; onOpenGenerating: () => void }
   | {
-    kind: 'plan'; plan: NutritionPlanDoc; todayDiary: NutritionDailyLogDoc | null;
+    kind: 'plan'; plan: NutritionPlanDoc;
+    /**
+     * Today's diary as a 3-state source — `'pending'` (not resolved yet;
+     * this includes the one render right after an identity change),
+     * `'error'` (no data ever resolved for this identity; the screen must
+     * render a neutral, recoverable state via `onRetryTodayDiary` instead
+     * of a fabricated zero/empty), `'resolved'` (real data — possibly
+     * retained across a LATER revalidation error, which must never discard
+     * it; see `docs/audits/visual-integrity-foundation-hardening.md` §2).
+     * This is a SECONDARY source and must NOT block this whole screen — it
+     * renders behind `NutritionShell`'s own full-screen loading/error gate,
+     * which never waits on it.
+     */
+    todayDiary: TodayDiarySource<Timestamp>;
+    onRetryTodayDiary: () => void;
     weeklySummary: NutritionWeeklySummary | null; weeklyWeight: NutritionWeeklyWeightSummary | null; weeklyLoading: boolean;
     onOpenMeal: (slot: NutritionMealSlot) => void; onOpenFullPlan: () => void; onOpenDiarySlot: (slot: NutritionMealSlot) => void;
     onOpenDiary: () => void; onOpenHistory: () => void; onOpenLibrary: () => void;
@@ -61,6 +74,19 @@ export function NutritionHomeScreen({
   // photo/initials, never a fixed placeholder.
   const { user, profile } = useAuth();
   const displayName = profile?.profile.name || user?.displayName || '';
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — see `WorkoutSummaryScreen.tsx`'s own doc comment for
+  // the full explanation: the native `<SafeAreaView>` host component
+  // performs its own native-side inset measurement on every MOUNT,
+  // independent of the already-warm root `SafeAreaProvider`. This screen
+  // fully unmounts/remounts on every internal `NutritionShell` route
+  // transition that returns to `'home'` (weekly summary, plan, profile,
+  // generating screen — `routeContent` is a plain conditional JSX swap,
+  // not a keep-alive) — each remount could paint one frame with stale/zero
+  // insets before the real ones landed, visible as the header/ticker/
+  // content settling into position a beat apart
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+  const insets = useSafeAreaInsets();
 
   if (state.kind === 'disabled') {
     return (
@@ -72,15 +98,13 @@ export function NutritionHomeScreen({
 
   if (state.kind === 'loading') {
     return (
-      <View style={{ flex: 1, backgroundColor: NU.bg }}>
-        <SafeAreaView style={{ flex: 1 }} edges={['top']}>
-          <View style={{ padding: 22, gap: 12 }}>
-            <SkeletonBlock height={28} style={{ width: '50%' }} />
-            <SkeletonBlock height={120} />
-            <SkeletonBlock height={90} />
-            <SkeletonBlock height={70} />
-          </View>
-        </SafeAreaView>
+      <View style={{ flex: 1, backgroundColor: NU.bg, paddingTop: insets.top }}>
+        <View style={{ padding: 22, gap: 12 }}>
+          <SkeletonBlock height={28} style={{ width: '50%' }} />
+          <SkeletonBlock height={120} />
+          <SkeletonBlock height={90} />
+          <SkeletonBlock height={70} />
+        </View>
       </View>
     );
   }
@@ -146,7 +170,7 @@ export function NutritionHomeScreen({
     );
   }
 
-  const { plan, todayDiary } = state;
+  const { plan } = state;
   const goals: NutritionTotals = {
     kcal: plan.engineSnapshot.output.energy.targetKcal,
     proteinG: plan.engineSnapshot.output.macros.proteinG,
@@ -155,9 +179,17 @@ export function NutritionHomeScreen({
     fiberG: plan.engineSnapshot.output.macros.fiberG,
   };
   // The summary bar is real consumption vs. goal (round brief §5/§22) — never
-  // the plan's own totals, which are only a recommendation.
-  const consumed: NutritionTotals = todayDiary?.totals ?? { kcal: 0, proteinG: 0, carbsG: 0, fatG: 0, fiberG: 0 };
-  const next = nextPlanMeal(plan, todayDiary);
+  // the plan's own totals, which are only a recommendation. Everything
+  // below that depends on today's diary (consumed/next meal/per-row
+  // status) is derived by `deriveNutritionHomePresentation` — see that
+  // function's own tests (`src/nutrition/ui/__tests__/homePresentation.test.ts`)
+  // for the pending/empty/data distinction this screen must never blur.
+  // A plain call, not `useMemo` — this function is called after several
+  // early `return`s above (other `state.kind` branches), so a hook here
+  // would violate the rules of hooks (conditional hook call). The
+  // derivation itself is cheap (a handful of array operations over a
+  // single day's meals), so there is no memoization need to trade off.
+  const { diaryStatus, diaryStale, consumed, next, followed, loggedMealCount, mealRows } = deriveNutritionHomePresentation(plan, state.todayDiary);
   const today = todayLocalDate();
   // Same "{weekday} · {day} {month}" template Home's own header uses
   // (`home:meta.todayLine`) — standardized across Home/Treino/Dieta instead
@@ -169,16 +201,14 @@ export function NutritionHomeScreen({
     day: new Intl.DateTimeFormat(eyebrowLocale, { day: '2-digit', timeZone: 'UTC' }).format(eyebrowDate),
     month: new Intl.DateTimeFormat(eyebrowLocale, { month: 'short', timeZone: 'UTC' }).format(eyebrowDate),
   }).toUpperCase();
-  const followed = diaryFollowedCount(todayDiary);
-  const loggedMealCount = plan.meals.filter((meal) => diarySlotSummary(todayDiary, meal.slot) != null).length;
 
   return (
     <View style={{ flex: 1, backgroundColor: NU.bg }}>
       {/*
-        `edges={['top']}` only — this screen's content area is a flex
+        `paddingTop: insets.top` only — this screen's content area is a flex
         SIBLING of AppShell's tab bar (same column, tab bar sized by its own
         content, this view sized by `flex:1` to exactly what's left above
-        it), not rendered behind it. A `'bottom'` edge here would reserve
+        it), not rendered behind it. A bottom inset here would reserve
         the device's home-indicator inset a second time — it's already
         spent once inside the tab bar's own `SafeAreaView edges={['bottom']}`
         — which is what was pushing this screen's content away from the tab
@@ -186,7 +216,7 @@ export function NutritionHomeScreen({
         `src/screens/HomeScreen.tsx` (the real Home tab), which only ever
         used `edges={['top']}` here.
       */}
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <ScrollView
           style={{ flex: 1 }}
           // 96, not an arbitrary "clear the tab bar" guess — the ScrollView
@@ -221,20 +251,60 @@ export function NutritionHomeScreen({
           <View style={{ marginTop: 4, marginBottom: 18 }}>
             <NutritionTicker
               goalKcal={goals.kcal}
-              consumedKcal={consumed.kcal}
-              protein={consumed.proteinG}
+              consumed={consumed ? { kcal: consumed.kcal, protein: consumed.proteinG } : null}
               proteinGoal={goals.proteinG}
               loggedMeals={loggedMealCount}
               totalMeals={plan.meals.length}
-              followed={followed.followed}
-              followedOf={followed.logged}
+              followed={followed}
               weeklySummary={state.weeklySummary}
             />
           </View>
 
-          {/* §3.3/§3.4 — hero kcal ring + 4 macro rings. */}
+          {/* §3.3/§3.4 — hero kcal ring + 4 macro rings. A skeleton here (not
+              a 0%-filled ring) while the diary is pending — a real ring at
+              0% would read as "nothing consumed yet today", which may be
+              false. On an unrecoverable error (never resolved for this
+              identity), a neutral recoverable state instead of an
+              indefinitely-pulsing skeleton — see `onRetryTodayDiary`.
+              Skeleton height (344) derived from `MacroProgress.tsx`'s own
+              style values, not measured live (pending visual validation,
+              `docs/audits/visual-integrity-foundation-hardening.md` §8):
+              hero ring block = 212 (NuRing size) + 24 (paddingVertical 12
+              top+bottom) = 236; macro row = marginTop 28 + (NuRing size 60 +
+              gap 8 + ~12 label line) ≈ 108; total ≈ 344. */}
           <View style={{ paddingHorizontal: 22, paddingBottom: next ? 0 : 20 }}>
-            <DailyNutritionSummary totals={consumed} goals={goals} />
+            {diaryStatus === 'error' ? (
+              <NutritionErrorState
+                title={t('home.todayDiaryError.title')}
+                retryLabel={t('home.todayDiaryError.cta')}
+                onRetry={state.onRetryTodayDiary}
+              />
+            ) : consumed ? (
+              <>
+                <DailyNutritionSummary totals={consumed} goals={goals} />
+                {/* Retention after a LATER terminal error (`diaryStale`) must
+                    still leave a reachable retry — before this, `diaryStatus`
+                    was pinned to `'resolved'` forever once any data had ever
+                    loaded, so `onRetryTodayDiary` above (gated on
+                    `diaryStatus === 'error'`) became permanently unreachable
+                    the moment the diary had loaded once for this identity
+                    (`docs/audits/visual-integrity-foundation-hardening.md`
+                    §27, Etapa 3 foundation-pendency check #2). The retained
+                    totals stay visible — this is additive, not a replacement
+                    state. */}
+                {diaryStale ? (
+                  <Pressable
+                    onPress={state.onRetryTodayDiary} accessibilityRole="button"
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 }}
+                  >
+                    <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 12, color: NU.faint }}>{t('home.todayDiaryStale.title')}</Text>
+                    <Text style={{ fontFamily: 'Archivo_600SemiBold', fontSize: 12, color: NU.secondary }}>{t('home.todayDiaryStale.cta')}</Text>
+                  </Pressable>
+                ) : null}
+              </>
+            ) : (
+              <SkeletonBlock height={344} />
+            )}
           </View>
 
           {next ? <MealCard variant="next" meal={next} onPress={() => state.onOpenMeal(next.slot)} /> : null}
@@ -248,18 +318,19 @@ export function NutritionHomeScreen({
                 <Icon name="chevron-right" size={12} color={NU.secondary} />
               </Pressable>
             </View>
-            {[...plan.meals].sort((a, b) => NUTRITION_MEAL_SLOTS.indexOf(a.slot) - NUTRITION_MEAL_SLOTS.indexOf(b.slot)).map((meal, index) => {
-              const summary = diarySlotSummary(todayDiary, meal.slot);
-              const isNext = !summary && next?.slot === meal.slot;
-              const secondaryLabel = summary
-                ? t('home.mealsToday.itemCount', { count: summary.itemCount })
-                : isNext ? t('home.mealsToday.nextMeal') : t('home.mealsToday.empty');
+            {mealRows.map(({ slot, status, summary, isNext }, index) => {
+              const pending = status === 'pending';
+              const secondaryLabel = pending
+                ? ''
+                : summary
+                  ? t('home.mealsToday.itemCount', { count: summary.itemCount })
+                  : isNext ? t('home.mealsToday.nextMeal') : t('home.mealsToday.empty');
               return (
                 <Pressable
-                  key={meal.slot}
-                  onPress={() => state.onOpenDiarySlot(meal.slot)}
+                  key={slot}
+                  onPress={() => state.onOpenDiarySlot(slot)}
                   accessibilityRole="button"
-                  accessibilityLabel={t(`mealSlots.${meal.slot}`)}
+                  accessibilityLabel={t(`mealSlots.${slot}`)}
                   style={{ flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 64, paddingVertical: 12, borderTopWidth: index ? 1 : 0, borderTopColor: NU.hairline }}
                 >
                   <View
@@ -269,14 +340,15 @@ export function NutritionHomeScreen({
                       width: 22, height: 22, borderRadius: 11, flexShrink: 0,
                       alignItems: 'center', justifyContent: 'center',
                       backgroundColor: summary ? NU.blue : 'transparent',
-                      borderWidth: summary ? 0 : 1.5, borderColor: isNext ? NU.blueHi : NU.faint,
+                      borderWidth: summary || pending ? 0 : 1.5, borderColor: isNext ? NU.blueHi : NU.faint,
+                      opacity: pending ? 0.4 : 1,
                     }}
                   >
                     {summary ? <Icon name="check" size={14} color={NU.white} stroke={2.2} /> : null}
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={{ fontFamily: 'Archivo_600SemiBold', fontSize: 14.5, lineHeight: 20, color: NU.white }}>
-                      {t(`mealSlots.${meal.slot}`)}
+                      {t(`mealSlots.${slot}`)}
                     </Text>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 }}>
                       {isNext ? <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: NU.blueHi, flexShrink: 0 }} /> : null}
@@ -287,10 +359,10 @@ export function NutritionHomeScreen({
                   </View>
                   <View style={{ minWidth: 40, alignItems: 'flex-end', flexShrink: 0 }}>
                     <Text style={{ fontFamily: 'Anton_400Regular', fontSize: 17, lineHeight: displayLineHeight(17), color: summary ? NU.white : NU.faint }}>
-                      {summary ? Math.round(summary.kcal) : '—'}
+                      {pending ? '···' : summary ? Math.round(summary.kcal) : '—'}
                     </Text>
                     <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 11, lineHeight: 16, color: NU.faint }}>
-                      {t('units.kcal')}
+                      {pending ? '' : t('units.kcal')}
                     </Text>
                   </View>
                   <Icon name="chevron-right" size={15} color={NU.faintest} />
@@ -337,9 +409,9 @@ export function NutritionHomeScreen({
         </ScrollView>
 
         {/* §3.9 — floating "+" button. Fixed, not inside the ScrollView
-            above, so it stays put while the page scrolls — positioned within
-            the SafeAreaView's own bottom inset, so it never overlaps the tab
-            bar rendered by the navigator outside this screen. */}
+            above, so it stays put while the page scrolls — a plain fixed
+            offset (not `insets.bottom`-derived), since the tab bar below
+            this screen already reserves its own bottom inset. */}
         <Pressable
           onPress={state.onRegisterMeal}
           accessibilityRole="button"
@@ -356,7 +428,7 @@ export function NutritionHomeScreen({
             <Icon name="plus" size={22} color="#fff" />
           </LinearGradient>
         </Pressable>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }
@@ -374,23 +446,25 @@ const TICKER_LABEL_COLOR = 'rgba(255,255,255,0.32)';
 
 interface TickerItem { label: string; value: string }
 
-/** §3.2 — infinite horizontal marquee. Two copies of the same content sit side by side inside one `Animated.View`; once it has slid left by exactly one copy's width (measured via `onLayout`, since RN has no CSS `%`-of-content translate), the loop resets to 0 — the second copy is already sitting where the first started, so the reset is invisible. Any item without real data is simply omitted (rule: never fabricate a number). */
+/** §3.2 — infinite horizontal marquee. Two copies of the same content sit side by side inside one `Animated.View`; once it has slid left by exactly one copy's width (measured via `onLayout`, since RN has no CSS `%`-of-content translate), the loop resets to 0 — the second copy is already sitting where the first started, so the reset is invisible. Any item without real data is simply omitted (rule: never fabricate a number) — this now also covers `consumed`/`loggedMeals`/`followed` being `null` while today's diary is still pending, instead of showing a momentary `0`/`0 de N`. */
 function NutritionTicker({
-  goalKcal, consumedKcal, protein, proteinGoal, loggedMeals, totalMeals, followed, followedOf, weeklySummary,
+  goalKcal, consumed, proteinGoal, loggedMeals, totalMeals, followed, weeklySummary,
 }: {
-  goalKcal: number; consumedKcal: number; protein: number; proteinGoal: number;
-  loggedMeals: number; totalMeals: number; followed: number; followedOf: number;
+  goalKcal: number; consumed: { kcal: number; protein: number } | null; proteinGoal: number;
+  loggedMeals: number | null; totalMeals: number; followed: { followed: number; logged: number } | null;
   weeklySummary: NutritionWeeklySummary | null;
 }) {
   const { t } = useTranslation('nutrition');
   const items = useMemo<TickerItem[]>(() => {
     const parts: TickerItem[] = [
       { label: t('home.ticker.goal'), value: `${Math.round(goalKcal)} ${t('units.kcal')}` },
-      { label: t('home.ticker.consumed'), value: `${Math.round(consumedKcal)} ${t('units.kcal')}` },
-      { label: t('home.summary.protein'), value: `${Math.round(protein)}/${Math.round(proteinGoal)}${t('units.gramsShort')}` },
-      { label: t('home.ticker.meals'), value: `${loggedMeals}/${totalMeals}` },
     ];
-    if (followedOf > 0) parts.push({ label: t('home.ticker.followedPlan'), value: `${followed}/${followedOf}` });
+    if (consumed) {
+      parts.push({ label: t('home.ticker.consumed'), value: `${Math.round(consumed.kcal)} ${t('units.kcal')}` });
+      parts.push({ label: t('home.summary.protein'), value: `${Math.round(consumed.protein)}/${Math.round(proteinGoal)}${t('units.gramsShort')}` });
+    }
+    if (loggedMeals != null) parts.push({ label: t('home.ticker.meals'), value: `${loggedMeals}/${totalMeals}` });
+    if (followed && followed.logged > 0) parts.push({ label: t('home.ticker.followedPlan'), value: `${followed.followed}/${followed.logged}` });
     if (weeklySummary) {
       parts.push({ label: t('home.week.title'), value: `${weeklySummary.recordedDays}/7 ${t('weekly.days')}` });
       if (weeklySummary.averageConsumed) {
@@ -398,7 +472,7 @@ function NutritionTicker({
       }
     }
     return parts;
-  }, [goalKcal, consumedKcal, protein, proteinGoal, loggedMeals, totalMeals, followed, followedOf, weeklySummary, t]);
+  }, [goalKcal, consumed, proteinGoal, loggedMeals, totalMeals, followed, weeklySummary, t]);
 
   const translateX = useRef(new Animated.Value(0)).current;
   const [cycleWidth, setCycleWidth] = useState(0);
@@ -536,11 +610,14 @@ function QuickAccessRow({ icon, label, description, onPress, compact }: { icon: 
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
+  // Same `useSafeAreaInsets()`-not-`<SafeAreaView>` fix as the main
+  // component above — this helper is its own mount boundary too.
+  const insets = useSafeAreaInsets();
   return (
     <View style={{ flex: 1, backgroundColor: NU.bg }}>
-      <SafeAreaView style={{ flex: 1, justifyContent: 'center' }} edges={['top']}>
+      <View style={{ flex: 1, justifyContent: 'center', paddingTop: insets.top }}>
         {children}
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

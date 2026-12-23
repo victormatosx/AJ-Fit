@@ -70,12 +70,15 @@ describe('Plan — the CTA is never gated behind the narration', () => {
 describe('Plan — Jotinha is a silent, fixed presence, never narration', () => {
   it('the screen mounts the dropdown once, outside the scroll, passing it the director, the Reduce Motion flag, and a scroll-derived visibility flag', () => {
     expect(code).toContain('<JotinhaPlanDropdown aj={aj} reduceMotion={reduceMotion} visible={jotinhaVisible} />');
-    // It is a sibling of the SafeAreaView/ScrollView tree, not nested inside
-    // the scroll — it must never affect scroll content.
-    const safeAreaEnd = code.indexOf('</SafeAreaView>');
+    // It is a sibling of the safe-area/ScrollView tree, not nested inside
+    // the scroll — it must never affect scroll content. Etapa 3.2
+    // (`docs/audits/visual-integrity-global-adoption.md`) replaced the
+    // native `<SafeAreaView>` wrapper with a plain `useSafeAreaInsets()` +
+    // `View`, so this now looks for that `View`'s closing tag instead.
+    const insetsWrapperStart = code.indexOf('paddingTop: insets.top }}');
+    expect(insetsWrapperStart).toBeGreaterThan(0);
     const dropdownAt = code.indexOf('<JotinhaPlanDropdown');
-    expect(safeAreaEnd).toBeGreaterThan(0);
-    expect(dropdownAt).toBeGreaterThan(safeAreaEnd);
+    expect(dropdownAt).toBeGreaterThan(insetsWrapperStart);
   });
 
   it('hides Jotinha once the scroll leaves the top, and only shows him again near the top', () => {

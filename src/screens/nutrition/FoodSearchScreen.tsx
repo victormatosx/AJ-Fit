@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Animated, Easing, Keyboard, Modal, Platform, Pressable, ScrollView, Text, TextInput, TouchableWithoutFeedback, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { Timestamp } from 'firebase/firestore';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenBg } from '../../components/ui/ScreenBg';
 import { Display } from '../../components/ui/Display';
 import { CtaButton } from '../../components/ui/CtaButton';
@@ -216,6 +216,12 @@ export function FoodSearchScreen({
   const { theme } = useTheme();
   const { t } = useTranslation('nutrition');
   const { user } = useAuth();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — this screen mounts fresh every time it opens, and the
+  // native `<SafeAreaView>` host component performs its own native-side
+  // inset measurement on every MOUNT, independent of the already-warm root
+  // `SafeAreaProvider`, which could paint one frame with stale/zero insets.
+  const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
   const [searchExpanded, setSearchExpanded] = useState(false);
   const searchInputRef = useRef<TextInput>(null);
@@ -768,7 +774,11 @@ export function FoodSearchScreen({
   // embedded sheet. Sheet presentation never creates another native Modal.
   const body = variant === 'nutrition' ? (
     <View style={{ flex: 1, backgroundColor: presentation === 'sheet' ? NU.panel : NU.bg }}>
-      <SafeAreaView style={{ flex: 1 }} edges={presentation === 'sheet' ? [] : ['top', 'bottom']}>
+      <View style={{
+        flex: 1,
+        paddingTop: presentation === 'sheet' ? 0 : insets.top,
+        paddingBottom: presentation === 'sheet' ? 0 : insets.bottom,
+      }}>
         <NuSheetHeader title={t('foodSearch.title')} onBack={onClose} />
 
         <View
@@ -821,11 +831,11 @@ export function FoodSearchScreen({
             </View>
           ) : resultsList(true)}
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </View>
   ) : (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 10 }}>
           <Display size={20}>{t('foodSearch.title')}</Display>
           <Pressable accessibilityRole="button" accessibilityLabel={t('profile.actions.cancel')} onPress={onClose} style={{ padding: 6 }}>
@@ -878,7 +888,7 @@ export function FoodSearchScreen({
             </View>
           ) : resultsList(false)}
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 

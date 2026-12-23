@@ -12,7 +12,7 @@ import {
   ScrollView,
   TouchableWithoutFeedback,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { Icon, IconName } from '../components/ui/Icon';
@@ -562,7 +562,11 @@ export function AuthScreen({
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
       <View style={{ flex: 1 }}>
-      <SafeAreaView edges={['top']}>
+      {/* Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+          `<SafeAreaView>` — the native host component re-measures insets on
+          every mount, which can paint stale/zero insets on this screen's
+          first frame. */}
+      <View style={{ paddingTop: insets.top }}>
         {showBackButton ? (
           <View style={{ paddingHorizontal: 22, paddingTop: 15 }}>
             <Pressable
@@ -584,7 +588,7 @@ export function AuthScreen({
             </Pressable>
           </View>
         ) : null}
-      </SafeAreaView>
+      </View>
 
       {/* This screen's own AJ. It is outside the onboarding funnel (App.tsx
           owns it), so there is no persistent mascot to borrow — one inline

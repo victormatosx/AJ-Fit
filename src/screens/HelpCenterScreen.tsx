@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { SupportScreenHeader } from '../components/support/SupportScreenHeader';
@@ -30,6 +30,11 @@ export function HelpCenterScreen({
 }) {
   const { t } = useTranslation(['support', 'settings']);
   const { theme } = useTheme();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
   const [articles, setArticles] = useState<HelpArticle[]>([]);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<HelpCategory | null>(null);
@@ -61,7 +66,7 @@ export function HelpCenterScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <SupportScreenHeader title={t('support:help.title')} onBack={onBack} />
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: spacing[5.5], paddingBottom: 40 }}>
           <View style={{ marginTop: spacing[2] }}>
@@ -185,7 +190,7 @@ export function HelpCenterScreen({
             </View>
           )}
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

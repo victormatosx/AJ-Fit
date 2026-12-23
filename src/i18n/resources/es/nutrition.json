@@ -34,6 +34,14 @@
       "title": "No pudimos generar tu dieta ahora",
       "cta": "Intentar de nuevo"
     },
+    "todayDiaryError": {
+      "title": "No pudimos cargar el consumo de hoy",
+      "cta": "Intentar de nuevo"
+    },
+    "todayDiaryStale": {
+      "title": "Puede haber actualizaciones pendientes",
+      "cta": "Intentar de nuevo"
+    },
     "summary": {
       "title": "HOY",
       "kcalGoal": "META DE KCAL",
@@ -117,6 +125,7 @@
     "previousWeek": "Semana anterior",
     "nextWeek": "Semana siguiente",
     "loadError": "No pudimos cargar el resumen semanal ahora.",
+    "staleNotice": "Puede haber actualizaciones pendientes",
     "overview": "Vista general",
     "average": "Promedio",
     "averageConsumed": "Promedio consumido",
@@ -541,6 +550,7 @@
   },
   "diary": {
     "optionAlreadyRecorded": "Esta opción ya se registró para este día. Se conservaron tus cambios y eliminaciones.",
+    "loadError": "No se pudo cargar este día. Revisa tu conexión.",
     "planEstimate": "Estimación de la dieta",
     "editQuantity": "Editar cantidad",
     "operationFailed": "No se pudo guardar. Comprueba tu conexión e inténtalo de nuevo. Actualiza la aplicación si esta cuenta usa el nuevo diario.",

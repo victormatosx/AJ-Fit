@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { Card, HudCorners } from '../components/ui/Card';
@@ -45,12 +45,17 @@ export function EvolutionUnlockScreen({
 }) {
   const { t, i18n } = useTranslation('evolution');
   const { theme } = useTheme();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component re-measures insets on
+  // every mount, which can paint stale/zero insets on this screen's first
+  // frame.
+  const insets = useSafeAreaInsets();
 
   if (viewModel.kind === 'AUTO_ACTIVATION_NOTICE') {
     const isRenewal = viewModel.activatedType === 'MOTIVATIONAL_RENEWAL';
     return (
       <ScreenBg>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']} accessibilityViewIsModal>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }} accessibilityViewIsModal>
           <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: sizes.screenGutter, paddingVertical: spacing[8], justifyContent: 'center' }}>
             <Card style={{ padding: 24 }}>
               <HudCorners />
@@ -77,7 +82,7 @@ export function EvolutionUnlockScreen({
               </CtaButton>
             </Card>
           </ScrollView>
-        </SafeAreaView>
+        </View>
       </ScreenBg>
     );
   }
@@ -108,7 +113,7 @@ export function EvolutionUnlockScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']} accessibilityViewIsModal>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }} accessibilityViewIsModal>
         <Pressable
           onPress={onClose}
           accessibilityRole="button"
@@ -205,7 +210,7 @@ export function EvolutionUnlockScreen({
             </MonoLabel>
           )}
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

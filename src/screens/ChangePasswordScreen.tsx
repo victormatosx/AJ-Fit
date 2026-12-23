@@ -7,7 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { SupportScreenHeader } from '../components/support/SupportScreenHeader';
 import { CtaButton, CtaText } from '../components/ui/CtaButton';
@@ -26,6 +26,11 @@ import { useScreenFocusEffect } from '../state/ScreenActivity';
 export function ChangePasswordScreen({ onBack }: { onBack: () => void }) {
   const { t } = useTranslation('settings');
   const { theme } = useTheme();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
   const change = useChangePassword();
   const [currentVisible, setCurrentVisible] = useState(false);
   const [newVisible, setNewVisible] = useState(false);
@@ -60,7 +65,7 @@ export function ChangePasswordScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <SupportScreenHeader
           title={t('security.changePassword.screenTitle')}
           onBack={onBack}
@@ -189,7 +194,7 @@ export function ChangePasswordScreen({ onBack }: { onBack: () => void }) {
             </CtaButton>
           </ScrollView>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

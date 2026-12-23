@@ -5,7 +5,7 @@ import type { CustomFoodInput } from '../../services/nutritionFoods';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Text, TextInput, TouchableWithoutFeedback, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Timestamp } from 'firebase/firestore';
 import { ScreenBg } from '../../components/ui/ScreenBg';
 import { Display, MonoLabel } from '../../components/ui/Display';
@@ -59,6 +59,12 @@ export function NutritionProfileScreen({
   const [reviewing, setReviewing] = useState(mode === 'edit');
   const step: ProfileStepId | null = reviewing ? null : steps[stepIndex] ?? null;
   const canContinue = step ? canContinueProfileStep(step, draft, inheritedGoal) : isProfileDraftComplete(inheritedGoal, draft);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — same fix as `NutritionHomeScreen.tsx` (see its doc
+  // comment). This screen fully remounts on every `NutritionShell` route
+  // transition into/out of `'profile'`
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+  const insets = useSafeAreaInsets();
 
   const goNext = () => {
     Keyboard.dismiss();
@@ -80,7 +86,7 @@ export function NutritionProfileScreen({
   return (
     <ScreenBg>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 6 }}>
@@ -118,7 +124,7 @@ export function NutritionProfileScreen({
             </View>
           </View>
         </TouchableWithoutFeedback>
-      </SafeAreaView>
+      </View>
       </KeyboardAvoidingView>
 
     </ScreenBg>

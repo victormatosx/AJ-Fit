@@ -1,7 +1,7 @@
 import { useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
 import React from 'react';
 import { View, Text, Image, ScrollView, Alert } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import Constants from 'expo-constants';
 import { ScreenBg } from '../components/ui/ScreenBg';
@@ -58,6 +58,11 @@ export function ProfileScreen({
   const { user, profile, linkedProviders, logout } = useAuth();
 
   useScreenNavigationPerf('profile', profile ? 'ready' : 'loading');
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
 
   const email = profile?.profile.email ?? user?.email ?? '';
   const athleteFallback = t('fallback.athlete');
@@ -93,7 +98,7 @@ export function ProfileScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <ScrollView contentContainerStyle={{ paddingBottom: 12 }} showsVerticalScrollIndicator={false}>
           {/* athlete header */}
           <View style={{ paddingHorizontal: 22, paddingTop: 12, paddingBottom: 18 }}>
@@ -266,7 +271,7 @@ export function ProfileScreen({
             </Text>
           </View>
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

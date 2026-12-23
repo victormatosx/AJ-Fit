@@ -14,7 +14,7 @@ vi.mock('react-native', () => ({
   Alert: { alert: runtime.alert }, Pressable: 'Pressable', ScrollView: 'ScrollView', Text: 'Text', View: 'View',
   useWindowDimensions: () => ({ fontScale: runtime.fontScale }),
 }));
-vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView' }));
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'SafeAreaView', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({
   t: (key: string, values?: Record<string, unknown>) => {
     const path = key.split('.');
@@ -214,7 +214,21 @@ describe('Resumo Semanal dashboard', () => {
     tree = render({ ...p, error: true });
     (named(tree, 'NutritionErrorState')[0].props.onRetry as () => void)(); expect(p.onRetry).toHaveBeenCalledOnce();
     expect(named(tree, 'ScrollView')).toHaveLength(0);
-    expect(named(tree, 'SafeAreaView')[0].props.edges).toEqual(['top']);
+  });
+
+  // Etapa 3.1 (`docs/audits/visual-integrity-global-adoption.md`) — this
+  // screen used to reserve its top inset via `<SafeAreaView edges={['top']}>`,
+  // whose native host component remeasures on every MOUNT independent of
+  // the already-warm root `SafeAreaProvider` — a visible snap into place
+  // on every return from this screen to `NutritionHomeScreen` (a plain
+  // conditional JSX swap in `NutritionShell.tsx`, not a keep-alive). Now a
+  // plain `View` reads the already-resolved `useSafeAreaInsets()` value
+  // synchronously on the first render — no native round-trip, no second
+  // commit with the wrong geometry.
+  it('reserves its top inset via a plain View + useSafeAreaInsets(), not <SafeAreaView> (no native per-mount remeasurement)', () => {
+    const tree = render();
+    expect(named(tree, 'SafeAreaView')).toHaveLength(0);
+    expect(named(tree, 'View').some((n) => { const s = styles(n); return s?.flex === 1 && 'paddingTop' in s; })).toBe(true);
   });
 
   it('keeps the seven-column graph scrollable at narrow widths and enlarged system fonts', () => {

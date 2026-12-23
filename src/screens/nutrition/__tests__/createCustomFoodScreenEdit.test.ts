@@ -17,13 +17,23 @@ describe('CreateCustomFoodScreen — edit mode reuses the same form/validation',
   });
 
   it('pre-fills every field from editingFood exactly once per opened food, never re-running on every render of the same one', () => {
-    const effectStart = source.indexOf('useEffect(() => {\n    if (!visible) { reset(); return; }');
+    const effectStart = source.indexOf('useEffect(() => {\n    if (!open) { reset(); return; }');
     expect(effectStart).toBeGreaterThan(-1);
-    const effectEnd = source.indexOf('[visible, editingFood?.id]);');
+    const effectEnd = source.indexOf('[open, editingFood?.id]);');
     const effectBody = source.slice(effectStart, effectEnd);
     expect(effectBody).toMatch(/setName\(editingFood\.name\)/);
     expect(effectBody).toMatch(/setKcal\(String\(editingFood\.nutritionPer100g\.kcal\)\)/);
     expect(effectBody).toMatch(/setFiber\(editingFood\.nutritionPer100g\.fiberG != null \? String\(editingFood\.nutritionPer100g\.fiberG\) : ''\)/);
+  });
+
+  // Etapa 3.1 — `open` (defaulting to `visible`) decouples "reset on close"
+  // from "render content", so the one caller that wraps this screen in its
+  // OWN native `<Modal>` (`NutritionShell.tsx`, which must keep `visible`
+  // hardcoded `true` to avoid a blank-mid-close-animation flash) can still
+  // pass the REAL open/closed state for the reset effect to react to.
+  it('exposes `open` (defaulting to `visible`) so a caller using its own outer Modal can decouple "reset on close" from "render content"', () => {
+    expect(source).toMatch(/open = visible,/);
+    expect(source).toMatch(/open\?: boolean;/);
   });
 
   it('handleSave calls updateCustomFood (not createCustomFood) when editingFood is present, reusing the SAME validateCustomFoodForm result', () => {

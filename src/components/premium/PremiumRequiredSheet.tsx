@@ -1,6 +1,6 @@
 import React from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import { Icon } from '../ui/Icon';
@@ -52,6 +52,7 @@ export function PremiumRequiredSheet({
   // for its own dynamic i18n lookups (`LooseT`), since i18next's generated
   // types only accept literal key strings.
   const tLoose = t as unknown as (key: string, opts?: Record<string, unknown>) => string;
+  const insets = useSafeAreaInsets();
   // FASE 6: copy now depends on both WHAT was attempted and the commercial
   // intent (never-subscribed vs. expired) — see premiumCapabilityCopy.ts.
   const { titleKey, descriptionKey } = resolvePremiumActionCopy({
@@ -82,7 +83,7 @@ export function PremiumRequiredSheet({
             borderColor: theme.colors.borderStrong,
           }}
         >
-          <SafeAreaView edges={['bottom']}>
+          <View style={{ paddingBottom: insets.bottom }}>
             <View style={{ padding: sizes.screenGutter, paddingTop: spacing[6] }}>
               <View style={{ alignItems: 'center' }}>
                 <LinearGradient
@@ -145,7 +146,7 @@ export function PremiumRequiredSheet({
                 </Pressable>
               </View>
             </View>
-          </SafeAreaView>
+          </View>
         </Pressable>
       </Pressable>
     </Modal>

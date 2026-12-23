@@ -609,8 +609,8 @@ describe('viewer and sheet close with the vault', () => {
     const viewer = read('src/components/photoVault/PhotoVaultViewer.tsx');
 
     expect(viewer).toContain('<SafeAreaProvider');
-    expect(viewer).toContain('<SafeAreaView');
-    expect(viewer.indexOf('<SafeAreaProvider')).toBeLessThan(viewer.indexOf('<SafeAreaView'));
+    expect(viewer).toContain('<ModalSafeAreaPad');
+    expect(viewer.indexOf('<SafeAreaProvider')).toBeLessThan(viewer.indexOf('<ModalSafeAreaPad'));
     expect(viewer).toContain("edges={['top', 'right', 'bottom', 'left']}");
     expect(viewer).toContain('paddingTop: 12');
     expect(viewer).toContain('paddingBottom: 12');

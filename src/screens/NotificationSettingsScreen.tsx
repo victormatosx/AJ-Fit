@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Animated, AppState, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { doc, onSnapshot } from 'firebase/firestore';
 
@@ -286,6 +286,11 @@ export function NotificationSettingsScreen({ onBack }: { onBack?: () => void }) 
   const { user } = useAuth();
   const uid = user?.uid ?? null;
   const { t } = useTranslation(['common', 'notifications']);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
 
   // Seeded synchronously from the in-memory hints below instead of
   // null/undefined — both are warmed at app boot (well before this screen
@@ -500,7 +505,7 @@ export function NotificationSettingsScreen({ onBack }: { onBack?: () => void }) 
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <View
           style={{
             paddingHorizontal: 22,
@@ -616,7 +621,7 @@ export function NotificationSettingsScreen({ onBack }: { onBack?: () => void }) 
             </View>
           </View>
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

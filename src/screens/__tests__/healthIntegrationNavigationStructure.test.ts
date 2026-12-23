@@ -61,10 +61,11 @@ describe('AppShell — HealthIntegrationScreen wiring (unchanged, now reached vi
     expect(overlayOpenBlock).toContain('showHealthIntegration');
   });
 
-  it('renders HealthIntegrationScreen gated by its flag, remounting per uid like other identity-sensitive secondary screens', () => {
-    const renderIndex = APP_SHELL_CODE.indexOf('showHealthIntegration ? (');
+  it('renders HealthIntegrationScreen inside a kept-alive PersistentScreen gated by its flag (Etapa 3.1 — was a bare conditional, causing a full native-check reload every reopen), remounting per uid like other identity-sensitive secondary screens', () => {
+    const renderIndex = APP_SHELL_CODE.indexOf('active={showHealthIntegration}');
     expect(renderIndex).toBeGreaterThan(-1);
     const block = APP_SHELL_CODE.slice(renderIndex, APP_SHELL_CODE.indexOf('<HealthIntegrationScreen', renderIndex) + 400);
+    expect(block).toContain('inactiveMode="materialized"');
     expect(block).toContain('<HealthIntegrationScreen');
     expect(block).toContain("key={user?.uid ?? 'signed-out'}");
     expect(block).toContain('onBack={() => setShowHealthIntegration(false)}');

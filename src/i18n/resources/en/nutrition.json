@@ -34,6 +34,14 @@
       "title": "We couldn't generate your diet right now",
       "cta": "Try again"
     },
+    "todayDiaryError": {
+      "title": "We couldn't load today's consumption",
+      "cta": "Try again"
+    },
+    "todayDiaryStale": {
+      "title": "There may be pending updates",
+      "cta": "Try again"
+    },
     "summary": {
       "title": "TODAY",
       "kcalGoal": "KCAL GOAL",
@@ -117,6 +125,7 @@
     "previousWeek": "Previous week",
     "nextWeek": "Next week",
     "loadError": "We couldn't load the weekly summary right now.",
+    "staleNotice": "There may be pending updates",
     "overview": "Overview",
     "average": "Average",
     "averageConsumed": "Average consumed",
@@ -541,6 +550,7 @@
   },
   "diary": {
     "optionAlreadyRecorded": "This option was already recorded for this day. Your edits and deletions were preserved.",
+    "loadError": "Couldn't load this day. Check your connection.",
     "planEstimate": "Diet estimate",
     "editQuantity": "Edit quantity",
     "operationFailed": "Unable to save. Check your connection and try again. Update the app if this account uses the new diary.",

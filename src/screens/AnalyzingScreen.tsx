@@ -12,7 +12,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import Reanimated, { cancelAnimation, Easing as UIEasing, useAnimatedRef, useSharedValue, withTiming } from 'react-native-reanimated';
 import { CircularProgressRing } from '../components/ui/CircularProgressRing';
 import { useAjFunnelDirector } from '../components/onboarding/AjFunnelStage';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import { Icon } from '../components/ui/Icon';
@@ -321,7 +321,7 @@ export function AnalyzingScreen({
       : { outcomeKey: 'technicalError' as const, action: 'retry' as const };
     return (
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <View style={{ flex: 1, paddingHorizontal: 24, justifyContent: 'center', gap: 16 }}>
             <Text
               style={{
@@ -375,7 +375,7 @@ export function AnalyzingScreen({
               </Pressable>
             ) : null}
           </View>
-        </SafeAreaView>
+        </View>
       </View>
     );
   }
@@ -409,7 +409,7 @@ export function AnalyzingScreen({
   if (variant === 'onboarding') {
     return (
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <View style={{ flex: 1, paddingHorizontal: 24, paddingTop: compact ? 20 : 36, paddingBottom: 12 }}>
             <Reanimated.View ref={ringRef} collapsable={false} accessibilityLiveRegion="polite"
               style={{ width: ringSize, height: ringSize, alignSelf: 'center', marginBottom: compact ? 18 : 26 }}>
@@ -444,7 +444,7 @@ export function AnalyzingScreen({
               </Text>
             </Pressable>
           </View>
-        </SafeAreaView>
+        </View>
       </View>
     );
   }
@@ -479,7 +479,7 @@ export function AnalyzingScreen({
       {/* Only the top edge is a safe-area inset: the design's own 36pt
           bottom gap already clears the home indicator, and adding the inset
           on top of it would push the checklist off a 844pt screen. */}
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <View
           style={{
             flex: 1,
@@ -627,7 +627,7 @@ export function AnalyzingScreen({
             </Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

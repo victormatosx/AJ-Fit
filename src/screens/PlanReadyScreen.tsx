@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import {
   AqMonoLabel,
@@ -269,7 +269,7 @@ export function PlanReadyScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <ScrollView
           showsVerticalScrollIndicator={false}
           onScroll={handleScroll}
@@ -553,7 +553,7 @@ export function PlanReadyScreen({
             </AqRise>
           ) : null}
         </ScrollView>
-      </SafeAreaView>
+      </View>
 
       <View
         onLayout={(event) => setCtaFooterHeight(event.nativeEvent.layout.height)}

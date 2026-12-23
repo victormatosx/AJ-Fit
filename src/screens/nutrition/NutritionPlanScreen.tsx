@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../components/ui/Icon';
 import { DailyNutritionSummary } from '../../components/nutrition/MacroProgress';
 import { MealCard } from '../../components/nutrition/MealCard';
@@ -22,10 +22,18 @@ export function NutritionPlanScreen({
     fatG: plan.engineSnapshot.output.macros.fatG,
     fiberG: plan.engineSnapshot.output.macros.fiberG,
   };
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — same fix as `NutritionHomeScreen.tsx` (see its doc
+  // comment): the native host component remeasures on every mount,
+  // independent of the warm root `SafeAreaProvider`. This screen fully
+  // remounts on every `NutritionShell` route transition into/out of
+  // `'plan'`/`'historicalPlan'` (`docs/audits/
+  // visual-integrity-global-adoption.md`, Etapa 3.1).
+  const insets = useSafeAreaInsets();
 
   return (
     <View style={{ flex: 1, backgroundColor: NU.bg }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <NuSheetHeader title={historical ? t('history.title') : t('plan.title')} onBack={onBack} />
 
         {/* 120, not 40 — this screen renders full-bleed behind AppShell's
@@ -63,7 +71,7 @@ export function NutritionPlanScreen({
             {t('plan.disclaimer')}
           </Text>
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { Display, MonoLabel, Slash } from '../components/ui/Display';
@@ -67,6 +67,11 @@ export function MyPlanScreen({
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
   const [permanentPreferences, setPermanentPreferences] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [effectiveViewContext, setEffectiveViewContext] = useState<ManualSubstitutionUserContext | null>(null);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component re-measures insets on
+  // every mount, which can paint stale/zero insets on this screen's first
+  // frame.
+  const insets = useSafeAreaInsets();
 
   const plan = prescription.status === 'SUCCESS' ? (prescription.plan as WorkoutProgramSnapshot) : null;
   const answers = questionnaire?.answers ?? null;
@@ -174,7 +179,7 @@ export function MyPlanScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <View
           style={{
             flexDirection: 'row',
@@ -550,7 +555,7 @@ export function MyPlanScreen({
             ) : null}
           </ScrollView>
         )}
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

@@ -8,7 +8,7 @@ const hook = readFileSync('src/onboarding/useOnboardingFunnel.ts', 'utf8');
 
 describe('notification onboarding composition', () => {
   it('uses the existing permission service, shared CTA, progress and safe areas without authentication or network registration', () => {
-    for (const expected of ['getNotificationPermissionStatus', 'requestNotificationPermission', '<CtaButton', '<SegBar', "edges={['top', 'bottom']}", 'accessibilityRole="header"', 'accessibilityState={{ busy }}']) {
+    for (const expected of ['getNotificationPermissionStatus', 'requestNotificationPermission', '<CtaButton', '<SegBar', 'paddingTop: insets.top, paddingBottom: insets.bottom', 'accessibilityRole="header"', 'accessibilityState={{ busy }}']) {
       expect(screen).toContain(expected);
     }
     expect(screen).not.toMatch(/useAuth|pushDeviceRegistration|getPushToken|httpsCallable|requestPermissionsAsync/);

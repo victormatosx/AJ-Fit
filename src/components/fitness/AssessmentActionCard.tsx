@@ -1,6 +1,6 @@
 import React from 'react';
 import { Modal, Pressable, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { Icon, type IconName } from '../ui/Icon';
 import { MonoLabel } from '../ui/Display';
@@ -110,6 +110,7 @@ export function AssessmentActionCard({
 }) {
   const { t } = useTranslation('assessment');
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
 
   // The selector and both possible destinations are native Modal-based
   // surfaces. Dismiss this modal in the same press that dispatches the
@@ -139,7 +140,7 @@ export function AssessmentActionCard({
             borderColor: theme.colors.borderStrong,
           }}
         >
-          <SafeAreaView edges={['bottom']}>
+          <View style={{ paddingBottom: insets.bottom }}>
             <View style={{ paddingHorizontal: sizes.screenGutter, paddingTop: spacing[2] }}>
               <View
                 style={{
@@ -210,7 +211,7 @@ export function AssessmentActionCard({
                 </PremiumAction>
               </View>
             </View>
-          </SafeAreaView>
+          </View>
         </Pressable>
       </Pressable>
     </Modal>

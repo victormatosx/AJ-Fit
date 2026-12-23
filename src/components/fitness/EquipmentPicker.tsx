@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, Pressable, ScrollView, TextInput } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import { useTranslation } from 'react-i18next';
 import { Display, Slash } from '../ui/Display';
@@ -233,6 +233,7 @@ type Props = {
 
 export function EquipmentPicker({ value, onChange, onDone, onBack, stepLabel }: Props) {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   const { t } = useTranslation(['quiz', 'common']);
   const tLoose = t as unknown as LooseT;
   const selected = value || [];
@@ -310,7 +311,7 @@ export function EquipmentPicker({ value, onChange, onDone, onBack, stepLabel }: 
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         {/* Header */}
         <View
           style={{
@@ -674,7 +675,7 @@ export function EquipmentPicker({ value, onChange, onDone, onBack, stepLabel }: 
             <Icon name="arrow-right" size={18} color={theme.colors.primaryForeground} />
           </Pressable>
         </View>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

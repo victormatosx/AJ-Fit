@@ -1,5 +1,5 @@
 import { Pressable, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { Display, MonoLabel } from '../components/ui/Display';
@@ -13,6 +13,11 @@ const AUTO_RETURN_MS = 3000;
 export function SupportSuccessScreen({ onBack }: { onBack: () => void }) {
   const { t } = useTranslation('support');
   const { theme } = useTheme();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
 
   // Auto-return is tied to ACTIVATION, not mount: this screen is
   // prewarmed+materialized (docs/23_navegacao_e_lifecycle.md §14) and stays
@@ -29,7 +34,7 @@ export function SupportSuccessScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1, paddingHorizontal: spacing[6], justifyContent: 'center' }}>
+      <View style={{ flex: 1, paddingHorizontal: spacing[6], justifyContent: 'center', paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View style={{ alignItems: 'center' }}>
           <Icon name="check" size={40} color={theme.colors.statusSuccessText} stroke={2.4} />
 
@@ -52,7 +57,7 @@ export function SupportSuccessScreen({ onBack }: { onBack: () => void }) {
             <Text style={{ color: theme.colors.textMuted, fontFamily: theme.fonts.uiMed, fontSize: 13 }}>{t('success.back')}</Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

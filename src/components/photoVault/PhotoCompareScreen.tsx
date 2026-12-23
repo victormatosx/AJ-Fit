@@ -17,11 +17,12 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { CtaButton } from '../ui/CtaButton';
 import { Icon } from '../ui/Icon';
+import { ModalSafeAreaPad } from '../ui/ModalSafeAreaPad';
 import { Display, MonoLabel, Slash } from '../ui/Display';
 import {
   PHOTO_COMPARE_POSTER_ASPECT_RATIO,
@@ -409,7 +410,7 @@ export function PhotoCompareScreen({
           viewer does this. */}
       <SafeAreaProvider style={{ flex: 1 }}>
         <View style={{ flex: 1, backgroundColor: colors.bg }}>
-          <SafeAreaView style={{ flex: 1 }} edges={['top', 'right', 'bottom', 'left']}>
+          <ModalSafeAreaPad style={{ flex: 1 }} edges={['top', 'right', 'bottom', 'left']}>
             <View
               style={{
                 flexDirection: 'row',
@@ -518,7 +519,7 @@ export function PhotoCompareScreen({
                 }}
               />
             )}
-          </SafeAreaView>
+          </ModalSafeAreaPad>
         </View>
       </SafeAreaProvider>
     </Modal>

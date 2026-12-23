@@ -41,12 +41,18 @@ import type {
 } from '../../types/nutrition';
 import { type ProfileDraft } from '../../nutrition/ui/profileSteps';
 import { foodPickOriginToDiarySource } from '../../nutrition/ui/diaryModel';
-import { mapGenerationRequestError, type GenerationRequestErrorKey } from '../../nutrition/ui/generationStage';
-import { endOfLocalWeek, todayLocalDate, shiftLocalDate, isFutureLocalDate, startOfLocalWeek } from '../../nutrition/ui/localDate';
+import { mapGenerationRequestError, shouldShowNutritionGeneratingScreen, type GenerationRequestErrorKey } from '../../nutrition/ui/generationStage';
+import {
+  endOfLocalWeek, todayLocalDate, scheduleLocalMidnightResync, resyncedTodayLocalDate, shiftLocalDate, isFutureLocalDate, startOfLocalWeek,
+} from '../../nutrition/ui/localDate';
 import {
   buildNutritionWeeklySummary, buildNutritionWeeklyWeightSummary, nextNutritionWeek, previousNutritionWeek,
 } from '../../nutrition/weekly';
 import { useAssessments } from '../../hooks/useAssessments';
+import { usePresentationGate } from '../../hooks/usePresentationGate';
+import { resolveTodayDiarySource } from '../../nutrition/ui/homePresentation';
+import { isDefinitiveFirestoreError } from '../../lib/firestoreErrorSeverity';
+import { cancellableSubscribe } from '../../lib/cancellableSubscribe';
 import { NutritionHomeScreen, type NutritionHomeState } from './NutritionHomeScreen';
 import { NutritionProfileScreen } from './NutritionProfileScreen';
 import { NutritionGeneratingScreen } from './NutritionGeneratingScreen';
@@ -69,6 +75,11 @@ import { countBucket, trackNutritionEvent } from '../../nutrition/analytics';
 import { buildFoodLogSuggestions, recentFoodLogIds } from '../../nutrition/foodLog/recent';
 
 const onSnapshot = instrumentFirestoreSnapshot('nutrition-shell', 'nutrition', navSdkOnSnapshot);
+// Stable reference (not a fresh `[]` literal on every render) so
+// `weeklyLogsForConsumers` doesn't spuriously change identity — and
+// therefore doesn't spuriously invalidate `useMemo`s keyed on it — every
+// single render while a stale/pending week is being collapsed to "no logs".
+const EMPTY_WEEKLY_LOGS: NutritionDailyLogDoc[] = [];
 
 
 type Route =
@@ -97,6 +108,11 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   const [profileLoaded, setProfileLoaded] = useState(false);
   const [baseLoaded, setBaseLoaded] = useState(false);
   const [baseError, setBaseError] = useState(false);
+  // Set only when `isDefinitiveFirestoreError` classifies the error as a
+  // real access revocation (`permission-denied`/`unauthenticated`), never
+  // for a transient failure — see `src/lib/firestoreErrorSeverity.ts` and
+  // `docs/audits/visual-integrity-foundation-hardening.md` §1.
+  const [baseErrorDefinitive, setBaseErrorDefinitive] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
   const [plan, setPlan] = useState<NutritionPlanDoc | null>(null);
@@ -132,7 +148,19 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   // Diary.
   const [diaryVisible, setDiaryVisible] = useState(false);
   const [diaryDate, setDiaryDate] = useState(() => todayLocalDate());
-  const [todayDiary, setTodayDiary] = useState<NutritionDailyLogDoc | null>(null);
+  // `undefined` = not yet resolved for the current (uid, day) identity —
+  // distinct from `null` (resolved, no entries logged today). Consumers
+  // must never treat `undefined` as "zero consumed" or "no next meal"; see
+  // `NutritionHomeScreen`'s `kind: 'plan'` branch.
+  const [todayDiary, setTodayDiary] = useState<NutritionDailyLogDoc | null | undefined>(undefined);
+  const [todayDiaryLoaded, setTodayDiaryLoaded] = useState(false);
+  // Firestore's `onSnapshot` error callback is TERMINAL for that listener
+  // (SDK contract: "No further callbacks will occur" — confirmed against
+  // this project's installed `firebase/firestore` typings) — so an error
+  // can never self-heal; it only ever clears when a brand-new subscription
+  // starts (identity change or `todayDiaryRetryKey` bump below).
+  const [todayDiaryError, setTodayDiaryError] = useState(false);
+  const [todayDiaryRetryKey, setTodayDiaryRetryKey] = useState(0);
   const [diaryDay, setDiaryDay] = useState<NutritionDailyLogDoc | null>(null);
   const [diaryLoaded, setDiaryLoaded] = useState(false);
   const [diaryFoodTarget, setDiaryFoodTarget] = useState<NutritionMealSlot | null>(null);
@@ -220,7 +248,14 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
     return onSnapshot(doc(db, 'users', uid, 'nutritionProfile', 'current'), (snapshot) => {
       setProfile(snapshot.exists() ? snapshot.data() as NutritionProfileType<Timestamp> : null);
       setProfileLoaded(true);
-    }, () => { setBaseError(true); setProfileLoaded(true); });
+    }, (error) => {
+      setBaseError(true);
+      setProfileLoaded(true);
+      // Access to the profile was just revoked (not a network blip) —
+      // invalidate the retained profile immediately rather than keep
+      // showing it under a now-denied identity.
+      if (isDefinitiveFirestoreError(error)) { setBaseErrorDefinitive(true); setProfile(null); }
+    });
   }, [uid, reloadKey]);
 
   useEffect(() => {
@@ -234,7 +269,11 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
       if (typeof id === 'string') {
         setGenerationId(id);
       }
-    }, () => { setBaseError(true); setEnrollmentLoaded(true); });
+    }, (error) => {
+      setBaseError(true);
+      setEnrollmentLoaded(true);
+      if (isDefinitiveFirestoreError(error)) setBaseErrorDefinitive(true);
+    });
   }, [uid, reloadKey]);
 
   useEffect(() => {
@@ -267,7 +306,12 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   useEffect(() => {
     if (!uid) return;
     let cancelled = false;
+    // The single reset point for the shared `baseError`/`baseErrorDefinitive`
+    // flags (all four error-producing effects below feed them) — a retry
+    // (`reloadKey` bump) always runs this effect too, so this is where a
+    // previous definitive error actually gets cleared on retry/reload.
     setBaseError(false);
+    setBaseErrorDefinitive(false);
     resolveNutritionPhysicalContext(uid)
       .then((physical) => {
         if (cancelled) return;
@@ -275,7 +319,12 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
         setCurrentWeightKg(physical?.weightKg ?? null);
         setBaseLoaded(true);
       })
-      .catch(() => { if (!cancelled) { setBaseError(true); setBaseLoaded(true); } });
+      .catch((error) => {
+        if (cancelled) return;
+        setBaseError(true);
+        setBaseLoaded(true);
+        if (isDefinitiveFirestoreError(error)) setBaseErrorDefinitive(true);
+      });
     return () => { cancelled = true; };
   }, [uid, reloadKey, latestAssessmentWeightKg]);
 
@@ -321,7 +370,14 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   useEffect(() => {
     if (!uid) return;
     setPlanLoaded(false);
-    return subscribeToActiveNutritionPlan(uid, (next) => { setPlan(next); setPlanLoaded(true); }, () => { setBaseError(true); setPlanLoaded(true); });
+    return subscribeToActiveNutritionPlan(uid, (next) => { setPlan(next); setPlanLoaded(true); }, (error) => {
+      setBaseError(true);
+      setPlanLoaded(true);
+      // Access to the plan was just revoked (not a network blip) —
+      // invalidate the retained plan immediately rather than keep it
+      // displayed under a now-denied identity.
+      if (isDefinitiveFirestoreError(error)) { setBaseErrorDefinitive(true); setPlan(null); }
+    });
   }, [uid, reloadKey]);
 
   // Resumes tracking an in-flight generation across navigation/app restarts
@@ -335,7 +391,11 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
         setGenerationId(next.generationId);
         setRoute((current) => (current.name === 'generating' ? current : { name: 'generating' }));
       }
-    }, () => { setBaseError(true); setActiveJobLoaded(true); });
+    }, (error) => {
+      setBaseError(true);
+      setActiveJobLoaded(true);
+      if (isDefinitiveFirestoreError(error)) { setBaseErrorDefinitive(true); setActiveJob(null); }
+    });
   }, [uid, reloadKey]);
 
   useEffect(() => {
@@ -361,42 +421,200 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   }, [job, plan, generationId]);
 
   // Today's diary — drives NutritionHome's real consumption summary.
+  // `todayKey` is NOT derived fresh on every render (that would resubscribe
+  // every render); it is re-synced two ways, event-driven rather than by
+  // polling Firebase or the clock:
+  //  1. On an 'active' AppState transition (catches "app was backgrounded
+  //     across midnight, or across a timezone change" — `todayLocalDate()`
+  //     re-reads the runtime's CURRENT timezone offset, so a travel-induced
+  //     timezone change needs no separate detection).
+  //  2. A one-shot timer scheduled for the next local midnight, rescheduling
+  //     itself after each fire — catches "app stays open continuously
+  //     through midnight", which (1) alone cannot, since no AppState event
+  //     fires in that case. Neither mechanism is a polling loop: each is a
+  //     single pending timer/listener at a time, re-armed only after firing.
+  const [todayKey, setTodayKey] = useState(() => todayLocalDate());
   useEffect(() => {
-    if (!uid) return;
-    const today = todayLocalDate();
-    return subscribeToDiaryDay(uid, today, setTodayDiary);
-  }, [uid]);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') setTodayKey((previous) => resyncedTodayLocalDate(previous));
+    });
+    return () => sub.remove();
+  }, []);
+  useEffect(() => scheduleLocalMidnightResync(() => setTodayKey((previous) => resyncedTodayLocalDate(previous))), []);
+  // `todayDiaryOwnerKey` tags which (uid, day) the CURRENT `todayDiary`/
+  // `todayDiaryLoaded`/`todayDiaryError` values actually belong to — set
+  // ONLY inside the async subscription callbacks below, NEVER during
+  // render and never inside the synchronous part of an effect. This is a
+  // structural guarantee, not a transient "just changed" detector: an
+  // earlier revision used `useIdentityJustChanged` for this, which turned
+  // out to be unsound (`docs/audits/visual-integrity-foundation-hardening.md`
+  // §2 — Etapa 2.2) — React's render-phase-update mechanism immediately
+  // re-invokes a component that calls `setState` during its own render,
+  // and by the second (winning) invocation the hook's own internal "seen"
+  // state had already caught up, silently undoing the very protection it
+  // was meant to provide. `todayDiaryOwnerKey`, by contrast, is compared
+  // directly: it is NOT mutated by anything that runs during render, so it
+  // reliably still holds the PREVIOUS key on every invocation of the render
+  // that follows an identity change — first pass or any React-internal
+  // repeat — until the new subscription's callback genuinely fires.
+  const [todayDiaryOwnerKey, setTodayDiaryOwnerKey] = useState<string | null>(null);
+  const todayDiaryCurrentKey = uid ? `${uid}:${todayKey}` : null;
+  const todayDiaryIsCurrent = todayDiaryOwnerKey === todayDiaryCurrentKey;
+  useEffect(() => {
+    if (!uid) { setTodayDiary(undefined); setTodayDiaryLoaded(false); setTodayDiaryError(false); return; }
+    setTodayDiary(undefined);
+    setTodayDiaryLoaded(false);
+    setTodayDiaryError(false);
+    const subscriptionKey = `${uid}:${todayKey}`;
+    // `cancellableSubscribe` closes a race the owner-key tag alone cannot
+    // — see its own doc comment for the full A -> B -> A explanation
+    // (`docs/audits/visual-integrity-foundation-hardening.md` §27, Etapa 3
+    // foundation-pendency check #3).
+    return cancellableSubscribe<NutritionDailyLogDoc | null>(
+      (onDay, onError) => subscribeToDiaryDay(uid, todayKey, onDay, onError),
+      (day) => { setTodayDiary(day); setTodayDiaryLoaded(true); setTodayDiaryOwnerKey(subscriptionKey); },
+      // No fallback value is written here for a TRANSIENT error —
+      // `todayDiaryLoaded` simply never becomes `true` if nothing had
+      // resolved before the error, which `resolveTodayDiarySource` below
+      // reads as `'error'` (a neutral, recoverable state), never as
+      // `'resolved', value: null` (a fabricated "confirmed empty"). If
+      // something HAD already resolved, `todayDiaryLoaded` is already
+      // `true` and stays `true` — the retained value keeps being shown,
+      // exactly as before. A DEFINITIVE error (access revoked) is
+      // different: it invalidates whatever was retained immediately,
+      // rather than letting a revoked identity's last-known consumption
+      // keep being displayed (Etapa 2.3 — same classification already
+      // applied to the main profile/plan/enrollment/activeJob gate, now
+      // extended to the diary). The owner tag is recorded either way so a
+      // definitively-stuck subscription never masquerades as belonging to
+      // a later identity.
+      (error) => {
+        if (isDefinitiveFirestoreError(error)) { setTodayDiary(undefined); setTodayDiaryLoaded(false); }
+        setTodayDiaryError(true);
+        setTodayDiaryOwnerKey(subscriptionKey);
+      },
+    );
+  }, [uid, todayKey, todayDiaryRetryKey]);
+  const todayDiarySource = resolveTodayDiarySource({
+    loaded: todayDiaryLoaded, error: todayDiaryError, value: todayDiary, identityJustChanged: !todayDiaryIsCurrent,
+  });
+  // Safe, collapsed value for consumers with a narrower (non-tri-state)
+  // contract — currently only `RegisterMealScreen`'s `day` prop.
+  const todayDiaryForConsumers: NutritionDailyLogDoc | null = todayDiarySource.status === 'resolved' ? (todayDiarySource.value as NutritionDailyLogDoc | null) : null;
 
-  // The diary modal's own (possibly past) date.
+  // The diary modal's own (possibly past) date. Same structural guarantee
+  // as `todayDiaryOwnerKey` above: `diaryDayOwnerKey` is set ONLY inside the
+  // subscription callback, never during render, so it reliably still
+  // reflects the PREVIOUS (uid, date) on every render that follows a
+  // change — including a date change from the modal's own prev/next-day
+  // buttons, or the modal being closed and reopened on a different date —
+  // until the new subscription genuinely resolves. Without this, reopening
+  // the modal on a different date (or paging prev/next) could show the
+  // PREVIOUS date's `diaryDay` content labeled under the new date for one
+  // render (`docs/audits/visual-integrity-foundation-hardening.md` §2,
+  // Etapa 2.2 — same class of gap as `todayDiary`, now closed here too).
+  const [diaryDayOwnerKey, setDiaryDayOwnerKey] = useState<string | null>(null);
+  // Same tri-state gap `todayDiary` had before Etapa 2.3: without this, a
+  // terminal `subscribeToDiaryDay` error left `diaryLoaded` permanently
+  // `false` with no distinct signal, so `NutritionDiaryScreen` showed an
+  // indefinitely-pulsing skeleton with no recoverable action.
+  const [diaryDayError, setDiaryDayError] = useState(false);
+  const [diaryDayRetryKey, setDiaryDayRetryKey] = useState(0);
+  const diaryDayCurrentKey = uid && diaryVisible ? `${uid}:${diaryDate}` : null;
+  const diaryDayIsCurrent = diaryDayOwnerKey === diaryDayCurrentKey;
   useEffect(() => {
     if (!uid || !diaryVisible) return;
     setDiaryLoaded(false);
-    return subscribeToDiaryDay(uid, diaryDate, (day) => { setDiaryDay(day); setDiaryLoaded(true); });
-  }, [uid, diaryVisible, diaryDate]);
+    setDiaryDayError(false);
+    const key = `${uid}:${diaryDate}`;
+    // Same `cancellableSubscribe` guard as `todayDiary`'s effect above — the
+    // modal's own prev/next-day navigation is the most direct way to
+    // produce a same-string-key A -> B -> A sequence fast enough to race
+    // Firestore's internal async (un)listen queue.
+    return cancellableSubscribe<NutritionDailyLogDoc | null>(
+      (onDay, onError) => subscribeToDiaryDay(uid, diaryDate, onDay, onError),
+      (day) => { setDiaryDay(day); setDiaryLoaded(true); setDiaryDayError(false); setDiaryDayOwnerKey(key); },
+      (error) => {
+        if (isDefinitiveFirestoreError(error)) { setDiaryDay(null); setDiaryLoaded(false); }
+        setDiaryDayError(true);
+        setDiaryDayOwnerKey(key);
+      },
+    );
+  }, [uid, diaryVisible, diaryDate, diaryDayRetryKey]);
+  // `NutritionDiaryScreen` already treats `dayLoaded=false` as "show a
+  // skeleton, never a fabricated empty/zero day" — gating `dayLoaded` on
+  // `diaryDayIsCurrent` reuses that exact same existing behavior for the
+  // "stale date" case, with no change to that screen's own rendering logic.
+  const diaryDayForConsumers = diaryDayIsCurrent ? diaryDay : null;
+  const diaryDayErrorForConsumers = diaryDayIsCurrent && diaryDayError && !diaryLoaded;
+  const diaryLoadedForConsumers = diaryLoaded && diaryDayIsCurrent;
 
+  // Etapa 3 — `weeklyLogs`/`weeklyLoaded` had neither an owner-key tag nor a
+  // definitive-error classification, unlike `todayDiary`/`diaryDay` above:
+  // switching weeks (`onPreviousWeek`/`onNextWeek`) set `weeklyLoaded=false`
+  // only inside the EFFECT (post-commit), so the render that immediately
+  // follows a week change still had the PREVIOUS week's `weeklyLogs` paired
+  // with a stale `weeklyLoaded=true` — fed into `buildNutritionWeeklySummary`
+  // with the NEW week's dates, which reads as a fully "empty week" (every
+  // day `hasLog:false`) for one render, not "loading." A later TRANSIENT
+  // error also unconditionally set `weeklyError=true`, which alone gated
+  // `NutritionWeeklySummaryScreen`'s error branch — discarding an already
+  // resolved, valid summary instead of retaining it (`docs/audits/
+  // visual-integrity-foundation-hardening.md` §27, Etapa 3). Same owner-key
+  // + `cancelled` guard + `isDefinitiveFirestoreError` treatment as
+  // `todayDiary`/`diaryDay`, applied here for the first time.
+  const [weeklyLogsOwnerKey, setWeeklyLogsOwnerKey] = useState<string | null>(null);
+  const weeklyLogsCurrentKey = uid ? `${uid}:${selectedWeekStart}` : null;
+  const weeklyLogsIsCurrent = weeklyLogsOwnerKey === weeklyLogsCurrentKey;
   useEffect(() => {
     if (!uid) return;
     setWeeklyLoaded(false);
     setWeeklyError(false);
-    return subscribeToDiaryWeek(
-      uid, selectedWeekStart, selectedWeekEnd,
-      (days) => { setWeeklyLogs(days); setWeeklyLoaded(true); },
-      () => { setWeeklyError(true); setWeeklyLoaded(true); },
+    const key = `${uid}:${selectedWeekStart}`;
+    return cancellableSubscribe<NutritionDailyLogDoc[]>(
+      (onDays, onError) => subscribeToDiaryWeek(uid, selectedWeekStart, selectedWeekEnd, onDays, onError),
+      (days) => { setWeeklyLogs(days); setWeeklyLoaded(true); setWeeklyLogsOwnerKey(key); },
+      (error) => {
+        if (isDefinitiveFirestoreError(error)) { setWeeklyLogs([]); setWeeklyLoaded(false); }
+        setWeeklyError(true);
+        setWeeklyLogsOwnerKey(key);
+      },
     );
   }, [uid, selectedWeekStart, selectedWeekEnd, weeklyRetryKey]);
+  // Collapsed, safe values for every consumer below — pending/stale-week
+  // reads as "no logs yet for this week" (the loading skeleton/retained
+  // summary covers it), never the previous week's logs mislabeled as the
+  // current one's.
+  const weeklyLogsForConsumers = weeklyLogsIsCurrent ? weeklyLogs : EMPTY_WEEKLY_LOGS;
+  const weeklyLoadedForConsumers = weeklyLoaded && weeklyLogsIsCurrent;
+  // A transient error never overrides an already-retained, valid summary —
+  // only shown when there is nothing resolved to fall back to (mirrors
+  // `resolveTodayDiarySource`'s "loaded wins over error" priority).
+  const weeklyErrorForConsumers = weeklyError && weeklyLogsIsCurrent && !weeklyLoadedForConsumers;
+  // Etapa 3.1 — closing the SAME gap `todayDiary` had before its own
+  // `stale` fix: once `weeklyLoadedForConsumers` is `true`, a LATER
+  // transient error can never flip `weeklyErrorForConsumers` back to
+  // `true` (by design — that flag exists specifically so a transient error
+  // never discards retained content). Without a separate `stale` signal,
+  // the retry affordance (`onRetry`, wired to `weeklyRetryKey`) became
+  // permanently unreachable the moment the week had loaded once, and the
+  // retained week's totals kept being shown as if the listener were still
+  // live — with no indication to the user that it had actually died
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+  const weeklyStaleForConsumers = weeklyError && weeklyLoadedForConsumers;
 
   const weeklySummary = useMemo(() => buildNutritionWeeklySummary({
     weekStartLocalDate: selectedWeekStart,
-    logs: weeklyLogs,
+    logs: weeklyLogsForConsumers,
     plans: plans.length > 0 ? plans : plan ? [plan] : [],
-  }), [plan, plans, selectedWeekStart, weeklyLogs]);
+  }), [plan, plans, selectedWeekStart, weeklyLogsForConsumers]);
   // Reuse the already-subscribed bounded week: personalization adds no
   // diary reads to the per-keystroke catalog hot path.
-  const recentFoodIds = useMemo(() => recentFoodLogIds(weeklyLogs, 20), [weeklyLogs]);
+  const recentFoodIds = useMemo(() => recentFoodLogIds(weeklyLogsForConsumers, 20), [weeklyLogsForConsumers]);
   // Etapa 8 — "priorizar alimentos recentes e frequentemente consumidos
   // quando a busca estiver vazia": same already-subscribed week, zero
   // extra reads (see `buildFoodLogSuggestions`'s doc comment).
-  const foodLogSuggestions = useMemo(() => buildFoodLogSuggestions(weeklyLogs, 12), [weeklyLogs]);
+  const foodLogSuggestions = useMemo(() => buildFoodLogSuggestions(weeklyLogsForConsumers, 12), [weeklyLogsForConsumers]);
 
   const weeklyWeight = useMemo(() => buildNutritionWeeklyWeightSummary({
     weekEndLocalDate: selectedWeekEnd,
@@ -710,15 +928,42 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
     setHistoryVisible(true);
   };
 
+  // Etapa 2.2: the "previous identity's data visible for one render under
+  // the new uid" window (`docs/audits/visual-integrity-foundation-hardening.md`
+  // §2/§6) is now closed structurally — `AppShell.tsx` keys `NutritionShell`
+  // on `uid` (`key={uid ?? 'signed-out'}`), so an account switch fully
+  // unmounts/remounts this component; every `xLoaded` flag and data value
+  // starts at its true initial value for the new identity, with no stale
+  // value left over to leak. An earlier revision tried to solve this
+  // in-place with a `useIdentityJustChanged` hook — removed after
+  // confirming it was unsound: React immediately re-invokes a component
+  // that calls `setState` during its own render, and by that second
+  // (winning) invocation the hook's own "seen" state had already caught up,
+  // silently cancelling the very protection it was meant to provide. A full
+  // remount has no such subtlety to reason about — React's mount/unmount
+  // contract is unconditional.
   const initialSourcesReady = Boolean(uid && baseLoaded && profileLoaded && enrollmentLoaded && activeJobLoaded && generationEnabled != null);
   // Keep this screen's existing data/empty state during background revalidation.
   // The latch is identity-scoped, not a new cache; source snapshots still win.
+  // `todayDiary` is intentionally NOT one of these sources — it is a
+  // secondary source for THIS gate (whether the whole Nutrition tab can
+  // leave its full-screen loading/error state), and must not block the
+  // entire tab the way a required source does; its own pending/resolved
+  // distinction is handled locally by `NutritionHomeScreen` instead (see
+  // `homeState` below and `docs/23_navegacao_e_lifecycle.md` §18).
   const canRetainPresentation = initialSourcesReady && !baseError && (!profile || planLoaded);
-  const [presentationOwner, setPresentationOwner] = useState({ uid, ready: false });
-  if (presentationOwner.uid !== uid || (canRetainPresentation && !presentationOwner.ready)) {
-    setPresentationOwner({ uid, ready: canRetainPresentation });
-  }
-  const hasUsablePresentation = Boolean(uid && ((presentationOwner.uid === uid && presentationOwner.ready) || canRetainPresentation));
+  const { hasUsablePresentation: retainedPresentation } = usePresentationGate({ uid }, canRetainPresentation);
+  // A DEFINITIVE error (access revoked — classified by Firestore's own
+  // `.code`, never by "any error at all", see `isDefinitiveFirestoreError`)
+  // bypasses retention entirely, even if the presentation had already
+  // latched usable — closes the gap confirmed in Etapa 2.1 (`docs/audits/
+  // visual-integrity-foundation-hardening.md` §3): a permission revocation
+  // for the SAME still-signed-in uid now invalidates immediately instead of
+  // being silently retained-over like a transient revalidation blip. A
+  // transient error (network blip, momentary unavailability) does NOT
+  // bypass retention — the screen keeps showing the last-good
+  // `profile`/`plan` while it resolves, exactly as before.
+  const hasUsablePresentation = retainedPresentation && !baseErrorDefinitive;
   useScreenNavigationPerf('nutrition', hasUsablePresentation ? 'ready' : baseError ? 'error' : 'loading');
 
   if (!uid || (!hasUsablePresentation && !initialSourcesReady)) {
@@ -779,7 +1024,7 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
         else void runInitialNutritionRequest(uid, requestInitialNutritionPlanGeneration, true);
       } : undefined}
     />;
-  } else if (route.name === 'generating' || (generationId != null && !job)) {
+  } else if (shouldShowNutritionGeneratingScreen({ routeIsGenerating: route.name === 'generating', generationId, activeJob, plan })) {
     routeContent = (
       <NutritionGeneratingScreen
         job={job ?? activeJob}
@@ -804,9 +1049,10 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
       <NutritionWeeklySummaryScreen
         summary={weeklySummary}
         weight={weeklyWeight}
-        loading={!weeklyLoaded || plansLoading}
+        loading={!weeklyLoadedForConsumers || plansLoading}
         weightLoading={assessmentsLoading}
-        error={weeklyError}
+        error={weeklyErrorForConsumers}
+        stale={weeklyStaleForConsumers}
         canGoNext={nextNutritionWeek(selectedWeekStart) <= currentWeekStart}
         onBack={() => setRoute({ name: 'home' })}
         onPreviousWeek={() => setRoute({ name: 'weekly', weekStartLocalDate: previousNutritionWeek(selectedWeekStart) })}
@@ -891,8 +1137,9 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
             onEditProfile: () => setRoute({ name: 'profile', mode: 'edit' }),
           })
         : {
-          kind: 'plan', plan, todayDiary,
-          weeklySummary, weeklyWeight, weeklyLoading: !weeklyLoaded || plansLoading || assessmentsLoading,
+          kind: 'plan', plan, todayDiary: todayDiarySource,
+          onRetryTodayDiary: () => setTodayDiaryRetryKey((key) => key + 1),
+          weeklySummary, weeklyWeight, weeklyLoading: !weeklyLoadedForConsumers || plansLoading || assessmentsLoading,
           onOpenMeal: setMealDetailsSlot, onOpenFullPlan: () => setRoute({ name: 'plan' }),
           onOpenDiarySlot: (slot) => openDiary(slot), onOpenDiary: () => openDiary(), onOpenHistory: openHistory,
           onOpenLibrary: openLibrary,
@@ -923,7 +1170,16 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
         onRequestClose={() => setCreatingCustomFood(false)}
         presentationStyle="pageSheet"
       >
-        <CreateCustomFoodScreen visible onClose={() => setCreatingCustomFood(false)} onCreated={() => setCreatingCustomFood(false)} />
+        <CreateCustomFoodScreen
+          // `visible` stays hardcoded so the form's content doesn't blank
+          // out mid slide-close-animation (this component's own `<Modal>`
+          // above handles that transition); `open` carries the REAL
+          // open/closed state so the back-button/swipe dismissal path
+          // (`onRequestClose` above) resets the form, not only the X
+          // button inside — see `open`'s own doc comment.
+          visible open={creatingCustomFood}
+          onClose={() => setCreatingCustomFood(false)} onCreated={() => setCreatingCustomFood(false)}
+        />
       </Modal>
       <CreateRecipeScreen
         visible={creatingRecipe}
@@ -946,8 +1202,10 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
       <NutritionDiaryScreen
         visible={diaryVisible}
         localDate={diaryDate}
-        day={diaryDay}
-        dayLoaded={diaryLoaded}
+        day={diaryDayForConsumers}
+        dayLoaded={diaryLoadedForConsumers}
+        dayError={diaryDayErrorForConsumers}
+        onRetryDay={() => setDiaryDayRetryKey((key) => key + 1)}
         goals={plan ? {
           kcal: plan.engineSnapshot.output.energy.targetKcal, proteinG: plan.engineSnapshot.output.macros.proteinG,
           carbsG: plan.engineSnapshot.output.macros.carbsG, fatG: plan.engineSnapshot.output.macros.fatG,
@@ -1006,6 +1264,17 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
             overlay={(
               <>
                 <RecipeQuantityModal
+                  // Etapa 3.1 — remounts per picked item (not just per
+                  // `visible` toggle): without this, the reset effect
+                  // inside the modal (keyed on `[visible, pick]`, runs only
+                  // AFTER commit) left the PREVIOUS item's grams/quantity
+                  // text visible for one render alongside the NEW item's
+                  // name/macro preview — same gap already closed for
+                  // `NutritionShell` itself (`key={user?.uid}`) and the
+                  // onboarding funnel (`key={currentStepId}`)
+                  // (`docs/audits/visual-integrity-global-adoption.md`,
+                  // Etapa 3.1).
+                  key={recipeQuantityPick?.foodId ?? 'none'}
                   visible={recipeQuantityPick != null}
                   recipeName={recipeQuantityPick?.name ?? ''}
                   recipe={recipeQuantityRecipe}
@@ -1029,6 +1298,9 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
                   }}
                 />
                 <FoodQuantityModal
+                  // Same remount-per-item fix as `RecipeQuantityModal`
+                  // above — see its comment.
+                  key={foodQuantityPick?.foodId ?? 'none'}
                   visible={foodQuantityPick != null}
                   pick={foodQuantityPick}
                   saving={addingDiaryFood}
@@ -1058,7 +1330,10 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
 
       <RegisterMealScreen
         visible={registeringMealVisible}
-        day={todayDiary}
+        day={todayDiaryForConsumers}
+        dayPending={todayDiarySource.status === 'pending'}
+        dayError={todayDiarySource.status === 'error'}
+        onRetryDay={() => setTodayDiaryRetryKey((key) => key + 1)}
         initialSlot={registeringMealSlot}
         referenceItems={registeringMealReference}
         mealSlots={profile?.mealSlots ?? []}

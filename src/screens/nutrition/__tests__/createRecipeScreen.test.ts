@@ -152,4 +152,22 @@ describe('CreateRecipeScreen', () => {
     expect(source).toMatch(/editingRecipe\?: Pick<NutritionRecipe<Timestamp>, 'id' \| 'name' \| 'description' \| 'ingredients' \| 'servings' \| 'finalWeightG' \| 'updatedAt'> \| null;/);
     expect(source).toMatch(/setFinalWeightText\(editingRecipe\.finalWeightG != null \? String\(editingRecipe\.finalWeightG\) : ''\);/);
   });
+
+  // Etapa 3.1 — regression for a confirmed bug: dismissing via the Android
+  // back button or iOS swipe (both hide `visible` directly, bypassing the X
+  // button's own `reset()` call) used to leave `name`/`description`/
+  // `ingredients`/`servingsText`/`finalWeightText` behind — the NEXT "Criar
+  // receita" open showed the abandoned draft instead of a blank form. The
+  // `!visible` effect now calls the SAME `reset()` the X button uses,
+  // instead of a second, incomplete copy of it
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+  it('fully resets the form (via the same reset() the X button uses) whenever visible turns false, not just a subset of fields', () => {
+    const effectStart = source.indexOf("useEffect(() => {\n    if (!visible) {");
+    expect(effectStart).toBeGreaterThan(-1);
+    const effectEnd = source.indexOf('}, [visible, user]);');
+    const effectBody = source.slice(effectStart, effectEnd);
+    expect(effectBody).toMatch(/if \(!visible\) \{\s*reset\(\);\s*return;\s*\}/);
+    // The old, incomplete inline reset (only gramsStep-related fields) must be gone.
+    expect(effectBody).not.toMatch(/setGramsStep\(null\); setGramsText\('100'\); setSelectedServingId\(null\);\s*return;/);
+  });
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, ScrollView, Pressable, Modal, Text, Platform } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
@@ -76,6 +76,11 @@ export function SettingsScreen({
   const { theme, mode: currentTheme, setTheme } = useTheme();
   const { user } = useAuth();
   const { t, i18n } = useTranslation(['common', 'settings']);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
   // Seeded from the synchronous in-memory hint (correct whenever the health
   // screen has already been opened this session) and then always confirmed
   // against the persisted value — a cold app start has no warm hint, so
@@ -287,7 +292,7 @@ export function SettingsScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <View
           style={{
             paddingHorizontal: 22,
@@ -483,7 +488,7 @@ export function SettingsScreen({
             />
           ) : null}
         </ScrollView>
-      </SafeAreaView>
+      </View>
 
       <ThemePickerSheet
         visible={themePickerOpen}

@@ -120,3 +120,23 @@ export function searchLibraryMeals(
   return favorites.filter((favorite) => slotLabel(favorite.slot).toLocaleLowerCase('pt-BR').includes(needle)
     || favorite.foods.some((food) => food.name.toLocaleLowerCase('pt-BR').includes(needle)));
 }
+
+/**
+ * Whether `NutritionLibraryScreen`'s "mine" source (custom foods / own
+ * recipes) should show its loading spinner rather than fall through to the
+ * empty-state copy. `loading` alone used to gate this — but `loading` is
+ * set `true` only INSIDE the fetch-triggering effect, which runs one render
+ * AFTER the screen opens (or the tab switches to Foods/Recipes). On that
+ * one render, `loading` is still its default `false`, so an empty `items`
+ * array read as "confirmed no items" for a real, code-confirmed instant
+ * before the spinner took over (`docs/audits/
+ * visual-integrity-foundation-hardening.md` §27, Etapa 3). `loaded`/`error`
+ * being BOTH false covers "not yet attempted" AND "currently in flight"
+ * (the in-flight `loading` flag always implies `!loaded && !error` by
+ * construction, so it needs no separate check here); once either flips
+ * true, this must stop reporting "loading" even if `itemCount` is still 0
+ * (a genuinely empty result is not a loading state).
+ */
+export function librarySourceLoading(args: { loaded: boolean; error: boolean; itemCount: number }): boolean {
+  return (!args.loaded && !args.error) && args.itemCount === 0;
+}

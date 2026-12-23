@@ -3,6 +3,29 @@ import { describe, expect, it } from 'vitest';
 
 const summary = readFileSync(new URL('../WorkoutSummaryScreen.tsx', import.meta.url), 'utf8');
 const ring = readFileSync(new URL('../FinalizationProgressRing.tsx', import.meta.url), 'utf8');
+const personalRecords = readFileSync(new URL('../PersonalRecordsSection.tsx', import.meta.url), 'utf8');
+
+describe('PersonalRecordsSection — skeleton pulse stops running while off-screen', () => {
+  // Regression for a confirmed Etapa 3 finding (`docs/audits/
+  // visual-integrity-foundation-hardening.md` §27): `WorkoutScreen` is kept
+  // mounted (opacity:0/pointerEvents:none) rather than unmounted when the
+  // user leaves the workout tab — an infinite `withRepeat(-1)` loop started
+  // here while a PR was still loading kept running indefinitely off-screen,
+  // the same class of bug `NutritionPrimitives.tsx`'s `SkeletonBlock`
+  // already guards against with `useIsScreenActive()`.
+  it('gates the withRepeat loop on useIsScreenActive, stopping it (not just hiding it) while inactive', () => {
+    expect(personalRecords).toContain("import { useIsScreenActive } from '../../state/ScreenActivity';");
+    expect(personalRecords).toContain('const isActive = useIsScreenActive();');
+    const effectStart = personalRecords.indexOf('useEffect(() => {\n    if (!isActive)');
+    expect(effectStart).toBeGreaterThan(-1);
+    const effectBody = personalRecords.slice(effectStart, personalRecords.indexOf('}, [opacity, isActive]);'));
+    expect(effectBody).toContain('cancelAnimation(opacity)');
+    expect(effectBody).toContain('withRepeat(');
+    // The inactive branch returns BEFORE scheduling withRepeat — it never
+    // starts a loop it would then have to immediately cancel.
+    expect(effectBody.indexOf('if (!isActive)')).toBeLessThan(effectBody.indexOf('withRepeat('));
+  });
+});
 
 describe('WorkoutSummaryScreen — header has its final geometry on the first frame', () => {
   it('never uses the native <SafeAreaView> host component, which performs its own per-mount measurement independent of the already-warm root SafeAreaProvider', () => {

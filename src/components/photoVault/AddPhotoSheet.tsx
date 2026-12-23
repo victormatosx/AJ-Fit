@@ -9,7 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { CtaButton } from '../ui/CtaButton';
@@ -249,6 +249,7 @@ export function AddPhotoSheet({
   const { theme } = useTheme();
   const colors = theme.colors;
   const fonts = theme.fonts;
+  const insets = useSafeAreaInsets();
   const [pose, setPose] = useState<ProgressPhotoPose>(initialPose ?? 'front');
   const [drafts, setDrafts] = useState<PoseDrafts>(EMPTY_DRAFTS);
   const [states, setStates] = useState<PoseStates>(IDLE_STATES);
@@ -632,7 +633,7 @@ export function AddPhotoSheet({
             maxHeight: '92%',
           }}
         >
-          <SafeAreaView edges={['bottom']}>
+          <View style={{ paddingBottom: insets.bottom }}>
             <ScrollView
               contentContainerStyle={{ padding: sizes.screenGutter, paddingTop: spacing[5] }}
               showsVerticalScrollIndicator={false}
@@ -822,7 +823,7 @@ export function AddPhotoSheet({
                 </CtaButton>
               </View>
             </ScrollView>
-          </SafeAreaView>
+          </View>
         </View>
       </View>
       )}

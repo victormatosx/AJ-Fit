@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, ScrollView, StyleSheet, Animated, Easing } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { VideoView } from 'expo-video';
 import { Image } from 'expo-image';
@@ -46,6 +46,7 @@ export function MethodologyInterstitialScreen({
   const { t } = useTranslation('onboarding');
   const { theme } = useTheme();
   const styles = createStyles(theme);
+  const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotionPreference();
   const player = getMethodologyVideoPlayer();
 
@@ -106,7 +107,7 @@ export function MethodologyInterstitialScreen({
         />
       </View>
 
-      <SafeAreaView style={styles.safe} edges={['top', 'bottom']}>
+      <View style={[styles.safe, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <View style={{ paddingHorizontal: sizes.screenGutter, paddingTop: spacing[3] }}>
           <SegBar value={progress.total ? progress.current / progress.total : 0} segs={progress.total || 1} />
         </View>
@@ -140,7 +141,7 @@ export function MethodologyInterstitialScreen({
           backgroundColor: theme.colors.background }}>
           <AqPrimaryButton onPress={onContinue} label={t('interstitials.methodology.cta')} />
         </View>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

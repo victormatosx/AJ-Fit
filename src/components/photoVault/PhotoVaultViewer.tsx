@@ -12,7 +12,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   Gesture,
   GestureDetector,
@@ -33,6 +33,7 @@ import Animated, {
 import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../ui/Icon';
+import { ModalSafeAreaPad } from '../ui/ModalSafeAreaPad';
 import { colors, fonts } from '../../theme/tokens';
 import type { GalleryPhoto } from '../../lib/photoVaultGallery';
 import { tracePhotoVault } from '../../lib/photoVaultDevTrace';
@@ -836,7 +837,7 @@ export function PhotoVaultViewer({
               list jumped. Keeping the measured box static removes that whole
               class of problem.
             */}
-            <SafeAreaView style={{ flex: 1 }} edges={['top', 'right', 'bottom', 'left']}>
+            <ModalSafeAreaPad style={{ flex: 1 }} edges={['top', 'right', 'bottom', 'left']}>
               <Animated.View
                 style={[
                   {
@@ -995,7 +996,7 @@ export function PhotoVaultViewer({
                   </View>
                 </View>
               ) : null}
-            </SafeAreaView>
+            </ModalSafeAreaPad>
             </GestureDetector>
           </View>
         </SafeAreaProvider>

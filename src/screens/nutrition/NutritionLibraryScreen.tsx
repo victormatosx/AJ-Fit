@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { Timestamp } from 'firebase/firestore';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../components/ui/Icon';
 import { FoodRow } from '../../components/nutrition/FoodRow';
 import { EmptyNutritionState, NutritionErrorState } from '../../components/nutrition/NutritionStates';
@@ -17,7 +17,7 @@ import { loadFavoriteFoodsCached, loadFavoriteRecipesCached, type FavoriteFoodVi
 import { calculateRecipeBreakdown } from '../../nutrition/catalog/math';
 import { planItemKcal } from '../../nutrition/ui/planView';
 import {
-  filterLibraryFoods, filterLibraryRecipes, mergeLibraryFoods, mergeLibraryRecipes, searchByName, searchLibraryMeals,
+  filterLibraryFoods, filterLibraryRecipes, librarySourceLoading, mergeLibraryFoods, mergeLibraryRecipes, searchByName, searchLibraryMeals,
   type LibraryFilter, type LibraryFoodItem, type LibraryRecipeItem, type LibraryRecipeSource,
 } from '../../nutrition/ui/libraryModel';
 import { CreateCustomFoodScreen } from './CreateCustomFoodScreen';
@@ -368,10 +368,10 @@ export function NutritionLibraryScreen({
   // whatever DID load — `foodsPartialError`/`recipesPartialError` surface a
   // small inline notice instead of either hiding the failure (the previous
   // AND-only check) or discarding data that loaded fine.
-  const foodsSourceLoading = (myFoodsLoading && myFoods.length === 0) || (favFoodsLoading && favFoods.length === 0 && foodsFilter !== 'mine');
+  const foodsSourceLoading = librarySourceLoading({ loaded: myFoodsLoaded, error: myFoodsError, itemCount: myFoods.length }) || (favFoodsLoading && favFoods.length === 0 && foodsFilter !== 'mine');
   const foodsSourceError = foodsFilter === 'mine' ? myFoodsError : foodsFilter === 'favorites' ? favFoodsError : myFoodsError && favFoodsError;
   const foodsPartialError = foodsFilter === 'all' && (myFoodsError || favFoodsError) && !(myFoodsError && favFoodsError);
-  const recipesSourceLoading = (myRecipesLoading && myRecipes.length === 0) || (favRecipesLoading && favRecipes.length === 0 && recipesFilter !== 'mine');
+  const recipesSourceLoading = librarySourceLoading({ loaded: myRecipesLoaded, error: myRecipesError, itemCount: myRecipes.length }) || (favRecipesLoading && favRecipes.length === 0 && recipesFilter !== 'mine');
   const recipesSourceError = recipesFilter === 'favorites' ? favRecipesError : myRecipesError && favRecipesError;
   const recipesPartialError = recipesFilter !== 'favorites' && (myRecipesError || favRecipesError) && !(myRecipesError && favRecipesError);
 
@@ -656,13 +656,14 @@ export function NutritionLibraryScreen({
  * since this screen is now the only caller, not duplicated a third time.
  */
 function NuSheetHeaderModal({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title: string; children: React.ReactNode }) {
+  const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
       <View style={{ flex: 1, backgroundColor: NU.bg }}>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <NuSheetHeader title={title} onBack={onClose} />
           {children}
-        </SafeAreaView>
+        </View>
       </View>
     </Modal>
   );

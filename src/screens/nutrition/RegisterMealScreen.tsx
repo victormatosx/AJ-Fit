@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import type { Timestamp } from 'firebase/firestore';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../components/ui/Icon';
 import { FoodRow } from '../../components/nutrition/FoodRow';
 import { NU, NuButton, NuCap, NuHairline, NuPanel, NuSelectPill, NuStepper } from '../../components/nutrition/NuKit';
@@ -62,11 +62,29 @@ type GramsStep = { mode: 'add'; food: FoodPick } | { mode: 'edit'; item: Nutriti
  * `recommendedPlan != actualIntake` holds with no extra logic here.
  */
 export function RegisterMealScreen({
-  visible, day, initialSlot, referenceItems, mealSlots, onClose, onAddFood, onEditGrams, onRemove,
+  visible, day, dayPending, dayError, onRetryDay, initialSlot, referenceItems, mealSlots, onClose, onAddFood, onEditGrams, onRemove,
   favoriteFoodIds, recentFoodIds, foodLogSuggestions, favoriteRecipeIds, onToggleFavoriteFood, onToggleFavoriteRecipe,
 }: {
   visible: boolean;
   day: NutritionDailyLogDoc | null;
+  /**
+   * `true` while `day` is `null` only because today's diary hasn't resolved
+   * yet for the current identity — NOT because the slot is confirmed empty.
+   * Distinguishes the two so this screen never claims "no foods yet" for a
+   * slot it simply hasn't heard from yet
+   * (`docs/audits/visual-integrity-foundation-hardening.md` §2, Etapa 2.2).
+   * Mutually exclusive with `dayError` — exactly one of `dayPending`/
+   * `dayError` is set while `day` hasn't resolved, never both, mirroring
+   * `TodayDiarySource`'s own `'pending' | 'error' | 'resolved'` tri-state
+   * (Etapa 2.3 — previously `dayPending` alone covered both pending AND a
+   * terminally-failed subscription, so a definitive error showed an
+   * indefinitely-"loading" line with no recovery).
+   */
+  dayPending?: boolean;
+  /** `true` once today's diary subscription has failed with no resolved value yet — renders a retry affordance instead of an indefinite loading line. */
+  dayError?: boolean;
+  /** Creates a fresh subscription for today's diary. Present only alongside `dayError`. */
+  onRetryDay?: () => void;
   /** Pre-selects the meal slot when opened from a recommended option/alternative/favorite ("Registrar esta opção"). */
   initialSlot?: NutritionMealSlot | null;
   /** The recommended option's items, shown read-only — diet-quality-v3: never persisted as-is, only a reference while the user adds the real catalog foods they ate. */
@@ -88,6 +106,12 @@ export function RegisterMealScreen({
   const { t } = useTranslation('nutrition');
   const { t: tCommon } = useTranslation('common');
   const { user } = useAuth();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — this screen mounts fresh every time it opens, and the
+  // native `<SafeAreaView>` host component performs its own native-side
+  // inset measurement on every MOUNT, independent of the already-warm root
+  // `SafeAreaProvider`, which could paint one frame with stale/zero insets.
+  const insets = useSafeAreaInsets();
 
   const slots = mealSlots.length > 0 ? mealSlots : NUTRITION_MEAL_SLOTS;
   const [slot, setSlot] = useState<NutritionMealSlot>(initialSlot ?? slots[0]);
@@ -242,7 +266,7 @@ export function RegisterMealScreen({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
       <View style={{ flex: 1, backgroundColor: NU.bg }}>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 16, paddingBottom: 2 }}>
               <Text style={{ fontFamily: 'Archivo_700Bold', fontSize: 19, letterSpacing: -0.3, color: NU.white }}>{t('registerMeal.title')}</Text>
@@ -335,9 +359,16 @@ export function RegisterMealScreen({
 
               <NuCap style={{ marginTop: 8 }}>{t('registerMeal.itemsTitle')}</NuCap>
               {items.length === 0 ? (
-                <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, color: NU.faint, paddingVertical: 2 }}>
-                  {t('registerMeal.noFoodsYet')}
-                </Text>
+                dayError ? (
+                  <Pressable onPress={onRetryDay} accessibilityRole="button" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 2 }}>
+                    <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, color: NU.faint }}>{t('registerMeal.noFoodsYet')}</Text>
+                    <Text style={{ fontFamily: 'Archivo_600SemiBold', fontSize: 13, color: NU.secondary }}>{tCommon('actions.retry')}</Text>
+                  </Pressable>
+                ) : (
+                  <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, color: NU.faint, paddingVertical: 2 }}>
+                    {dayPending ? tCommon('status.loading') : t('registerMeal.noFoodsYet')}
+                  </Text>
+                )
               ) : (
                 <View style={{ borderRadius: 14, borderWidth: 1, borderColor: NU.hairline, backgroundColor: NU.surfaceSubtle, paddingHorizontal: 14 }}>
                   {items.map((item, index) => (
@@ -367,7 +398,7 @@ export function RegisterMealScreen({
               <NuButton onPress={onClose}>{t('registerMeal.close')}</NuButton>
             </View>
           </KeyboardAvoidingView>
-        </SafeAreaView>
+        </View>
 
         <NuPanel visible={gramsStep != null} avoidKeyboard onClose={() => {
           if (gramsInputRef.current?.isFocused()) Keyboard.dismiss();
@@ -458,6 +489,10 @@ export function RegisterMealScreen({
             sibling `NuPanel` (never a second native `Modal`); mutually exclusive
             with `gramsStep`'s panel above, so at most one is ever visible. */}
         <RecipeQuantityModal
+          // Etapa 3.1 — remount per picked recipe, same fix/reason as the
+          // Diary's own `RecipeQuantityModal`/`FoodQuantityModal` call sites
+          // in `NutritionShell.tsx` (see their comments).
+          key={recipeQuantityPick?.foodId ?? 'none'}
           visible={recipeQuantityPick != null}
           recipeName={recipeQuantityPick?.name ?? ''}
           recipe={recipeQuantityRecipe}

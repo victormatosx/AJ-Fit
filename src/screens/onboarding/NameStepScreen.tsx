@@ -8,7 +8,7 @@ import {
   Platform,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { SegBar } from '../../components/ui/SegBar';
 import { Icon } from '../../components/ui/Icon';
@@ -72,7 +72,7 @@ export function NameStepScreen({
     <View style={{ flex: 1, backgroundColor: theme.colors.background, overflow: 'hidden' }}>
       <StepOutlineNumber value={progress.current} />
 
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View
           style={{
             paddingHorizontal: 22,
@@ -199,7 +199,7 @@ export function NameStepScreen({
             />
           </View>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

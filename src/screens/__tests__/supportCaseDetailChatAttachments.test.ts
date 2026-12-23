@@ -86,4 +86,29 @@ describe('SupportCaseDetailScreen — chat send/attachment contract', () => {
     expect(source).toContain('supportComposerBottomPadding(insets.bottom, spacing[3])');
     expect(source).toContain("<KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>");
   });
+
+  // Etapa 3.1 — regression for a confirmed bug: a TRANSIENT Firestore error
+  // (network blip) on either `observeSupportCase` or `observeSupportMessages`
+  // used to flip the SAME `error` flag a DEFINITIVE one did, collapsing an
+  // already-loaded, fully usable conversation into the permanent "this case
+  // doesn't exist" page. `isDefinitiveFirestoreError` now decides: only a
+  // definitive error invalidates the case; a transient one after a
+  // successful resolution is marked `stale` instead, keeping the
+  // conversation visible with a small recoverable notice
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+  it('classifies a definitive Firestore error separately from a transient one, and only the former invalidates the already-loaded case', () => {
+    expect(source).toContain("import { isDefinitiveFirestoreError } from '../lib/firestoreErrorSeverity';");
+    expect(source).toContain('const supportCaseEverResolvedRef = useRef(false);');
+    expect(source).toMatch(/if \(isDefinitiveFirestoreError\(err\)\) \{ setSupportCase\(null\); setError\(true\); setStale\(false\); return; \}/);
+    expect(source).toMatch(/if \(supportCaseEverResolvedRef\.current\) setStale\(true\); else setError\(true\);/);
+  });
+
+  it('a transient error after a successful load never flips the full-screen "not found" branch — only the retained case/messages\' own stale notice', () => {
+    expect(source).toContain('{stale ? <Text');
+    expect(source).toContain("{t('detail.staleNotice')}");
+    // The full-screen error branch still only guards on `error`, which is
+    // now reserved for "nothing ever resolved" or "definitively invalid" —
+    // never for "resolved once, then a later transient hiccup."
+    expect(source).toContain("if (!supportCase || !authorized || error) return");
+  });
 });

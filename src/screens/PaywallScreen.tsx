@@ -11,7 +11,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { PurchasesPackage } from 'react-native-purchases';
@@ -1085,12 +1085,16 @@ export function PaywallScreen({
           untouched — only this screen's entry point into it is hidden.
           Flip HIDE_DEV_OVERRIDE_ROW back to re-enable. */}
       {devOverrideAllowed && !HIDE_DEV_OVERRIDE_ROW ? (
-        <SafeAreaView edges={['top']}>
+        // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+        // `<SafeAreaView>` — the native host component re-measures insets on
+        // every mount, which can paint stale/zero insets on this screen's
+        // first frame.
+        <View style={{ paddingTop: insets.top }}>
           <DevSubscriptionOverrideRow
             current={devOverride}
             onPress={() => setDevOverridePickerOpen(true)}
           />
-        </SafeAreaView>
+        </View>
       ) : null}
 
       <KeyboardAvoidingView

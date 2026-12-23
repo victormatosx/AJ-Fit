@@ -11,8 +11,14 @@ describe('EditProfileScreen accessible scrolling layout', () => {
     expect(screen.indexOf('<View style={styles.footer}>', scrollStart)).toBeLessThan(scrollEnd);
     expect(screen.slice(scrollStart, scrollEnd)).toContain('keyboardShouldPersistTaps="handled"');
     expect(screen).toContain('contentContainerStyle={styles.contentContainer}');
-    expect(screen).toContain('<SafeAreaView style={styles.safeArea}');
-    expect(screen).toContain("edges={['top', 'bottom']}");
+    // Etapa 3.2 (`docs/audits/visual-integrity-global-adoption.md`) — the
+    // native `<SafeAreaView>` host component remeasures insets on every
+    // mount, independent of the already-warm root `SafeAreaProvider`;
+    // replaced with `useSafeAreaInsets()` + explicit padding everywhere in
+    // the app, including here.
+    expect(screen).toContain("import { useSafeAreaInsets } from 'react-native-safe-area-context';");
+    expect(screen).not.toContain("import { SafeAreaView } from 'react-native-safe-area-context';");
+    expect(screen).toContain('<View style={[styles.safeArea, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>');
     expect(screen).toContain('<View style={styles.footer}>');
     expect(screen).toContain('styles.saveButton');
   });

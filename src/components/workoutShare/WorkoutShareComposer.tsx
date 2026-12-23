@@ -19,10 +19,11 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native';
 import { File } from 'expo-file-system';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { Icon } from '../ui/Icon';
+import { ModalSafeAreaPad } from '../ui/ModalSafeAreaPad';
 import { useTheme } from '../../theme';
 import { resolvePhotoActionsMode, shouldShowRemovePhotoButton } from '../../workoutShare/composerUi';
 import type { WorkoutShareData } from '../../workoutShare/data';
@@ -543,7 +544,7 @@ export function WorkoutShareComposer({ sex, data, summaryData, onDone }: Props) 
           measured independently and can never leak into the exported
           poster canvas. */}
       <SafeAreaProvider style={{ flex: 1 }}>
-        <SafeAreaView
+        <ModalSafeAreaPad
           style={{ flex: 1, backgroundColor: theme.colors.background }}
           edges={['top', 'right', 'bottom', 'left']}
         >
@@ -834,7 +835,7 @@ export function WorkoutShareComposer({ sex, data, summaryData, onDone }: Props) 
               </View>
             );
           })() : null}
-        </SafeAreaView>
+        </ModalSafeAreaPad>
       </SafeAreaProvider>
     </Modal>
   );

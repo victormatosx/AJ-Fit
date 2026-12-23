@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NutritionDailyLog, NutritionPlan, NutritionTotals } from '../../../types/nutrition';
 import {
-  buildNutritionWeeklySummary, buildNutritionWeeklyWeightSummary, type TimestampLike,
+  buildNutritionWeeklySummary, buildNutritionWeeklyWeightSummary, resolveWeeklyLogsSource, type TimestampLike,
 } from '..';
 
 class TestTimestamp implements TimestampLike {
@@ -160,5 +160,50 @@ describe('buildNutritionWeeklyWeightSummary', () => {
     expect(summary.trendDeltaKg).toBeCloseTo(-1.4);
     expect(summary.trendDirection).toBe('down');
     expect(summary.points.map((point) => point.id)).toEqual(['oldest', 'previous', 'latest']);
+  });
+});
+
+describe('resolveWeeklyLogsSource (Etapa 3.1 — behavioral coverage of NutritionShell\'s weekly-logs composition)', () => {
+  const EMPTY: string[] = [];
+
+  it('a stale/previous week\'s logs are never mislabeled as the current week\'s — the confirmed Etapa 3 bug', () => {
+    // Simulates the render immediately after a week change, BEFORE the new
+    // subscription's owner-key has been set: `logs`/`loaded` still belong
+    // to the PREVIOUS week.
+    const result = resolveWeeklyLogsSource({ logs: ['previous-week-log'], loaded: true, error: false, isCurrentOwner: false, emptyLogs: EMPTY });
+    expect(result.logs).toBe(EMPTY); // the stable empty reference, not a fabricated "this week has these logs"
+    expect(result.loaded).toBe(false); // reads as pending, not as a resolved-empty week
+    expect(result.error).toBe(false);
+    expect(result.stale).toBe(false);
+  });
+
+  it('resolved with real data for the current week: logs pass through, loaded is true', () => {
+    const result = resolveWeeklyLogsSource({ logs: ['day1', 'day2'], loaded: true, error: false, isCurrentOwner: true, emptyLogs: EMPTY });
+    expect(result.logs).toEqual(['day1', 'day2']);
+    expect(result.loaded).toBe(true);
+    expect(result.error).toBe(false);
+    expect(result.stale).toBe(false);
+  });
+
+  it('error with nothing ever loaded for the current week: error, never a fabricated resolved-empty', () => {
+    const result = resolveWeeklyLogsSource({ logs: EMPTY, loaded: false, error: true, isCurrentOwner: true, emptyLogs: EMPTY });
+    expect(result.error).toBe(true);
+    expect(result.loaded).toBe(false);
+    expect(result.stale).toBe(false);
+  });
+
+  it('a transient error AFTER a successful load never discards the retained logs — marked stale instead of error', () => {
+    const result = resolveWeeklyLogsSource({ logs: ['day1'], loaded: true, error: true, isCurrentOwner: true, emptyLogs: EMPTY });
+    expect(result.logs).toEqual(['day1']); // retained, not wiped
+    expect(result.loaded).toBe(true);
+    expect(result.error).toBe(false); // never re-shows the full error screen over retained content
+    expect(result.stale).toBe(true); // but a retry must stay reachable
+  });
+
+  it('pending (not yet loaded, no error, current owner): plain pending, no stale flag', () => {
+    const result = resolveWeeklyLogsSource({ logs: EMPTY, loaded: false, error: false, isCurrentOwner: true, emptyLogs: EMPTY });
+    expect(result.loaded).toBe(false);
+    expect(result.error).toBe(false);
+    expect(result.stale).toBe(false);
   });
 });

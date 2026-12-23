@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, AppState, Modal, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ScreenBg } from '../components/ui/ScreenBg';
@@ -434,6 +434,11 @@ export function HealthIntegrationScreen({
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const locale = i18n.resolvedLanguage ?? i18n.language;
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component re-measures insets on
+  // every mount, which can paint stale/zero insets on this screen's first
+  // frame.
+  const insets = useSafeAreaInsets();
 
   const lastExportLabel = workoutExport.lastSuccessfulAt
     ? new Intl.DateTimeFormat(undefined, {
@@ -750,7 +755,7 @@ export function HealthIntegrationScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <View
           style={{
             paddingHorizontal: 22,
@@ -790,7 +795,7 @@ export function HealthIntegrationScreen({
           {renderBody()}
           {renderDisconnect()}
         </ScrollView>
-      </SafeAreaView>
+      </View>
 
       <DisconnectConfirmSheet
         visible={confirmingDisconnect}

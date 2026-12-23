@@ -1,5 +1,5 @@
-import { ScrollView } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { SupportScreenHeader } from '../components/support/SupportScreenHeader';
 import { ScreenBg } from '../components/ui/ScreenBg';
@@ -15,10 +15,15 @@ export function AccountSettingsScreen({
   onOpenSubscription?: () => void;
 }) {
   const { t } = useTranslation('settings');
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component re-measures insets on
+  // every mount, which can paint stale/zero insets on this screen's first
+  // frame.
+  const insets = useSafeAreaInsets();
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <SupportScreenHeader title={t('items.account')} onBack={onBack} />
         <ScrollView
           contentContainerStyle={{ paddingTop: 14, paddingBottom: 28 }}
@@ -41,7 +46,7 @@ export function AccountSettingsScreen({
             ]}
           />
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

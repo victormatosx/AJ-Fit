@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ScreenBg } from '../components/ui/ScreenBg';
@@ -43,6 +43,11 @@ export function ConnectedAppsScreen({
   const { t } = useTranslation(['common', 'settings', 'health']);
   const platform = getHealthPlatform();
   const provider = platform === 'android' ? 'Health Connect' : 'Apple Health';
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component re-measures insets on
+  // every mount, which can paint stale/zero insets on this screen's first
+  // frame.
+  const insets = useSafeAreaInsets();
 
   const [intent, setIntent] = useState<HealthConnectionIntent | 'loading'>(
     () => (user ? getLastKnownHealthIntegrationIntent(user.uid) ?? 'loading' : 'not_configured'),
@@ -79,7 +84,7 @@ export function ConnectedAppsScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <View
           style={{
             paddingHorizontal: 22,
@@ -150,7 +155,7 @@ export function ConnectedAppsScreen({
             </Pressable>
           </View>
         </View>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

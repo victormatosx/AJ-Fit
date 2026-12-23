@@ -2,9 +2,10 @@ import { diaryItemQuantity, diaryItemUnit } from '../../nutrition/diary/snapshot
 import React, { useEffect, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../components/ui/Icon';
 import { SkeletonBlock } from '../../components/nutrition/NutritionPrimitives';
+import { NutritionErrorState } from '../../components/nutrition/NutritionStates';
 import { NU, NuButton, NuNav, NuPanel, NuSelectPill, NuSheetHeader, NuRow } from '../../components/nutrition/NuKit';
 import { isFutureLocalDate, todayLocalDate } from '../../nutrition/ui/localDate';
 import { nextUnloggedSlot } from '../../nutrition/ui/diaryModel';
@@ -127,7 +128,7 @@ function EditGramsSheet({ visible, initialGrams, unit, estimated, onClose, onSav
 }
 
 export function NutritionDiaryScreen({
-  visible, localDate, day, dayLoaded, goals, mealSlots, onClose, onPrevDay, onNextDay,
+  visible, localDate, day, dayLoaded, dayError, onRetryDay, goals, mealSlots, onClose, onPrevDay, onNextDay,
   onAddFood, onEditGrams, onRemove, onMove, overlay, onDismissOverlay,
 }: {
   visible: boolean;
@@ -136,6 +137,10 @@ export function NutritionDiaryScreen({
   localDate: string;
   day: NutritionDailyLogDoc | null;
   dayLoaded: boolean;
+  /** `true` once this date's subscription has failed with no resolved value yet — renders a retry affordance instead of an indefinite skeleton (`docs/audits/visual-integrity-foundation-hardening.md` §2, Etapa 2.3). */
+  dayError?: boolean;
+  /** Creates a fresh subscription for this date. Present only alongside `dayError`. */
+  onRetryDay?: () => void;
   goals: NutritionTotals | null;
   mealSlots: readonly NutritionMealSlot[];
   onClose: () => void;
@@ -147,6 +152,13 @@ export function NutritionDiaryScreen({
   onMove: (slot: NutritionMealSlot, itemId: string, toSlot: NutritionMealSlot) => void;
 }) {
   const { t } = useTranslation('nutrition');
+  const { t: tCommon } = useTranslation('common');
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — this modal mounts fresh every time it opens, and the
+  // native `<SafeAreaView>` host component performs its own native-side
+  // inset measurement on every MOUNT, independent of the already-warm root
+  // `SafeAreaProvider`, which could paint one frame with stale/zero insets.
+  const insets = useSafeAreaInsets();
   const [editing, setEditing] = useState<{ slot: NutritionMealSlot; item: NutritionLoggedFoodItem } | null>(null);
   const [moving, setMoving] = useState<{ slot: NutritionMealSlot; itemId: string; toSlot: NutritionMealSlot } | null>(null);
 
@@ -179,12 +191,14 @@ export function NutritionDiaryScreen({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onDismissOverlay ?? onClose} presentationStyle="pageSheet">
       <View style={{ flex: 1, backgroundColor: NU.bg }}>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <NuSheetHeader title={t('diary.title')} onBack={onClose} />
           <DateNav localDate={localDate} onPrev={onPrevDay} onNext={onNextDay} />
 
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
-            {!dayLoaded ? (
+            {dayError ? (
+              <NutritionErrorState title={t('diary.loadError')} retryLabel={tCommon('actions.retry')} onRetry={onRetryDay} />
+            ) : !dayLoaded ? (
               <View style={{ gap: 16 }}><SkeletonBlock height={160} /><SkeletonBlock height={64} /><SkeletonBlock height={64} /></View>
             ) : goals ? (
               <View style={{ marginBottom: 20 }}>
@@ -270,7 +284,7 @@ export function NutritionDiaryScreen({
               );
             }) : null}
           </ScrollView>
-        </SafeAreaView>
+        </View>
       </View>
 
       <NuPanel visible={foodActions != null} onClose={() => setFoodActions(null)}>

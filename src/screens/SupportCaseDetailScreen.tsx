@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { useTranslation } from 'react-i18next';
 
@@ -25,6 +25,7 @@ import { formatAssessmentShortDateForLocale } from '../lib/dateUtils';
 import { radii, spacing } from '../theme/tokens';
 import { useTheme } from '../theme';
 import { getSupportAttachmentAccess } from '../services/supportCases';
+import { isDefinitiveFirestoreError } from '../lib/firestoreErrorSeverity';
 import {
   formatSupportMessageTime,
   supportComposerBottomPadding,
@@ -114,6 +115,19 @@ export function SupportCaseDetailScreen({ caseId, onBack }: { caseId: string; on
   const [supportCase, setSupportCase] = useState<SupportCase | null | undefined>(undefined);
   const [messages, setMessages] = useState<SupportMessage[]>([]);
   const [error, setError] = useState(false);
+  // Etapa 3.1 — a transient Firestore error (network blip) used to be
+  // indistinguishable from a definitive one: both flipped `error` to
+  // `true`, which alone collapsed an already-loaded, fully usable
+  // conversation into the permanent "this case doesn't exist, expired, or
+  // isn't available" page, discarding `supportCase`/`messages` that were
+  // perfectly valid a moment earlier. `isDefinitiveFirestoreError` (already
+  // used by `NutritionShell.tsx` for the same classification) now decides:
+  // a definitive error invalidates the case outright, but a transient one
+  // AFTER a successful resolution only marks it `stale` — the conversation
+  // stays visible and usable, with a small recoverable notice instead
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+  const [stale, setStale] = useState(false);
+  const supportCaseEverResolvedRef = useRef(false);
   const [draft, setDraft] = useState('');
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
   const image = useSupportImagePicker();
@@ -121,10 +135,27 @@ export function SupportCaseDetailScreen({ caseId, onBack }: { caseId: string; on
   const authorized = !!user && supportCase?.ownerUid === user.uid;
   const chatOpen = authorized && supportCase?.state === 'CHAT_OPEN' && supportCase.mode === 'CHAT';
 
-  useEffect(() => observeSupportCase(caseId, value => { setSupportCase(value); setError(false); }, () => { setSupportCase(null); setError(true); }), [caseId]);
+  useEffect(() => {
+    supportCaseEverResolvedRef.current = false;
+    return observeSupportCase(
+      caseId,
+      (value) => { supportCaseEverResolvedRef.current = true; setSupportCase(value); setError(false); setStale(false); },
+      (err) => {
+        if (isDefinitiveFirestoreError(err)) { setSupportCase(null); setError(true); setStale(false); return; }
+        if (supportCaseEverResolvedRef.current) setStale(true); else setError(true);
+      },
+    );
+  }, [caseId]);
   useEffect(() => {
     if (!authorized) return;
-    return observeSupportMessages(caseId, setMessages, () => setError(true));
+    return observeSupportMessages(
+      caseId,
+      (value) => { setMessages(value); setStale(false); },
+      (err) => {
+        if (isDefinitiveFirestoreError(err)) { setError(true); return; }
+        if (supportCaseEverResolvedRef.current) setStale(true); else setError(true);
+      },
+    );
   }, [authorized, caseId]);
 
   const unreadIds = messages.filter(item => item.senderType === 'ADMIN' && !item.readAt).map(item => item.id);
@@ -141,11 +172,16 @@ export function SupportCaseDetailScreen({ caseId, onBack }: { caseId: string; on
     image.removeImage();
   }
 
-  if (supportCase === undefined) return <ScreenBg><SafeAreaView style={{ flex: 1 }}><SupportScreenHeader title="Atendimento" onBack={onBack} /><ActivityIndicator style={{ marginTop: 40 }} color={theme.colors.primaryEmphasis} /></SafeAreaView></ScreenBg>;
-  if (!supportCase || !authorized || error) return <ScreenBg><SafeAreaView style={{ flex: 1 }}><SupportScreenHeader title="Atendimento" onBack={onBack} /><Text style={{ margin: spacing[6], color: theme.colors.textSecondary }}>Este atendimento não existe, expirou ou não está disponível para esta conta.</Text></SafeAreaView></ScreenBg>;
+  if (supportCase === undefined) return <ScreenBg><View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}><SupportScreenHeader title="Atendimento" onBack={onBack} /><ActivityIndicator style={{ marginTop: 40 }} color={theme.colors.primaryEmphasis} /></View></ScreenBg>;
+  if (!supportCase || !authorized || error) return <ScreenBg><View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}><SupportScreenHeader title="Atendimento" onBack={onBack} /><Text style={{ margin: spacing[6], color: theme.colors.textSecondary }}>Este atendimento não existe, expirou ou não está disponível para esta conta.</Text></View></ScreenBg>;
 
-  return <ScreenBg><SafeAreaView style={{ flex: 1 }} edges={['top']}>
+  return <ScreenBg><View style={{ flex: 1, paddingTop: insets.top }}>
     <SupportScreenHeader title={supportCase.subject} onBack={onBack} />
+    {/* Retention after a LATER transient error (`stale`) must still leave a
+        visible signal that updates may be paused — the conversation itself
+        stays fully visible/usable, this is additive, not a replacement
+        state. */}
+    {stale ? <Text style={{ marginHorizontal: spacing[4], marginTop: spacing[2], color: theme.colors.textFaint, fontSize: 12 }}>{t('detail.staleNotice')}</Text> : null}
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={{ padding: spacing[4], paddingBottom: spacing[5] }}>
         {messages.map(item => <View key={item.id} style={{ alignSelf: item.senderType === 'USER' ? 'flex-end' : 'flex-start', maxWidth: '86%', marginBottom: spacing[3], padding: spacing[3.5], borderRadius: radii.lg, backgroundColor: item.senderType === 'USER' ? theme.colors.primarySoft : theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.cardBorder }}>
@@ -185,5 +221,5 @@ export function SupportCaseDetailScreen({ caseId, onBack }: { caseId: string; on
       </View>}
     </KeyboardAvoidingView>
     <SupportImageViewerModal url={viewerUrl} onClose={() => setViewerUrl(null)} />
-  </SafeAreaView></ScreenBg>;
+  </View></ScreenBg>;
 }

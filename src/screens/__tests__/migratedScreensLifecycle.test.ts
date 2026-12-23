@@ -19,8 +19,23 @@ describe('AssessmentScreen — data refresh follows activation, not just mount',
   const CODE = code('src/screens/AssessmentScreen.tsx');
 
   it('re-fetches assessments via useScreenFocusEffect', () => {
-    expect(CODE).toContain("import { useScreenFocusEffect } from '../state/ScreenActivity'");
+    expect(CODE).toMatch(/import \{[^}]*useScreenFocusEffect[^}]*\} from '\.\.\/state\/ScreenActivity'/);
     expect(CODE).toMatch(/useScreenFocusEffect\(\(\) => \{\s*refresh\(\);/);
+  });
+
+  // Etapa 3.1 (`docs/audits/visual-integrity-global-adoption.md`) — this
+  // screen is kept materialized (not unmounted) while inactive; its save
+  // feedback `Spinner`'s `Animated.loop` used to keep running indefinitely
+  // off-screen if a save started right before the user switched tabs. Same
+  // `useIsScreenActive()` guard `PersonalRecordsSection`/`NutritionPrimitives`
+  // already use.
+  it('gates the save-feedback Spinner\'s animation loop on useIsScreenActive, stopping it while inactive', () => {
+    expect(CODE).toMatch(/import \{[^}]*useIsScreenActive[^}]*\} from '\.\.\/state\/ScreenActivity'/);
+    const spinnerStart = CODE.indexOf('function Spinner()');
+    const spinnerEnd = CODE.indexOf('\n}', spinnerStart);
+    const spinnerBody = CODE.slice(spinnerStart, spinnerEnd);
+    expect(spinnerBody).toContain('const isActive = useIsScreenActive();');
+    expect(spinnerBody).toMatch(/useEffect\(\(\) => \{\s*if \(!isActive\) return;/);
   });
 });
 

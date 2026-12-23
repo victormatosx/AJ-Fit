@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MealOptionCard } from '../../components/nutrition/MealOptionCard';
 import { NutritionErrorState } from '../../components/nutrition/NutritionStates';
 import { NU, NuCap, NuSheetHeader } from '../../components/nutrition/NuKit';
@@ -37,12 +37,17 @@ export function MealAlternativeResultScreen({
   onFavorite: (option: NutritionMealOption) => void;
 }) {
   const { t } = useTranslation('nutrition');
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component remeasures insets on
+  // every mount; this overlay mounts fresh every time it opens
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.2).
+  const insets = useSafeAreaInsets();
 
   if (!visible) return null;
 
   return (
     <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, elevation: 50, backgroundColor: NU.bg }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <NuSheetHeader title={t('alternative.title')} onBack={onClose} />
 
         {state?.kind === 'loading' ? <MealAlternativeLoading /> : null}
@@ -85,7 +90,7 @@ export function MealAlternativeResultScreen({
             </Text>
           </ScrollView>
         ) : null}
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NutritionErrorState } from '../../components/nutrition/NutritionStates';
 import { SkeletonBlock } from '../../components/nutrition/NutritionPrimitives';
 import { EvolutionAreaChart } from '../../components/fitness/EvolutionAreaChart';
@@ -13,7 +13,7 @@ import { displayLineHeight, palette } from '../../theme/tokens';
 import type { NutritionWeeklyDay, NutritionWeeklySummary, NutritionWeeklyWeightSummary } from '../../nutrition/weekly';
 
 export function NutritionWeeklySummaryScreen({
-  summary, weight, loading, weightLoading, error, canGoNext,
+  summary, weight, loading, weightLoading, error, stale, canGoNext,
   onBack, onPreviousWeek, onNextWeek, onRetry, onOpenProgress,
 }: {
   summary: NutritionWeeklySummary | null;
@@ -21,6 +21,8 @@ export function NutritionWeeklySummaryScreen({
   loading: boolean;
   weightLoading: boolean;
   error: boolean;
+  /** `true` once a resolved, retained `summary` exists AND the listener behind it has since died (a transient error after a successful load) — the data stays visible, but a reachable retry must not disappear just because `error` alone no longer flips (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1 — same gap `todayDiary` had before its own `stale` fix in Etapa 3). */
+  stale?: boolean;
   canGoNext: boolean;
   onBack: () => void;
   onPreviousWeek: () => void;
@@ -29,24 +31,35 @@ export function NutritionWeeklySummaryScreen({
   onOpenProgress: () => void;
 }) {
   const { t, i18n } = useTranslation('nutrition');
+  const { t: tCommon } = useTranslation('common');
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const rangeLabel = useMemo(() => summary ? formatWeekRange(summary.weekStartLocalDate, summary.weekEndLocalDate, locale) : '', [summary, locale]);
+  // Plain `useSafeAreaInsets()` + explicit `paddingTop`, deliberately not
+  // `<SafeAreaView>` — same fix as `NutritionHomeScreen.tsx`/
+  // `WorkoutSummaryScreen.tsx`: the native `<SafeAreaView>` host component
+  // performs its own native-side inset measurement on every MOUNT,
+  // independent of the already-warm root `SafeAreaProvider`. This screen
+  // fully unmounts when `NutritionShell` routes back to `'home'` (`onBack`
+  // below) — a plain conditional JSX swap, not a keep-alive — so this
+  // mattered for BOTH directions of the transition this bug was reported
+  // on (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+  const insets = useSafeAreaInsets();
 
   return (
     <View style={{ flex: 1, backgroundColor: NU.bg }}>
       {/*
-        `edges={['top']}` only — no `'bottom'`. This screen's content area
-        is NOT behind AppShell's tab bar: in AppShell.tsx, the tab content
-        `<View style={{flex:1}}>` and `<TabBar>` are flex SIBLINGS in the
-        same column, so Yoga already sizes the content view to exactly
-        "screen height minus the tab bar's own (already safe-area-padded)
-        height" — nothing left to compensate for here. Adding a `'bottom'`
-        edge on top of that double-reserves the device's home-indicator
-        inset (it's already spent once, inside the tab bar's own
-        `SafeAreaView edges={['bottom']}`), which is what was pushing this
-        screen's content away from the tab bar with dead empty space.
+        `paddingTop: insets.top` only — no bottom inset. This screen's
+        content area is NOT behind AppShell's tab bar: in AppShell.tsx, the
+        tab content `<View style={{flex:1}}>` and `<TabBar>` are flex
+        SIBLINGS in the same column, so Yoga already sizes the content view
+        to exactly "screen height minus the tab bar's own (already
+        safe-area-padded) height" — nothing left to compensate for here.
+        Adding a bottom inset on top of that double-reserves the device's
+        home-indicator inset (it's already spent once, inside the tab bar's
+        own `SafeAreaView edges={['bottom']}`), which is what was pushing
+        this screen's content away from the tab bar with dead empty space.
       */}
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <NuSheetHeader title={t('weekly.title')} onBack={onBack} />
 
         <View style={{ paddingHorizontal: 24 }}>
@@ -74,6 +87,20 @@ export function NutritionWeeklySummaryScreen({
           >
             {loading || !summary ? <WeeklySkeleton /> : (
               <>
+                {/* Retention after a LATER terminal error (`stale`) must
+                    still leave a reachable retry — `error` alone (below)
+                    never fires again once a summary has resolved once, by
+                    design (a transient error must never discard retained
+                    content). This is additive, not a replacement state. */}
+                {stale ? (
+                  <Pressable
+                    onPress={onRetry} accessibilityRole="button"
+                    style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                  >
+                    <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 12, color: NU.faint }}>{t('weekly.staleNotice')}</Text>
+                    <Text style={{ fontFamily: 'Archivo_600SemiBold', fontSize: 12, color: NU.secondary }}>{tCommon('actions.retry')}</Text>
+                  </Pressable>
+                ) : null}
                 <CaloriesSection summary={summary} />
                 <DaysSection days={summary.days} />
                 <MacrosSection summary={summary} />
@@ -82,7 +109,7 @@ export function NutritionWeeklySummaryScreen({
             )}
           </ScrollView>
         )}
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

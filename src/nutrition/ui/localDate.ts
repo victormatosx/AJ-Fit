@@ -54,3 +54,50 @@ export function endOfLocalWeek(value: Date | string = new Date()): string {
 export function isFutureLocalDate(localDate: string, now: Date = new Date()): boolean {
   return localDate > todayLocalDate(now);
 }
+
+/**
+ * Milliseconds until one second past the next local midnight — a one-shot
+ * schedule target, not a polling interval. `now`'s getters (`getFullYear`/
+ * `getMonth`/`getDate`) already resolve against the JS runtime's CURRENT
+ * timezone offset, so this also picks up a timezone change for free (no
+ * separate detection needed) the next time it's called. The +1s past
+ * midnight avoids firing a tick early due to timer-granularity rounding —
+ * callers should re-derive `todayLocalDate()` AFTER the timer fires, not
+ * assume the date rolled at the scheduled instant.
+ */
+export function msUntilNextLocalMidnight(now: Date = new Date()): number {
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 1, 0);
+  return next.getTime() - now.getTime();
+}
+
+/** `todayLocalDate()`, but a no-op (same reference-equal string) when unchanged — avoids a pointless `setState` identity churn in callers that resync on a timer/foreground event. */
+export function resyncedTodayLocalDate(previous: string, now: Date = new Date()): string {
+  const next = todayLocalDate(now);
+  return next === previous ? previous : next;
+}
+
+/**
+ * Schedules `onResync` to fire once at the next local midnight, then
+ * reschedules itself for the FOLLOWING midnight after each fire — a
+ * one-shot timer re-armed one time per day, never a polling interval.
+ * Extracted out of `NutritionShell`'s effect so the scheduling/
+ * rescheduling/cleanup behavior is testable with real timers
+ * (`vi.useFakeTimers()`), independent of any React rendering.
+ *
+ * Returns a cleanup function that clears whichever timer is currently
+ * pending — callers should return this directly from a `useEffect` with an
+ * empty dependency array (mount/unmount only; `onResync` itself decides
+ * what "today" means at FIRE time via `resyncedTodayLocalDate`, so it never
+ * needs to be re-scheduled just because some other state changed).
+ */
+export function scheduleLocalMidnightResync(onResync: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout>;
+  const scheduleNext = () => {
+    timer = setTimeout(() => {
+      onResync();
+      scheduleNext();
+    }, msUntilNextLocalMidnight());
+  };
+  scheduleNext();
+  return () => clearTimeout(timer);
+}

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../components/ui/Icon';
 import { NU, NuButton, NuCap, NuHairline } from '../../components/nutrition/NuKit';
 import { useAuth } from '../../state/AuthContext';
@@ -74,10 +74,24 @@ function NuNumRow({ label, value, onChangeText, unit, placeholder = '0', last, e
  * run for the in-session "save" path.
  */
 export function CreateCustomFoodScreen({
-  visible, onClose, onCreated, createFood, editingFood,
+  visible, open = visible, onClose, onCreated, createFood, editingFood,
 }: {
   createFood?: (input: CustomFoodInput) => Promise<string>;
   visible: boolean;
+  /**
+   * Etapa 3.1 — separate from `visible` for callers that wrap this screen
+   * in their OWN native `<Modal>` (currently only `NutritionShell.tsx`'s
+   * "Criar alimento" sheet) and must keep `visible` hardcoded `true` so the
+   * form's content doesn't blank out mid slide-close-animation. `open`
+   * tracks the REAL open/closed state for the reset-on-close effect below —
+   * without it, `onRequestClose` (Android back / iOS swipe) bypassed the
+   * form-reset the explicit X button already triggers, leaving a half-
+   * written draft visible the next time "Criar alimento" opened
+   * (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+   * Defaults to `visible` — every OTHER call site (not wrapped in a second
+   * Modal) already passes the real flag as `visible` and needs no change.
+   */
+  open?: boolean;
   onClose: () => void;
   onCreated: (food: NutritionCustomFood<Timestamp> & { id: string }) => void;
   /**
@@ -97,6 +111,12 @@ export function CreateCustomFoodScreen({
 }) {
   const { t } = useTranslation('nutrition');
   const { user } = useAuth();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — this screen mounts fresh every time it opens, and the
+  // native `<SafeAreaView>` host component performs its own native-side
+  // inset measurement on every MOUNT, independent of the already-warm root
+  // `SafeAreaProvider`, which could paint one frame with stale/zero insets.
+  const insets = useSafeAreaInsets();
   const [name, setName] = useState('');
   const [kcal, setKcal] = useState('');
   const [protein, setProtein] = useState('');
@@ -109,7 +129,7 @@ export function CreateCustomFoodScreen({
   const reset = () => { setName(''); setKcal(''); setProtein(''); setCarbs(''); setFat(''); setFiber(''); setErrors({}); };
 
   useEffect(() => {
-    if (!visible) { reset(); return; }
+    if (!open) { reset(); return; }
     if (!editingFood) return;
     setName(editingFood.name);
     setKcal(String(editingFood.nutritionPer100g.kcal));
@@ -118,7 +138,7 @@ export function CreateCustomFoodScreen({
     setFat(String(editingFood.nutritionPer100g.fatG));
     setFiber(editingFood.nutritionPer100g.fiberG != null ? String(editingFood.nutritionPer100g.fiberG) : '');
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-prefill when a DIFFERENT food opens, never on every render of the same one
-  }, [visible, editingFood?.id]);
+  }, [open, editingFood?.id]);
 
   const handleSave = async () => {
     if (!user && !createFood) return;
@@ -147,7 +167,7 @@ export function CreateCustomFoodScreen({
 
   return (
     <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, elevation: 50, backgroundColor: NU.bg }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 10 }}>
           <Text style={{ fontFamily: 'Archivo_700Bold', fontSize: 18, color: NU.white }}>{editingFood ? t('customFood.editTitle') : t('customFood.title')}</Text>
           <Pressable accessibilityRole="button" accessibilityLabel={t('profile.actions.cancel')} onPress={() => { reset(); onClose(); }} style={{ padding: 6 }}>
@@ -188,7 +208,7 @@ export function CreateCustomFoodScreen({
             {editingFood ? t('customFood.saveEdit') : t('customFood.save')}
           </NuButton>
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

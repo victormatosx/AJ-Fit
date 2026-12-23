@@ -1,7 +1,7 @@
 import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../components/ui/Icon';
 import { NutritionErrorState } from '../../components/nutrition/NutritionStates';
 import { NuGenerationRing } from '../../components/nutrition/NuGenerationRing';
@@ -33,13 +33,19 @@ export function NutritionGeneratingScreen({
 }) {
   const { t } = useTranslation('nutrition');
   const reduceMotion = useReducedMotionPreference();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — same fix as `NutritionHomeScreen.tsx` (see its doc
+  // comment). This screen fully remounts whenever `NutritionShell` routes
+  // into/out of the generating state
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+  const insets = useSafeAreaInsets();
 
   if (observationFailed || job?.status === 'failed') {
     const copyKey = observationFailed ? 'observationInterrupted' : generationFailureCopyKey(job?.errorCode);
     const retryable = observationFailed || isGenerationRetryable(job?.errorCode);
     return (
       <View style={{ flex: 1, backgroundColor: NU.bg }}>
-        <SafeAreaView style={{ flex: 1, justifyContent: 'center' }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, justifyContent: 'center', paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <NutritionErrorState
             title={t(`generating.${copyKey}.title`)}
             body={t(`generating.${copyKey}.body`)}
@@ -48,7 +54,7 @@ export function NutritionGeneratingScreen({
             backLabel={t('generating.failed.back')}
             onBack={onBack}
           />
-        </SafeAreaView>
+        </View>
       </View>
     );
   }
@@ -64,7 +70,7 @@ export function NutritionGeneratingScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: NU.bg }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingVertical: 24, alignItems: 'center' }}
@@ -126,7 +132,7 @@ export function NutritionGeneratingScreen({
             </View>
           </View>
         </ScrollView>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

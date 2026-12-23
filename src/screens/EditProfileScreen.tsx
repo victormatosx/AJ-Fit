@@ -13,7 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { useTranslation } from 'react-i18next';
@@ -75,6 +75,11 @@ function selectedAsset(result: ImagePicker.ImagePickerResult): LocalProfilePhoto
 export function EditProfileScreen({ onBack }: { onBack: () => void }) {
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
   const { t } = useTranslation(['profile', 'common']);
   const { user, profile, questionnaire, refreshProfile } = useAuth();
   const { resolvedUnits } = useUnits();
@@ -425,7 +430,7 @@ export function EditProfileScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <ScreenBg>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+      <View style={[styles.safeArea, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         <KeyboardAvoidingView
           style={styles.safeArea}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -686,7 +691,7 @@ export function EditProfileScreen({ onBack }: { onBack: () => void }) {
             </View>
           </ScrollView>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </View>
       {Platform.OS === 'ios' ? (
         <InputAccessoryView nativeID={NUMERIC_KEYBOARD_ACCESSORY_ID}>
           <View style={styles.keyboardAccessoryBar}>

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { CtaButton, CtaText } from '../components/ui/CtaButton';
@@ -83,9 +83,15 @@ export function SupportFormScreen({ type, initialSubject = '', onBack, onSuccess
   const intro = feedback ? t('feedback.intro') : bug ? t('bug.intro') : null;
   const sendLabel = bug ? t('form.sendBug') : feedback ? t('form.sendFeedback') : t('form.send');
 
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component re-measures insets on
+  // every mount, which can paint stale/zero insets on this screen's first
+  // frame.
+  const insets = useSafeAreaInsets();
+
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <SupportScreenHeader title={feedback ? t('feedback.title') : type === 'BUG' ? t('bug.title') : t('support.title')} onBack={onBack} />
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: spacing[5.5], paddingBottom: 40 }}>
@@ -162,7 +168,7 @@ export function SupportFormScreen({ type, initialSubject = '', onBack, onSuccess
             </CtaButton>
           </ScrollView>
         </KeyboardAvoidingView>
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

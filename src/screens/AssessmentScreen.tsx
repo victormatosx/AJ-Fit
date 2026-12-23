@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { View, Text, ScrollView, Pressable, TextInput, Animated, Easing, ActivityIndicator } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTranslation } from 'react-i18next';
 import type { Timestamp } from 'firebase/firestore';
@@ -53,7 +53,7 @@ import { logError } from '../lib/logError';
 import { useDateParts } from '../hooks/useDateParts';
 import { NativeDatePickerField } from '../components/ui/NativeDatePickerField';
 import { useUnits } from '../state/UnitsContext';
-import { useScreenFocusEffect } from '../state/ScreenActivity';
+import { useIsScreenActive, useScreenFocusEffect } from '../state/ScreenActivity';
 import {
   formatWeightFromKg,
   formatWeightInputFromKg,
@@ -99,6 +99,11 @@ export function AssessmentScreen({ onBack }: { onBack: () => void }) {
   const { theme } = useTheme();
   const { t, i18n } = useTranslation(['assessment', 'common']);
   const { resolvedUnits } = useUnits();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
   // Translated label for the empty-timestamp fallback shown by
   // `formatAssessmentDate`. Passed explicitly rather than accessed via t()
   // inside the helper — keeps the formatter pure and unit-testable.
@@ -226,7 +231,7 @@ export function AssessmentScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <View
           style={{
             paddingHorizontal: sizes.screenGutter,
@@ -467,7 +472,7 @@ export function AssessmentScreen({ onBack }: { onBack: () => void }) {
           </AssessmentSection>
         </ScrollView>
         )}
-      </SafeAreaView>
+      </View>
 
       <AssessmentActionCard
         visible={showAssessmentActions}
@@ -615,13 +620,20 @@ function useMeasuredAtFields() {
 function Spinner() {
   const { theme } = useTheme();
   const rot = useRef(new Animated.Value(0)).current;
+  // `AssessmentScreen` is kept materialized (not unmounted) while inactive
+  // — a save started right before switching tabs left this loop running
+  // indefinitely off-screen. Same guard/contract `PersonalRecordsSection`'s
+  // and `NutritionPrimitives`' skeleton loops already use
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.1).
+  const isActive = useIsScreenActive();
   useEffect(() => {
+    if (!isActive) return;
     const loop = Animated.loop(
       Animated.timing(rot, { toValue: 1, duration: 700, easing: Easing.linear, useNativeDriver: true }),
     );
     loop.start();
     return () => loop.stop();
-  }, [rot]);
+  }, [rot, isActive]);
   return (
     <Animated.View
       style={{
@@ -914,12 +926,16 @@ function AssessmentSaveFooter({
   validationLabel: string;
 }) {
   const { theme } = useTheme();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — see `AssessmentScreen`'s own doc comment above for
+  // the full explanation.
+  const insets = useSafeAreaInsets();
   return (
-    <SafeAreaView
-      edges={['bottom']}
+    <View
       style={{
         paddingHorizontal: 22,
         paddingTop: 12,
+        paddingBottom: insets.bottom,
         backgroundColor: theme.colors.background,
         borderTopWidth: 1,
         borderTopColor: theme.colors.border,
@@ -1011,7 +1027,7 @@ function AssessmentSaveFooter({
           </MonoLabel>
         )}
       </View>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1035,6 +1051,10 @@ function GuidedAssessmentModal({
   const { t } = useTranslation('assessment');
   const { resolvedUnits } = useUnits();
   const massUnit = weightUnit(resolvedUnits);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — see `AssessmentScreen`'s own doc comment above for
+  // the full explanation. This modal mounts fresh every time it opens.
+  const insets = useSafeAreaInsets();
   const [weight, setWeight] = useState(
     defaultWeight != null
       ? formatWeightInputFromKg(defaultWeight, resolvedUnits)
@@ -1168,7 +1188,7 @@ function GuidedAssessmentModal({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
           <ModalHeader onBack={onBack} title={t('guided.title').toUpperCase()} />
           <AssessmentFormIntro
@@ -1513,7 +1533,7 @@ function GuidedAssessmentModal({
         {toast.content && (
           <Toast opacity={toast.opacity} y={toast.y} tone={toast.content.tone} title={toast.content.title} subtitle={toast.content.subtitle} />
         )}
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }
@@ -1533,6 +1553,10 @@ function ImportAssessmentModal({
   const { t } = useTranslation('assessment');
   const { resolvedUnits } = useUnits();
   const massUnit = weightUnit(resolvedUnits);
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — see `AssessmentScreen`'s own doc comment above for
+  // the full explanation. This modal mounts fresh every time it opens.
+  const insets = useSafeAreaInsets();
   const [weight, setWeight] = useState(
     defaultWeight != null
       ? formatWeightInputFromKg(defaultWeight, resolvedUnits)
@@ -1630,7 +1654,7 @@ function ImportAssessmentModal({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <ScrollView contentContainerStyle={{ paddingBottom: 40 }} showsVerticalScrollIndicator={false}>
           <ModalHeader onBack={onBack} title={t('import.title').toUpperCase()} />
           <AssessmentFormIntro
@@ -1725,7 +1749,7 @@ function ImportAssessmentModal({
         {toast.content && (
           <Toast opacity={toast.opacity} y={toast.y} tone={toast.content.tone} title={toast.content.title} subtitle={toast.content.subtitle} />
         )}
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

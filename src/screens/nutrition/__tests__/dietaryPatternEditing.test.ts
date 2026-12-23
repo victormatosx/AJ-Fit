@@ -18,7 +18,7 @@ const harness = vi.hoisted(() => ({ rows: [] as Row[], submit: null as null | ((
 vi.mock('../../../lib/firebase', () => ({ get db() { return harness.db; } }));
 vi.mock('react-native', () => ({ View: 'div', Text: 'span', Pressable: 'button', ScrollView: 'article',
   Modal: () => null, KeyboardAvoidingView: 'div', TouchableWithoutFeedback: 'div', Keyboard: { dismiss: vi.fn() }, Platform: { OS: 'ios' } }));
-vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'main' }));
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'main', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../../../theme', () => ({ useTheme: () => ({ theme: { colors: {}, fonts: {}, radii: {} } }) }));
 vi.mock('../../../state/UnitsContext', () => ({ useUnits: () => ({ resolvedUnits: 'metric' }) }));

@@ -9,7 +9,7 @@ const { renderToStaticMarkup } = createRequire(import.meta.url)('react-dom/serve
 };
 
 vi.mock('react-native', () => ({ Text: 'span', View: 'div', ScrollView: 'article' }));
-vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'main' }));
+vi.mock('react-native-safe-area-context', () => ({ SafeAreaView: 'main', useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('../../../components/ui/Icon', () => ({ Icon: () => null }));
 vi.mock('../../../components/nutrition/NuKit', () => ({ NU: {}, NuCap: 'h1' }));

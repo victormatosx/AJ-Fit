@@ -44,14 +44,19 @@ describe('NutritionShell integration regressions', () => {
 
   it('opens the single-screen RegisterMealScreen from the home FAB, fed by the live todayDiary subscription', () => {
     // FAB tap -> onRegisterMeal -> setRegisteringMealVisible(true) -> modal
-    // visible, reading `day={todayDiary}` — the SAME live subscription
-    // Home's own summary already uses. RegisterMealScreen holds no local
-    // copy of the meal's items, so every add/edit/remove below reflects
-    // back into the open screen without any extra wiring.
+    // visible, reading `day={todayDiaryForConsumers}` — derived from the
+    // SAME live subscription Home's own summary uses (`todayDiarySource`),
+    // collapsed to RegisterMealScreen's narrower `Doc | null` contract and
+    // forced to `null` for the one render right after an identity change
+    // (`docs/audits/visual-integrity-foundation-hardening.md` §5/§6) rather
+    // than briefly showing a previous user's/day's retained value.
+    // RegisterMealScreen holds no local copy of the meal's items, so every
+    // add/edit/remove below reflects back into the open screen without any
+    // extra wiring.
     expect(source).toMatch(/onRegisterMeal: \(\) => setRegisteringMealVisible\(true\)/);
     const callSite = source.match(/<RegisterMealScreen[\s\S]*?\/>/)?.[0];
     expect(callSite).toMatch(/visible=\{registeringMealVisible\}/);
-    expect(callSite).toMatch(/day=\{todayDiary\}/);
+    expect(callSite).toMatch(/day=\{todayDiaryForConsumers\}/);
     expect(callSite).toMatch(/onAddFood=\{handleRegisterMealAdd\}/);
     expect(callSite).toMatch(/onEditGrams=\{handleRegisterMealEditGrams\}/);
     expect(callSite).toMatch(/onRemove=\{handleRegisterMealRemove\}/);
@@ -59,7 +64,7 @@ describe('NutritionShell integration regressions', () => {
   });
 
   it('derives recent logging ids from the already-loaded weekly diary instead of reading on each search', () => {
-    expect(source).toMatch(/const recentFoodIds = useMemo\(\(\) => recentFoodLogIds\(weeklyLogs, 20\), \[weeklyLogs\]\)/);
+    expect(source).toMatch(/const recentFoodIds = useMemo\(\(\) => recentFoodLogIds\(weeklyLogsForConsumers, 20\), \[weeklyLogsForConsumers\]\)/);
   });
 
   it('adds through the existing addDiaryFood, never setting followedRecommendedOptionId for a manual log', () => {

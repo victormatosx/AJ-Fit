@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { SupportScreenHeader } from '../components/support/SupportScreenHeader';
@@ -28,10 +28,15 @@ export function HelpArticleScreen({ article, onBack, onOpenTicket }: { article: 
   }, [article.id]);
   const title = t(article.titleKey as never);
   const paragraphs = (t(article.contentKey as never) as string).split('\n\n');
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component re-measures insets on
+  // every mount, which can paint stale/zero insets on this screen's first
+  // frame.
+  const insets = useSafeAreaInsets();
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         <SupportScreenHeader title={t('article.header')} onBack={onBack} />
         <ScrollView contentContainerStyle={{ flexGrow: 1, padding: spacing[5.5], paddingBottom: spacing[6] }}>
           <View>
@@ -75,7 +80,7 @@ export function HelpArticleScreen({ article, onBack, onOpenTicket }: { article: 
             )}
           </View>
         </ScrollView>
-      </SafeAreaView>
+      </View>
 
       <Modal visible={modalVisible} transparent animationType="fade" onRequestClose={() => setModalVisible(false)} statusBarTranslucent>
         <Pressable

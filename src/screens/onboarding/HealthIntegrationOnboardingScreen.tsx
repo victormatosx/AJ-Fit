@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { Icon, type IconName } from '../../components/ui/Icon';
@@ -38,6 +38,7 @@ export function HealthIntegrationOnboardingScreen({
 }) {
   const { t } = useTranslation(['onboarding', 'common']);
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
 
   // Dev-only: lets us preview the Android/Health Connect layout from an iOS
   // simulator (or vice versa) without a second device. `null` means "use
@@ -55,7 +56,7 @@ export function HealthIntegrationOnboardingScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View
           style={{
             paddingHorizontal: sizes.screenGutter,
@@ -175,7 +176,7 @@ export function HealthIntegrationOnboardingScreen({
             </Text>
           </Pressable>
         </View>
-      </SafeAreaView>
+      </View>
 
       {__DEV__ ? (
         <Pressable

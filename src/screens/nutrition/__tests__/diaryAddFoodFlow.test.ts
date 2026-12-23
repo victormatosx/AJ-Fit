@@ -30,7 +30,8 @@ function flow() {
   const addDiaryFood = vi.fn(() => new Promise<void>((resolve, reject) => { resolveWrite = resolve; rejectWrite = reject; }));
   const values = {
     React, NutritionDiaryScreen: 'Diary', FoodSearchScreen: 'Search', RecipeQuantityModal: 'RecipeQuantity', FoodQuantityModal: 'FoodQuantity',
-    uid: 'user-1', diaryDate: '2026-10-15', diaryVisible: true, diaryDay: null, diaryLoaded: true, plan: null,
+    uid: 'user-1', diaryDate: '2026-10-15', diaryVisible: true, diaryDay: null, diaryLoaded: true,
+    diaryDayForConsumers: null, diaryLoadedForConsumers: true, diaryDayErrorForConsumers: false, setDiaryDayRetryKey: vi.fn(), plan: null,
     profile: { mealSlots: ['breakfast', 'lunch'] },
     diaryFoodTarget: null as string | null,
     foodQuantityPick: null as { origin: string; foodId: string } | null,
@@ -66,6 +67,24 @@ function flow() {
   return { values, render, child, open, select, resolve: () => resolveWrite(), reject: () => rejectWrite(new Error('offline')) };
 }
 const flush = async () => { await new Promise((resolve) => setImmediate(resolve)); };
+
+describe('Diário: quantity modals remount per picked item (Etapa 3.1)', () => {
+  // Regression: `FoodQuantityModal`/`RecipeQuantityModal` reset their local
+  // grams/quantity text in an effect keyed on `[visible, pick]`, which runs
+  // AFTER commit — picking food B right after food A left B's name/macro
+  // preview paired with A's leftover grams text for one render. A `key`
+  // forces a full remount instead, so the new item's initial state is
+  // correct from its very first render.
+  const shellSource = readFileSync('src/screens/nutrition/NutritionShell.tsx', 'utf8');
+  it('RecipeQuantityModal and FoodQuantityModal are keyed by the picked item\'s foodId, not just toggled by visible', () => {
+    expect(shellSource).toMatch(/key=\{recipeQuantityPick\?\.foodId \?\? 'none'\}\s*\n\s*visible=\{recipeQuantityPick != null\}/);
+    expect(shellSource).toMatch(/key=\{foodQuantityPick\?\.foodId \?\? 'none'\}\s*\n\s*visible=\{foodQuantityPick != null\}/);
+  });
+  it('RegisterMealScreen\'s own RecipeQuantityModal is keyed the same way', () => {
+    const registerMealSource = readFileSync('src/screens/nutrition/RegisterMealScreen.tsx', 'utf8');
+    expect(registerMealSource).toMatch(/key=\{recipeQuantityPick\?\.foodId \?\? 'none'\}\s*\n\s*visible=\{recipeQuantityPick != null\}/);
+  });
+});
 
 describe('Diário: add food sheet integration', () => {
   it('opens an embedded sheet for the correct meal without closing the Diary', () => {

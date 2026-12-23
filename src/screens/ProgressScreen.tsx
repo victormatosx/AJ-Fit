@@ -11,7 +11,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 
 import { ScreenBg } from '../components/ui/ScreenBg';
@@ -74,6 +74,11 @@ export function ProgressScreen({
 } = {}) {
   const { t, i18n } = useTranslation('home');
   const { theme } = useTheme();
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`.
+  const insets = useSafeAreaInsets();
   const { user, questionnaire, profile } = useAuth();
   const { resolvedUnits } = useUnits();
   // Same authoritative source AppShell reads for every other body map. Left
@@ -256,7 +261,7 @@ export function ProgressScreen({
 
   return (
     <ScreenBg>
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         {selectedExercise ? (
           <ExerciseEvolutionDetail
             exercise={selectedExercise}
@@ -314,7 +319,7 @@ export function ProgressScreen({
             </PanelFade>
           </ScrollView>
         )}
-      </SafeAreaView>
+      </View>
     </ScreenBg>
   );
 }

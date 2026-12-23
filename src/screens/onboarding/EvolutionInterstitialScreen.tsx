@@ -1,6 +1,6 @@
 import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { Display } from '../../components/ui/Display';
 import { SegBar } from '../../components/ui/SegBar';
@@ -21,10 +21,11 @@ export function EvolutionInterstitialScreen({ progress, onContinue }: {
   const { t } = useTranslation('onboarding');
   const { theme } = useTheme();
   const aj = useAjFunnelDirector();
+  const insets = useSafeAreaInsets();
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View style={{ paddingHorizontal: sizes.screenGutter, paddingTop: 15 }}>
           <SegBar value={progress.total ? progress.current / progress.total : 0} segs={progress.total || 1} />
         </View>
@@ -59,7 +60,7 @@ export function EvolutionInterstitialScreen({ progress, onContinue }: {
         <View style={{ paddingHorizontal: sizes.screenGutter, paddingTop: 12, paddingBottom: 12 }}>
           <AqPrimaryButton label={t('interstitials.evolution.cta')} onPress={onContinue} />
         </View>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

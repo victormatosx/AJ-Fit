@@ -1,7 +1,7 @@
 import React from 'react';
 import { ActivityIndicator, Alert, Modal, ScrollView, Text, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pill } from '../../components/nutrition/NutritionPrimitives';
 import { EmptyNutritionState } from '../../components/nutrition/NutritionStates';
 import { NU, NuButton, NuRow, NuSheetHeader } from '../../components/nutrition/NuKit';
@@ -20,11 +20,17 @@ export function NutritionPlanHistoryScreen({
   onRestore: (planId: string) => void;
 }) {
   const { t } = useTranslation('nutrition');
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — this modal mounts fresh every time it opens, and the
+  // native `<SafeAreaView>` host component performs its own native-side
+  // inset measurement on every MOUNT, independent of the already-warm root
+  // `SafeAreaProvider`, which could paint one frame with stale/zero insets.
+  const insets = useSafeAreaInsets();
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="pageSheet">
       <View style={{ flex: 1, backgroundColor: NU.bg }}>
-        <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
           <NuSheetHeader title={t('history.title')} onBack={onClose} />
 
           {loading ? (
@@ -70,7 +76,7 @@ export function NutritionPlanHistoryScreen({
               })}
             </ScrollView>
           )}
-        </SafeAreaView>
+        </View>
       </View>
     </Modal>
   );

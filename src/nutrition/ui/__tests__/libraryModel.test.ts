@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  filterLibraryFoods, filterLibraryRecipes, mergeLibraryFoods, mergeLibraryRecipes, searchByName, searchLibraryMeals,
+  filterLibraryFoods, filterLibraryRecipes, librarySourceLoading, mergeLibraryFoods, mergeLibraryRecipes, searchByName, searchLibraryMeals,
 } from '../libraryModel';
 import type { NutritionFavoriteMealOption } from '../../../types/nutrition';
 
@@ -126,5 +126,27 @@ describe('searchLibraryMeals', () => {
   });
   it('empty query returns every favorite unfiltered', () => {
     expect(searchLibraryMeals(favorites, '', slotLabel)).toHaveLength(2);
+  });
+});
+
+describe('librarySourceLoading (Etapa 3 — confirmed "empty" flash on every open)', () => {
+  it('is true on the very first render, before the fetch-triggering effect has even run (loaded=false, error=false, nothing loaded yet) — the exact confirmed bug', () => {
+    expect(librarySourceLoading({ loaded: false, error: false, itemCount: 0 })).toBe(true);
+  });
+  it('stays true while a fetch is genuinely in flight (same loaded=false/error=false shape, whatever triggered it)', () => {
+    expect(librarySourceLoading({ loaded: false, error: false, itemCount: 0 })).toBe(true);
+  });
+  it('is false once resolved, even with zero items — a genuinely empty result is not a loading state', () => {
+    expect(librarySourceLoading({ loaded: true, error: false, itemCount: 0 })).toBe(false);
+  });
+  it('is false once resolved with items', () => {
+    expect(librarySourceLoading({ loaded: true, error: false, itemCount: 3 })).toBe(false);
+  });
+  it('is false on a terminal error, even though nothing ever loaded — must fall through to the error state, not loading forever', () => {
+    expect(librarySourceLoading({ loaded: false, error: true, itemCount: 0 })).toBe(false);
+  });
+  it('is false whenever items are already present, regardless of loaded/error (retained content during a retry attempt stays visible, not reverted to a spinner)', () => {
+    expect(librarySourceLoading({ loaded: false, error: false, itemCount: 2 })).toBe(false);
+    expect(librarySourceLoading({ loaded: false, error: true, itemCount: 2 })).toBe(false);
   });
 });

@@ -268,7 +268,7 @@ describe('post-workout share architecture', () => {
     // and off-screen, so it can never visually sit on top of the photo
     // actions or any other content — it just has to live outside the
     // scrollable area so swiping the carousel can't unmount it mid-capture.
-    const afterScroll = composer.slice(scrollEnd, composer.indexOf('</SafeAreaView>')).trim();
+    const afterScroll = composer.slice(scrollEnd, composer.indexOf('</ModalSafeAreaPad>')).trim();
     expect(afterScroll).toContain('{hdMountedPosterId ? (() => {');
     const withoutHdStageComment = afterScroll.replace(/\{\/\*[\s\S]*?\*\/\}\s*/, '').trim();
     expect(withoutHdStageComment.startsWith('{hdMountedPosterId ? (() => {')).toBe(true);
@@ -304,7 +304,7 @@ describe('post-workout share architecture', () => {
     const modal = composer.slice(modalStart, modalEnd);
     expect(modal).toContain('<SafeAreaProvider style={{ flex: 1 }}>');
     expect(modal).toContain("edges={['top', 'right', 'bottom', 'left']}");
-    expect(modal.indexOf('<SafeAreaProvider')).toBeLessThan(modal.indexOf('<SafeAreaView'));
+    expect(modal.indexOf('<SafeAreaProvider')).toBeLessThan(modal.indexOf('<ModalSafeAreaPad'));
 
     for (const source of Object.values(posterSources)) {
       expect(source).not.toContain('SafeAreaProvider');

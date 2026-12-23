@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { View, Text } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { Display, Slash } from '../components/ui/Display';
 import { AqPrimaryButton } from '../components/ui/AcquisitionControls';
@@ -12,6 +12,7 @@ import { useTheme } from '../theme';
 export function SocialProofScreen({ onDone }: { onDone: () => void }) {
   const { t } = useTranslation('onboarding');
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
   // Guards against a fast double-tap firing onDone twice.
   const advancing = useRef(false);
 
@@ -23,7 +24,7 @@ export function SocialProofScreen({ onDone }: { onDone: () => void }) {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <SafeAreaView style={{ flex: 1 }} edges={['top', 'bottom']}>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}>
         <View
           style={{
             flex: 1,
@@ -72,7 +73,7 @@ export function SocialProofScreen({ onDone }: { onDone: () => void }) {
             </Text>
           </View>
         </View>
-      </SafeAreaView>
+      </View>
     </View>
   );
 }

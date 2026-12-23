@@ -1,6 +1,6 @@
 import React from 'react';
 import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { ScreenBg } from '../ui/ScreenBg';
 import { Icon } from '../ui/Icon';
@@ -23,6 +23,7 @@ export function AssessmentHistoryModal({
   onClose: () => void;
 }) {
   const { t } = useTranslation('assessment');
+  const tLoose = t as unknown as (key: string, opts?: Record<string, unknown>) => string;
 
   return (
     <Modal
@@ -31,10 +32,43 @@ export function AssessmentHistoryModal({
       presentationStyle="fullScreen"
       onRequestClose={onClose}
     >
+      {/* A native Modal has its own root view, so it needs its own
+          `SafeAreaProvider` — it can't inherit the app's single root
+          instance. `useSafeAreaInsets()` is called below in
+          `AssessmentHistoryModalContent`, deliberately not
+          `<SafeAreaView>`, to avoid stacking a second native remeasurement
+          on top of this provider's own bootstrap one. */}
       <SafeAreaProvider style={{ flex: 1 }}>
-        <ScreenBg>
-          <SafeAreaView style={{ flex: 1 }} edges={['top', 'right', 'bottom', 'left']}>
-            <View
+        <AssessmentHistoryModalContent
+          entries={entries}
+          expandedId={expandedId}
+          onToggle={onToggle}
+          onClose={onClose}
+          t={tLoose}
+        />
+      </SafeAreaProvider>
+    </Modal>
+  );
+}
+
+function AssessmentHistoryModalContent({
+  entries,
+  expandedId,
+  onToggle,
+  onClose,
+  t,
+}: {
+  entries: AssessmentHistoryRow[];
+  expandedId: string | null;
+  onToggle: (id: string) => void;
+  onClose: () => void;
+  t: (key: string, opts?: Record<string, unknown>) => string;
+}) {
+  const insets = useSafeAreaInsets();
+  return (
+    <ScreenBg>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingRight: insets.right, paddingBottom: insets.bottom, paddingLeft: insets.left }}>
+        <View
               style={{
                 minHeight: 64,
                 paddingHorizontal: sizes.screenGutter,
@@ -116,9 +150,7 @@ export function AssessmentHistoryModal({
                 onToggle={onToggle}
               />
             </ScrollView>
-          </SafeAreaView>
-        </ScreenBg>
-      </SafeAreaProvider>
-    </Modal>
+        </View>
+    </ScreenBg>
   );
 }

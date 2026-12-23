@@ -1,13 +1,14 @@
 import { useScreenNavigationPerf } from '../components/navigation/useNavigationPerf';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { Display, MonoLabel } from '../components/ui/Display';
 import { InAppNotificationBanner } from '../components/ui/InAppNotificationBanner';
 import { ProfileAvatar } from '../components/ui/ProfileAvatar';
 import { ScreenBg } from '../components/ui/ScreenBg';
 import { useAuth } from '../state/AuthContext';
+import { useScreenFocusEffect } from '../state/ScreenActivity';
 import { TreinoWeekStrip } from '../components/treino/TreinoWeekStrip';
 import { TreinoTodayBlock, type TreinoTodayBlockMetric, type TreinoTodayBlockMuscleItem } from '../components/treino/TreinoTodayBlock';
 import { TreinoExerciseList, type TreinoExerciseListItem } from '../components/treino/TreinoExerciseList';
@@ -94,7 +95,39 @@ export function TreinoScreen({
   // photo/initials, never a fixed "AJ" placeholder.
   const { user, profile } = useAuth();
   const headerDisplayName = profile?.profile.name || user?.displayName || '';
+  // Plain `useSafeAreaInsets()` + explicit padding, deliberately not
+  // `<SafeAreaView>` — the native host component performs its own
+  // native-side inset measurement on every MOUNT, independent of the
+  // already-warm root `SafeAreaProvider`. This screen is mounted lazily by
+  // `PersistentScreen` with NO `prewarm` (`AppShell.tsx` — "the screen
+  // itself never needs `prewarm` since `prescription` already resolves
+  // before the user can reach this tab") — so its FIRST activation mounts
+  // AND makes it visible in the very same commit, with no earlier
+  // invisible-but-laid-out phase to absorb the native round-trip. The
+  // header (title/avatar) and ticker below painted with stale/zero insets
+  // for one frame on that first entry only — subsequent entries never
+  // remount (`inactiveMode="materialized"` keeps it alive), which is
+  // exactly why the artifact was only ever seen once per app session
+  // (`docs/audits/visual-integrity-global-adoption.md`, Etapa 3.2 — same
+  // root mechanism already fixed for Nutrition's route screens in Etapa
+  // 3/3.1, confirmed here independently, not assumed from the similarity).
+  const insets = useSafeAreaInsets();
   const [detailWorkout, setDetailWorkout] = useState<UpcomingWorkoutViewModel | null>(null);
+  // `TreinoWorkoutDetailSheet` renders a native `<Modal>`, which presents
+  // through its own native host — it does NOT inherit the opacity/
+  // `pointerEvents`/accessibility hiding `PersistentScreen` applies to this
+  // screen's JS tree when it becomes inactive (`inactiveMode="materialized"`,
+  // `AppShell.tsx`). Without this, a push/deep-link intent that calls
+  // `setTab(...)` while this sheet is open (e.g. the unguarded
+  // `campaign-tab`/`nutrition-tab` branches in `AppShell.tsx`) left the
+  // Modal floating, fully interactive, over whichever tab the user was just
+  // sent to (`docs/audits/visual-integrity-foundation-hardening.md` §27,
+  // Etapa 3). `TreinoAgendaSheet` avoids this same class of bug by gating
+  // its OWN render on `tab === 'workout'` at the `AppShell` level instead —
+  // not an option here, since `detailWorkout` is local state owned by this
+  // screen, not `AppShell`. Closing it on deactivation is the smaller, more
+  // local fix.
+  useScreenFocusEffect(() => () => setDetailWorkout(null));
   // Visual feedback only — the Agenda's own block on opening while a workout
   // is running is unchanged (`AppShell`'s `!workoutInProgress` gate). Tapping
   // the week strip during a workout used to silently do nothing; this just
@@ -331,16 +364,16 @@ export function TreinoScreen({
   return (
     <ScreenBg>
       {/*
-        `edges={['top']}` only — this screen's content area is a flex
+        `paddingTop: insets.top` only — this screen's content area is a flex
         SIBLING of AppShell's tab bar (same column, tab bar sized by its own
         content, this view sized by `flex: 1` to exactly what's left above
-        it), not rendered behind it. A `'bottom'` edge here reserves the
+        it), not rendered behind it. A bottom inset here reserves the
         device's home-indicator inset a second time — already spent once
         inside the tab bar's own `SafeAreaView edges={['bottom']}` — which
         pushed this screen's content away from the tab bar with dead empty
         space. Mirrors the already-correct `src/screens/HomeScreen.tsx`.
       */}
-      <SafeAreaView style={{ flex: 1 }} edges={['top']}>
+      <View style={{ flex: 1, paddingTop: insets.top }}>
         {/*
           `style={{ flex: 1 }}` on the ScrollView: without it, the
           ScrollView sizes to its own content instead of the space `flex: 1`
@@ -423,7 +456,7 @@ export function TreinoScreen({
             items={upcomingItems}
           />
         </ScrollView>
-      </SafeAreaView>
+      </View>
 
       {detailWorkout && (
         <TreinoWorkoutDetailSheet

@@ -1,5 +1,5 @@
-import { Modal, Pressable } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Modal, Pressable, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { useTranslation } from 'react-i18next';
 
@@ -9,6 +9,7 @@ import { spacing } from '../../theme/tokens';
 /** Full-screen viewer for a received chat/reply attachment, opened by tapping its inline thumbnail. */
 export function SupportImageViewerModal({ url, onClose }: { url: string | null; onClose: () => void }) {
   const { t } = useTranslation('support');
+  const insets = useSafeAreaInsets();
 
   return (
     <Modal visible={url !== null} transparent animationType="fade" onRequestClose={onClose}>
@@ -19,7 +20,7 @@ export function SupportImageViewerModal({ url, onClose }: { url: string | null; 
         style={{ flex: 1, backgroundColor: 'rgba(2,0,16,0.94)' }}
       >
         {url && <Image source={{ uri: url }} contentFit="contain" style={{ flex: 1 }} />}
-        <SafeAreaView style={{ position: 'absolute', top: 0, right: 0 }}>
+        <View style={{ position: 'absolute', top: insets.top, right: insets.right }}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t('detail.closeImage')}
@@ -37,7 +38,7 @@ export function SupportImageViewerModal({ url, onClose }: { url: string | null; 
           >
             <Icon name="x" size={20} color="#fff" />
           </Pressable>
-        </SafeAreaView>
+        </View>
       </Pressable>
     </Modal>
   );
