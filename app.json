@@ -3,7 +3,7 @@
     "name": "AJ Fit",
     "slug": "aj-fit",
     "scheme": "ajfit",
-    "version": "1.1.0",
+    "version": "1.1.2",
     "orientation": "portrait",
     "icon": "./assets/ajfit-newlogo-branca.png",
     "userInterfaceStyle": "dark",
@@ -31,6 +31,10 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.health.READ_WEIGHT",
         "android.permission.health.WRITE_EXERCISE"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#030019",
@@ -117,7 +121,8 @@
         {
           "photosPermission": "O AJ Fit acessa suas fotos para você salvar as artes de treino geradas.",
           "savePhotosPermission": "O AJ Fit salva as artes de treino geradas na sua galeria.",
-          "isAccessMediaLocationEnabled": false
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": []
         }
       ],
       "expo-video",
