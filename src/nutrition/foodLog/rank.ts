@@ -7,6 +7,25 @@ export interface RankContext {
   favoriteIds?: ReadonlySet<string>;
   /** Ids the user logged recently — below favorites, also only inside the same semantic tier. */
   recentIds?: ReadonlySet<string>;
+  /**
+   * Etapa 5 — real frecency score per `foodId` (`rankFoodsByFrecency`,
+   * `foodUsageIndex.ts`), higher = more frecent. Used as a genuine NUMERIC
+   * tie-break (not a boolean flag) inside the same semantic tier, strictly
+   * AFTER `favoriteIds`/`recentIds` — a food the user never favorited but
+   * uses constantly can still outrank one merely marked "recent" by the
+   * older boolean signal. Absent/zero for any id never recorded by the
+   * local usage index; never changes which TIER a food belongs to.
+   */
+  frecencyScores?: ReadonlyMap<string, number>;
+  /**
+   * Etapa 5 — editorial priority from the static common-food catalog
+   * (`commonFoodLogCatalog.ts`, 1 = highest). Complements frecency for a
+   * food with no personal usage history — e.g. a brand-new user's "ovo"
+   * search ties on tier/frecency(=0) but the catalog item still wins over
+   * an equally-tied non-catalog result. Lower number wins; absent means
+   * "not a common food", always loses a tie to a food that has a priority.
+   */
+  commonPriorities?: ReadonlyMap<string, number>;
 }
 
 function tokensOf(value: string): string[] {
@@ -84,6 +103,16 @@ export function rankFoodLogResults<TTimestamp = unknown>(
   // lexical tiers; real catalog brands such as Nestlé/Danone have many.
   const hasBrandIntent = entries.filter(queryMentionsBrand).length >= 2;
   const sourceRank = (food: FoodLogEntry<TTimestamp>): number => (food.source.type === 'taco' || food.source.type === 'tbca' ? 0 : 1);
+  // Etapa 5 — real-valued frecency, strictly inside the same tier/personalRank
+  // bucket as favorites/recent already were: never promotes a food past a
+  // more textually relevant one, only orders equally-tied candidates by how
+  // much the user actually eats them. `0` (never used, or no index data yet)
+  // is the correct neutral value — it never beats a positive score and never
+  // loses to another `0`, where the next criterion (editorial priority) decides.
+  const frecencyOf = (food: FoodLogEntry<TTimestamp>): number => context.frecencyScores?.get(food.id) ?? 0;
+  // Lower number = higher editorial priority (1 = top of the curated 40).
+  // `undefined` (not a common food) always loses to any defined priority.
+  const commonPriorityOf = (food: FoodLogEntry<TTimestamp>): number | undefined => context.commonPriorities?.get(food.id);
   return [...entries].sort((a, b) => {
     if (hasBrandIntent) {
       const brandDiff = Number(queryMentionsBrand(b)) - Number(queryMentionsBrand(a));
@@ -93,6 +122,16 @@ export function rankFoodLogResults<TTimestamp = unknown>(
     if (tierDiff !== 0) return tierDiff;
     const personalDiff = personalRank(a) - personalRank(b);
     if (personalDiff !== 0) return personalDiff;
+    const frecencyDiff = frecencyOf(b) - frecencyOf(a);
+    if (frecencyDiff !== 0) return frecencyDiff;
+    const priorityA = commonPriorityOf(a);
+    const priorityB = commonPriorityOf(b);
+    if (priorityA !== priorityB) {
+      if (priorityA === undefined) return 1;
+      if (priorityB === undefined) return -1;
+      const priorityDiff = priorityA - priorityB;
+      if (priorityDiff !== 0) return priorityDiff;
+    }
     const sourceDiff = sourceRank(a) - sourceRank(b);
     if (sourceDiff !== 0) return sourceDiff;
     return a.name.localeCompare(b.name, 'pt-BR');

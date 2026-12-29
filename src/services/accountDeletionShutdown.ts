@@ -10,6 +10,7 @@ import { clearNotificationAccountPreferenceState } from './notificationAccountLi
 import { removeProfilePresentationCache } from '../lib/profilePresentationCache';
 import { removeEvolutionSummaryPresentationCache } from '../lib/evolutionSummaryPresentationCache';
 import { removeHomePresentationSnapshot } from '../lib/homePresentationSnapshot';
+import { removeFoodUsageIndex } from '../nutrition/foodLog/foodUsageIndex';
 
 /**
  * Client-side shutdown after `requestAccountDeletion` has durably accepted
@@ -111,6 +112,12 @@ export async function finalizeAccountDeletionClientShutdown(
     removeProfilePresentationCache(uid),
     removeEvolutionSummaryPresentationCache(uid),
     removeHomePresentationSnapshot(uid),
+    // Food-usage index (`foodUsageIndex.ts`, personalization foundation,
+    // Etapa 3) — unlike a plain logout (which keeps it), an accepted
+    // deletion must remove it permanently AND block any write already
+    // in flight for this uid from resurrecting it (`removeFoodUsageIndex`
+    // adds the uid to a permanent in-process block list before wiping).
+    removeFoodUsageIndex(uid),
   ]);
 
   await logout();

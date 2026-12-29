@@ -17,8 +17,14 @@ export interface DiaryMutationResult { status: 'recorded'; itemIds: string[]; re
 const flights = new Map<string, Promise<DiaryMutationResult>>();
 /** Transport retries keep the same persistent request and captured date/timezone.
  * Successful manual actions clear the outbox; option registration is additionally
- * deduped by canonical source/date/slot on the server, including across devices. */
-function sendDiaryCommandResult(uid: string, payload: Record<string, unknown>): Promise<DiaryMutationResult> {
+ * deduped by canonical source/date/slot on the server, including across devices.
+ *
+ * Exported (not just used internally) so callers that need the confirmed
+ * `itemIds`/`replayed` outcome — e.g. `nutritionDiary.ts`'s mutation
+ * functions, which feed a local food-usage index from it — can read the
+ * real result instead of the fire-and-forget `sendDiaryCommand` wrapper
+ * below, which deliberately discards it. */
+export function sendDiaryCommandResult(uid: string, payload: Record<string, unknown>): Promise<DiaryMutationResult> {
   const key = `@ajfit/diary-v1/${uid}/${encodeURIComponent(JSON.stringify(payload))}`;
   const active = flights.get(key); if (active) return active;
   const flight = (async () => {

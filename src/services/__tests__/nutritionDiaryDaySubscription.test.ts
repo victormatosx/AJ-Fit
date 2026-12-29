@@ -28,7 +28,11 @@ function fireSnapshot(path: string, snapshot: unknown) {
 vi.mock('firebase/firestore', () => ({
   doc: (...args: unknown[]) => ({ path: pathOf(args) }),
   collection: (...args: unknown[]) => ({ path: pathOf(args) }),
-  onSnapshot: (ref: { path: string }, cb: SnapshotCallback, errCb?: (error: unknown) => void) => {
+  // Etapa 7 — real calls now optionally pass `{ includeMetadataChanges: true }` as a 2nd positional arg before the callbacks; this fake accepts both the 3-arg and 4-arg forms, same as the real SDK.
+  onSnapshot: (ref: { path: string }, ...rest: unknown[]) => {
+    const [cb, errCb] = typeof rest[0] === 'function'
+      ? [rest[0] as SnapshotCallback, rest[1] as ((error: unknown) => void) | undefined]
+      : [rest[1] as SnapshotCallback, rest[2] as ((error: unknown) => void) | undefined];
     const list = registry.get(ref.path) ?? [];
     list.push({ cb, errCb });
     registry.set(ref.path, list);
@@ -47,9 +51,15 @@ const DAY_PATH = 'users/u1/nutritionDailyLogs/2026-12-21';
 const MEALS_PATH = `${DAY_PATH}/meals`;
 const BREAKFAST_ITEMS_PATH = `${MEALS_PATH}/breakfast/items`;
 
-const emptyMealsSnapshot = { docs: [] };
+// Etapa 7 — every real Firestore snapshot always carries `.metadata`; these
+// fixtures default to "authoritative" (not cache-sourced, no pending
+// writes) unless a test overrides it, matching the realistic-SDK-shape
+// intent this file's own doc comment already states.
+const AUTHORITATIVE_METADATA = { fromCache: false, hasPendingWrites: false };
+const emptyMealsSnapshot = { docs: [], metadata: AUTHORITATIVE_METADATA };
 const breakfastMealSnapshot = {
   docs: [{ id: 'breakfast', data: () => ({ totals: { kcal: 500, proteinG: 30, carbsG: 50, fatG: 10, fiberG: 5 }, followedRecommendedOptionId: null }) }],
+  metadata: AUTHORITATIVE_METADATA,
 };
 const breakfastItemsSnapshot = {
   docs: [{ data: () => ({
@@ -58,9 +68,10 @@ const breakfastItemsSnapshot = {
     snapshotPer100g: { kcal: 150, proteinG: 12, carbsG: 1, fatG: 10 },
     loggedAt: {},
   }) }],
+  metadata: AUTHORITATIVE_METADATA,
 };
-const existingDaySnapshot = { exists: () => true, data: () => ({ localDate: '2026-12-21', timezone: 'UTC', totals: { kcal: 500, proteinG: 30, carbsG: 50, fatG: 10, fiberG: 5 }, loggedItemCount: 1, createdAt: {}, updatedAt: {} }) };
-const missingDaySnapshot = { exists: () => false, data: () => undefined };
+const existingDaySnapshot = { exists: () => true, data: () => ({ localDate: '2026-12-21', timezone: 'UTC', totals: { kcal: 500, proteinG: 30, carbsG: 50, fatG: 10, fiberG: 5 }, loggedItemCount: 1, createdAt: {}, updatedAt: {} }), metadata: AUTHORITATIVE_METADATA };
+const missingDaySnapshot = { exists: () => false, data: () => undefined, metadata: AUTHORITATIVE_METADATA };
 
 /** Every test must fire BOTH the day-doc and meals-collection snapshots before asserting a resolved `onDay` call — real Firestore always delivers an initial snapshot for a listener, even an empty collection, so a test that only fires one of the two is not modeling reality. */
 describe('subscribeToDiaryDay — day-doc/meals-listener ordering', () => {
@@ -151,8 +162,9 @@ describe('subscribeToDiaryDay — day-doc/meals-listener ordering', () => {
         { id: 'breakfast', data: () => ({ totals: { kcal: 500, proteinG: 30, carbsG: 50, fatG: 10, fiberG: 5 }, followedRecommendedOptionId: null }) },
         { id: 'lunch', data: () => ({ totals: { kcal: 600, proteinG: 40, carbsG: 60, fatG: 15, fiberG: 6 }, followedRecommendedOptionId: null }) },
       ],
+      metadata: AUTHORITATIVE_METADATA,
     };
-    const lunchItemsSnapshot = { docs: [{ data: () => ({ id: 'i2', foodId: 'f2', grams: 200, source: 'catalog_food', snapshot: { name: 'Arroz', kcal: 260, proteinG: 5, carbsG: 56, fatG: 0 }, snapshotPer100g: { kcal: 130, proteinG: 2.5, carbsG: 28, fatG: 0 }, loggedAt: {} }) }] };
+    const lunchItemsSnapshot = { docs: [{ data: () => ({ id: 'i2', foodId: 'f2', grams: 200, source: 'catalog_food', snapshot: { name: 'Arroz', kcal: 260, proteinG: 5, carbsG: 56, fatG: 0 }, snapshotPer100g: { kcal: 130, proteinG: 2.5, carbsG: 28, fatG: 0 }, loggedAt: {} }) }], metadata: AUTHORITATIVE_METADATA };
 
     const onDay = vi.fn();
     subscribeToDiaryDay('u1', '2026-12-21', onDay);
@@ -231,7 +243,7 @@ describe('subscribeToDiaryDay — day-doc/meals-listener ordering', () => {
     expect(onDay).toHaveBeenCalledTimes(3);
   });
 
-  it('is indifferent to whether a day-doc snapshot carries cache or server metadata — both are valid, usable resolutions per the Firestore SDK\'s own offline-first contract (no code path reads `snapshot.metadata`)', () => {
+  it('onDay\'s VISUAL resolution is indifferent to whether a day-doc snapshot carries cache or server metadata — both are valid, usable presentations per the Firestore SDK\'s own offline-first contract (Etapa 7: `snapshot.metadata` is now read, but only to gate the separate, non-visual food-usage-index reconciliation — never to withhold or alter what `onDay` itself reports)', () => {
     const onDay = vi.fn();
     subscribeToDiaryDay('u1', '2026-12-21', onDay);
     fireSnapshot(DAY_PATH, { ...existingDaySnapshot, metadata: { fromCache: true, hasPendingWrites: false } });

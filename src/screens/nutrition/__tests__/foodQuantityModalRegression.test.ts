@@ -37,7 +37,11 @@ describe('food quantity regression: diary "+" no longer writes a hardcoded 100 g
     const start = searchSource.indexOf('const selectFoodLogResult');
     const end = searchSource.indexOf('const selectRecipe', start);
     const body = searchSource.slice(start, end);
-    expect(body).toMatch(/servings: materialized\.servings, defaultServingId: materialized\.defaultServingId/);
+    // Etapa 7 (F-01): the materialized/revalidated result is now bound to
+    // `resolved` (covering both the pre-existing `ensureFoodLogEntryMaterialized`
+    // path and the new selection-time revalidation path for injected
+    // static-catalog/historical candidates) rather than only `materialized`.
+    expect(body).toMatch(/servings: resolved\.servings, defaultServingId: resolved\.defaultServingId/);
   });
 
   it('never calls addDiaryFood with a literal 100 from the FoodSearchScreen onSelect handler', () => {

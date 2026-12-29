@@ -1,10 +1,11 @@
-import { sendDiaryCommand, usesTransactionalDiary } from './nutritionDiaryProtocol';
+import { sendDiaryCommandResult, usesTransactionalDiary, type DiaryMutationResult } from './nutritionDiaryProtocol';
 import { emitNutritionActivityRegistered } from '../nutrition/streakActivitySignal';
 import {
   collection, doc, documentId, endAt, getDoc as navSdkGetDoc, getDocFromServer as navSdkGetDocFromServer, getDocs as navSdkGetDocs, onSnapshot as navSdkOnSnapshot, orderBy, query, runTransaction, serverTimestamp, startAt, Timestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { instrumentFirestoreRead, instrumentFirestoreSnapshot } from '../lib/navigationPerfFirestore';
+import { logDebug } from '../lib/logger';
 import { db } from '../lib/firebase';
 import { nutrientsForGrams, rescaleLoggedNutrition, roundNutritionValues } from '../nutrition/catalog/math';
 import { deviceTimeZone, todayLocalDate } from '../nutrition/ui/localDate';
@@ -12,6 +13,10 @@ import { emptyTotals, sumItemTotals } from '../nutrition/ui/diaryModel';
 import { loadCatalogFood, loadCustomFood } from './nutritionFoods';
 import { loadFoodLogEntry } from './foodLogCatalog';
 import { loadNutritionRecipe, calculateStoredRecipeBreakdown } from './nutritionRecipes';
+import {
+  isFoodUsageEligibleSource, recordFoodUsageConfirmed, recordFoodUsageRemoved, reconcileFoodUsageForCompleteDay,
+  type ReconcilableDiaryItem,
+} from '../nutrition/foodLog/foodUsageIndex';
 import type {
   NutritionCatalogLoggedFoodItem, NutritionDailyLog, NutritionFoodNutritionValues, NutritionLoggedFoodItem,
   NutritionLoggedFoodSource, NutritionLoggedMeal, NutritionMealSlot, NutritionTotals,
@@ -48,8 +53,47 @@ function itemRef(uid: string, localDate: string, slot: NutritionMealSlot, itemId
 }
 function newItemId() { return doc(collection(db, 'users')).id; }
 
+/** F-04 (Etapa 7) — carries the diary item's own frozen `snapshot.name` through to `reconcileFoodUsageForCompleteDay`, letting it seed/enrich `metadataByFoodId` for `food_log_catalog`-sourced items at zero extra read cost (the name is already part of the data this function received for its own purposes). */
+function toReconcilable(item: LoggedItemDoc): ReconcilableDiaryItem & LoggedItemDoc {
+  return { ...item, name: item.snapshot?.name };
+}
+
+/**
+ * Etapa 7 (reconciliation passive-safety, final-audit §5) — "completo" is
+ * not the same guarantee as "atual/autoritativo": a snapshot can be a
+ * complete scope (every meal/item resolved) while still being served from
+ * the SDK's local cache (`fromCache`) or reflecting an unconfirmed local
+ * write (`hasPendingWrites`) — neither proves the absence of an item is a
+ * genuine server-confirmed deletion rather than a read that simply hasn't
+ * caught up yet. Reusing metadata already returned by every read/listener
+ * below — no new query, no new listener, exactly the existing calls.
+ */
+function snapshotIsAuthoritative(snap: { metadata: { fromCache: boolean; hasPendingWrites: boolean } }): boolean {
+  return !snap.metadata.fromCache && !snap.metadata.hasPendingWrites;
+}
+
+/**
+ * Etapa 9 (reconciliation-fix) — dev-only diagnostic for exactly the gap
+ * the incident analysis identified: `fromCache`/`hasPendingWrites` alone
+ * answer "é autoritativo" (per Firestore's own metadata), never "é atual
+ * em relação a uma mutação confirmada por este dispositivo". Logged at
+ * the one place each call site already KNOWS these flags, right before
+ * deciding whether to call `reconcileFoodUsageForCompleteDay` at all —
+ * `reconcileFoodUsageForCompleteDay` itself never receives a call when
+ * this logs a skip, so its own logs can't show the skip reason.
+ */
+function logReconciliationSkippedIfStale(
+  origin: string, uid: string, localDate: string, authoritative: boolean, detail: Record<string, boolean>,
+): void {
+  if (authoritative) return;
+  logDebug('food-usage-index', 'reconciliation_skipped_stale_snapshot', { uid, origin, localDate, ...detail });
+}
+
+async function loadMealItemsSnap(uid: string, localDate: string, slot: NutritionMealSlot) {
+  return getDocs(itemsColl(uid, localDate, slot));
+}
 async function loadMealItems(uid: string, localDate: string, slot: NutritionMealSlot): Promise<LoggedItemDoc[]> {
-  const snap = await getDocs(itemsColl(uid, localDate, slot));
+  const snap = await loadMealItemsSnap(uid, localDate, slot);
   return snap.docs.map((item) => item.data() as LoggedItemDoc);
 }
 
@@ -84,20 +128,38 @@ class DiaryConcurrentModificationError extends Error {
 }
 const MAX_DIARY_CONCURRENCY_RETRIES = 5;
 
-async function loadDayMeals(uid: string, localDate: string): Promise<NutritionLoggedMeal<Timestamp>[]> {
+async function loadDayMeals(uid: string, localDate: string): Promise<{ meals: NutritionLoggedMeal<Timestamp>[]; authoritative: boolean }> {
   const mealsSnap = await getDocs(mealsColl(uid, localDate));
+  let authoritative = snapshotIsAuthoritative(mealsSnap);
   const meals = await Promise.all(mealsSnap.docs.map(async (mealDoc) => {
     const data = mealDoc.data() as { slot: NutritionMealSlot; totals: NutritionTotals; followedRecommendedOptionId?: string | null };
-    const items = await loadMealItems(uid, localDate, data.slot);
+    const itemsSnap = await loadMealItemsSnap(uid, localDate, data.slot);
+    if (!snapshotIsAuthoritative(itemsSnap)) authoritative = false;
+    const items = itemsSnap.docs.map((item) => item.data() as LoggedItemDoc);
     return { slot: data.slot, items, totals: data.totals, followedRecommendedOptionId: data.followedRecommendedOptionId ?? null };
   }));
-  return meals.filter((meal) => meal.items.length > 0);
+  return { meals: meals.filter((meal) => meal.items.length > 0), authoritative };
 }
 
 export async function loadDiaryDay(uid: string, localDate: string): Promise<NutritionDailyLogDoc | null> {
   const snap = await getDoc(dayRef(uid, localDate));
-  if (!snap.exists()) return null;
-  const meals = await loadDayMeals(uid, localDate);
+  const dayAuthoritative = snapshotIsAuthoritative(snap);
+  if (!snap.exists()) {
+    // Same "complete scope" case as `subscribeToDiaryDay`'s `!dayData`
+    // branch below — destructive reconciliation is only safe once this
+    // read is also confirmed authoritative (see `snapshotIsAuthoritative`'s
+    // doc comment); a cache-only/pending read is skipped, never acted on
+    // with a non-destructive fallback — section 5.2 of the final audit's
+    // refinement brief: "ignore a atualização ambígua".
+    logReconciliationSkippedIfStale('loadDiaryDay', uid, localDate, dayAuthoritative, { fromCache: snap.metadata.fromCache, hasPendingWrites: snap.metadata.hasPendingWrites });
+    if (dayAuthoritative) void reconcileFoodUsageForCompleteDay(uid, localDate, [], 'loadDiaryDay').catch(() => undefined);
+    return null;
+  }
+  const { meals, authoritative: mealsAuthoritative } = await loadDayMeals(uid, localDate);
+  logReconciliationSkippedIfStale('loadDiaryDay', uid, localDate, dayAuthoritative && mealsAuthoritative, { dayAuthoritative, mealsAuthoritative });
+  if (dayAuthoritative && mealsAuthoritative) {
+    void reconcileFoodUsageForCompleteDay(uid, localDate, meals.flatMap((meal) => meal.items.map(toReconcilable)), 'loadDiaryDay').catch(() => undefined);
+  }
   return { ...(snap.data() as Omit<NutritionDailyLogDoc, 'meals'>), meals };
 }
 
@@ -147,10 +209,36 @@ export function subscribeToDiaryDay(
   // call reflect the full, consistent picture — never a partial one.
   const mealItemsReceived = new Set<string>();
   const itemUnsubs = new Map<string, Unsubscribe>();
+  // Etapa 7 (reconciliation passive-safety) — per-listener authority flags,
+  // independent of the visual-emission gating above (`dayReceived`/
+  // `mealsReceived`/`mealItemsReceived`, all UNCHANGED — the diary's visual
+  // behavior never depends on these). `allAuthoritative()` is consulted
+  // ONLY to decide whether this particular emit may also reconcile
+  // destructively; `onDay(...)` itself fires exactly as before regardless.
+  let dayAuthoritative = false;
+  let mealsAuthoritative = false;
+  const itemAuthoritativeBySlot = new Map<string, boolean>();
+  function allAuthoritative(): boolean {
+    if (!dayAuthoritative || !mealsAuthoritative) return false;
+    for (const slot of mealMeta.keys()) {
+      if (!itemAuthoritativeBySlot.get(slot)) return false;
+    }
+    return true;
+  }
 
   function emit() {
     if (!dayReceived || !mealsReceived) return;
-    if (!dayData) { onDay(null); return; }
+    if (!dayData) {
+      onDay(null);
+      // A day doc that never existed (or was emptied back to it) IS a
+      // complete "zero items" scope for this date — but still only
+      // authoritative, and therefore safe to reconcile destructively
+      // (complementary audit §4/§10), once `dayAuthoritative` confirms this
+      // particular read isn't cache-only/pending (final audit §5).
+      logReconciliationSkippedIfStale('subscribeToDiaryDay', uid, localDate, dayAuthoritative, { dayAuthoritative });
+      if (dayAuthoritative) void reconcileFoodUsageForCompleteDay(uid, localDate, [], 'subscribeToDiaryDay').catch(() => undefined);
+      return;
+    }
     for (const slot of mealMeta.keys()) {
       if (!mealItemsReceived.has(slot)) return;
     }
@@ -158,16 +246,33 @@ export function subscribeToDiaryDay(
       .map(([slot, meta]) => ({ slot: slot as NutritionMealSlot, items: mealItems.get(slot) ?? [], ...meta }))
       .filter((meal) => meal.items.length > 0);
     onDay({ ...dayData, meals });
+    // Reached only once every meal's item listener has delivered its own
+    // first snapshot (the guards above) — this IS the full day, never a
+    // partial view, but reconciliation stays gated on authority too: a
+    // complete-but-cached-or-pending scope must not drive a destructive
+    // removal (final audit §5 — "completude não é equivalente a
+    // atualidade ou autoridade"). Etapa 9: even when authoritative, the
+    // ADD/remove decision itself is now also protected inside
+    // `reconcileFoodUsageForCompleteDay` against causal staleness — see
+    // its own doc comment and
+    // `docs/audits/food-search-personalization-reconciliation-fix.md`.
+    const authoritative = allAuthoritative();
+    logReconciliationSkippedIfStale('subscribeToDiaryDay', uid, localDate, authoritative, { dayAuthoritative, mealsAuthoritative });
+    if (authoritative) {
+      void reconcileFoodUsageForCompleteDay(uid, localDate, meals.flatMap((meal) => meal.items.map(toReconcilable)), 'subscribeToDiaryDay').catch(() => undefined);
+    }
   }
 
-  const unsubDay = onSnapshot(dayRef(uid, localDate), (snap) => {
+  const unsubDay = onSnapshot(dayRef(uid, localDate), { includeMetadataChanges: true }, (snap) => {
     dayData = snap.exists() ? (snap.data() as Omit<NutritionDailyLogDoc, 'meals'>) : null;
     dayReceived = true;
+    dayAuthoritative = snapshotIsAuthoritative(snap);
     emit();
   }, onError);
 
-  const unsubMeals = onSnapshot(mealsColl(uid, localDate), (snap) => {
+  const unsubMeals = onSnapshot(mealsColl(uid, localDate), { includeMetadataChanges: true }, (snap) => {
     mealsReceived = true;
+    mealsAuthoritative = snapshotIsAuthoritative(snap);
     const seenSlots = new Set<string>();
     for (const mealDoc of snap.docs) {
       const slot = mealDoc.id;
@@ -175,9 +280,10 @@ export function subscribeToDiaryDay(
       const data = mealDoc.data() as { totals: NutritionTotals; followedRecommendedOptionId?: string | null };
       mealMeta.set(slot, { totals: data.totals, followedRecommendedOptionId: data.followedRecommendedOptionId ?? null });
       if (!itemUnsubs.has(slot)) {
-        itemUnsubs.set(slot, onSnapshot(itemsColl(uid, localDate, slot as NutritionMealSlot), (itemsSnap) => {
+        itemUnsubs.set(slot, onSnapshot(itemsColl(uid, localDate, slot as NutritionMealSlot), { includeMetadataChanges: true }, (itemsSnap) => {
           mealItems.set(slot, itemsSnap.docs.map((item) => item.data() as LoggedItemDoc));
           mealItemsReceived.add(slot);
+          itemAuthoritativeBySlot.set(slot, snapshotIsAuthoritative(itemsSnap));
           emit();
         }, onError));
       }
@@ -193,6 +299,7 @@ export function subscribeToDiaryDay(
         // snapshot again before being considered ready — not be treated as
         // already-received from its previous occurrence.
         mealItemsReceived.delete(slot);
+        itemAuthoritativeBySlot.delete(slot);
       }
     }
     emit();
@@ -224,11 +331,26 @@ export function subscribeToDiaryWeek(
       startAt(weekStartLocalDate),
       endAt(weekEndLocalDate),
     ),
+    { includeMetadataChanges: true },
     (snapshot) => {
+      const rangeAuthoritative = snapshotIsAuthoritative(snapshot);
       void Promise.all(snapshot.docs.map(async (dayDoc) => {
-        const meals = await loadDayMeals(uid, dayDoc.id);
-        return { ...(dayDoc.data() as Omit<NutritionDailyLogDoc, 'meals'>), meals };
-      })).then((days) => { if (!cancelled) onDays(days); })
+        const { meals, authoritative } = await loadDayMeals(uid, dayDoc.id);
+        return { day: { ...(dayDoc.data() as Omit<NutritionDailyLogDoc, 'meals'>), meals }, authoritative: rangeAuthoritative && authoritative };
+      })).then((resolved) => {
+        if (cancelled) return;
+        onDays(resolved.map((entry) => entry.day));
+        // Each day here came from `loadDayMeals` — every meal slot and item
+        // for that ONE day, same completeness guarantee as
+        // `subscribeToDiaryDay`/`loadDiaryDay` (just via one-shot reads
+        // instead of a live listener) — but, same as there, reconciliation
+        // is gated on the combined day-range + meals + items authority
+        // flag, one date at a time (final audit §5).
+        for (const { day, authoritative } of resolved) {
+          logReconciliationSkippedIfStale('subscribeToDiaryWeek', uid, day.localDate, authoritative, { rangeAuthoritative });
+          if (authoritative) void reconcileFoodUsageForCompleteDay(uid, day.localDate, day.meals.flatMap((meal) => meal.items.map(toReconcilable)), 'subscribeToDiaryWeek').catch(() => undefined);
+        }
+      })
         .catch((error) => { if (!cancelled) onError?.(error); });
     },
     (error) => { if (!cancelled) onError?.(error); },
@@ -415,33 +537,71 @@ async function replaceMealItemsOnMeal(
   }
 }
 
+/**
+ * Feeds the local food-usage index (`foodUsageIndex.ts`) from a CONFIRMED
+ * `add`/`edit` outcome — called regardless of `replayed`. Idempotency is the
+ * index's own job (keyed by `itemId`+`revision`), never this call site's —
+ * see the implementation report's "replay and revision" section for why
+ * skipping on `replayed: true` would be wrong (a confirmed-but-never-locally-
+ * recorded item, replayed back after a dropped connection, must still be
+ * incorporated).
+ */
+/**
+ * F-08 (Etapa 7, final-audit finding) — this helper assumes the diary
+ * mutation produced AT MOST ONE relevant item (`result.itemIds[0]`). That
+ * premise holds for every caller today — `addDiaryFood`, `updateDiaryEntryGrams`,
+ * `updateDiaryItemQuantity` — none of which ever sends `action: 'register_option'`,
+ * the ONLY backend action that can return more than one `itemIds` entry
+ * (confirmed by reading `functions/src/nutrition/diary/mutate.ts`: every
+ * other action resolves exactly one item). The guard below enforces that
+ * premise instead of merely documenting it: if a future caller ever reuses
+ * this helper for a multi-item result, it now safely no-ops (recording
+ * nothing, rather than silently guessing which of several items `context`
+ * describes and mis-attributing it) until that caller is updated to report
+ * each item individually.
+ */
+function recordConfirmedFoodUsage(
+  uid: string, result: DiaryMutationResult, context: { source: NutritionLoggedFoodSource; foodId: string; localDate: string; revision: number },
+): void {
+  if (result.itemIds.length > 1) return;
+  const itemId = result.itemIds[0];
+  if (!itemId || !isFoodUsageEligibleSource(context.source)) return;
+  void recordFoodUsageConfirmed(uid, {
+    itemId, foodId: context.foodId, source: context.source, localDate: context.localDate, revision: context.revision,
+  }).catch(() => undefined);
+}
+
 export async function addDiaryFood(
   uid: string, localDate: string, slot: NutritionMealSlot, source: NutritionLoggedFoodSource, foodId: string, grams: number,
   loggedUnit?: string | null,
-): Promise<void> {
+): Promise<DiaryMutationResult> {
   if (source === 'plan_snapshot') throw new Error('DIARY_SNAPSHOT_REQUIRES_REFERENCE');
   if (await usesTransactionalDiary(uid)) {
     // The transactional backend command doesn't carry a display unit yet — out of scope for this
     // fix (it only ever runs for an account already enrolled by some OTHER flow; the legacy direct
     // write below is what every unenrolled account, including a freshly-registered one, actually
     // uses). Never silently drops data: there is nothing to drop, this path stays exactly as before.
-    await sendDiaryCommand(uid, { action: 'add', localDate, timezone: deviceTimeZone(), slot, source, foodId, quantity: grams });
+    const result = await sendDiaryCommandResult(uid, { action: 'add', localDate, timezone: deviceTimeZone(), slot, source, foodId, quantity: grams });
     // Strictly after the write resolved, on BOTH paths: tells the daily
     // activity streak that a new inclusion happened, so the flame refreshes
     // without waiting for a foreground. Carries no state and never throws
     // into this path (see `streakActivitySignal`) — the authoritative fact is
     // always re-read from `streakNutritionDays`, never incremented locally.
     emitNutritionActivityRegistered();
-    return;
+    recordConfirmedFoodUsage(uid, result, { source, foodId, localDate, revision: 0 });
+    return result;
   }
   const item = await buildLoggedItem(uid, source, foodId, grams, undefined, loggedUnit);
   await replaceMealItemsOnMeal(uid, localDate, slot, (oldItems) => [...oldItems, item]);
   emitNutritionActivityRegistered();
+  const result: DiaryMutationResult = { status: 'recorded', itemIds: [item.id], replayed: false };
+  recordConfirmedFoodUsage(uid, result, { source, foodId, localDate, revision: 0 });
+  return result;
 }
 
 // Keep this client's edits to one entry in invocation order, including the
 // asynchronous food lookup. Different entries and devices remain independent.
-const diaryEntryEdits = new Map<string, Promise<void>>();
+const diaryEntryEdits = new Map<string, Promise<DiaryMutationResult>>();
 
 function entryEditIdentity(item: LoggedItemDoc): string {
   return JSON.stringify([
@@ -453,14 +613,17 @@ function entryEditIdentity(item: LoggedItemDoc): string {
 export async function updateDiaryEntryGrams(
   uid: string, localDate: string, slot: NutritionMealSlot, itemId: string, source: NutritionLoggedFoodSource,
   foodId: string, grams: number,
-): Promise<void> {
+): Promise<DiaryMutationResult> {
   const key = JSON.stringify([uid, localDate, slot, itemId]);
-  const previous = diaryEntryEdits.get(key) ?? Promise.resolve();
-  const edit = previous.catch(() => undefined).then(async () => {
+  const previous = diaryEntryEdits.get(key) ?? Promise.resolve({ status: 'recorded', itemIds: [], replayed: false } as DiaryMutationResult);
+  const edit = previous.catch(() => undefined).then(async (): Promise<DiaryMutationResult> => {
     if (await usesTransactionalDiary(uid)) {
       const snap = await getDoc(itemRef(uid, localDate, slot, itemId));
       if (!snap.exists()) throw new Error('DIARY_ITEM_NOT_FOUND');
-      return sendDiaryCommand(uid, { action: 'edit', localDate, timezone: deviceTimeZone(), slot, itemId, quantity: grams, expectedRevision: snap.data().revision ?? 0 });
+      const expectedRevision = (snap.data().revision as number | undefined) ?? 0;
+      const result = await sendDiaryCommandResult(uid, { action: 'edit', localDate, timezone: deviceTimeZone(), slot, itemId, quantity: grams, expectedRevision });
+      if (source !== 'plan_snapshot') recordConfirmedFoodUsage(uid, result, { source, foodId, localDate, revision: expectedRevision + 1 });
+      return result;
     }
     if (source === 'plan_snapshot') throw new Error('DIARY_PROTOCOL_REQUIRED');
     let originalIdentity: string | undefined;
@@ -481,18 +644,57 @@ export async function updateDiaryEntryGrams(
       const item = rescaleExistingItem(existing, grams);
       return oldItems.map((entry) => entry.id === itemId ? item : entry);
     });
+    const result: DiaryMutationResult = { status: 'recorded', itemIds: [itemId], replayed: false };
+    // Legacy items have no numeric `revision` of their own — `0` consistently,
+    // never incremented, matching how `rescaleExistingItem` leaves the field.
+    recordConfirmedFoodUsage(uid, result, { source, foodId, localDate, revision: 0 });
+    return result;
   });
   diaryEntryEdits.set(key, edit);
   try {
-    await edit;
+    return await edit;
   } finally {
     if (diaryEntryEdits.get(key) === edit) diaryEntryEdits.delete(key);
   }
 }
 
-export async function removeDiaryEntry(uid: string, localDate: string, slot: NutritionMealSlot, itemId: string): Promise<void> {
-  if (await usesTransactionalDiary(uid)) return sendDiaryCommand(uid, { action: 'remove', localDate, timezone: deviceTimeZone(), slot, itemId });
-  await replaceMealItemsOnMeal(uid, localDate, slot, (oldItems) => oldItems.filter((item) => item.id !== itemId));
+/**
+ * Etapa 10 — dedup map for concurrent removal requests of the SAME item,
+ * mirroring `diaryEntryEdits`'s key shape (`[uid, localDate, slot, itemId]`)
+ * but sharing the exact same in-flight promise (not serializing a second,
+ * recomputed call) — a delete is already idempotent by itself
+ * (`replaceMealItemsOnMeal`'s filter is a no-op for an already-absent
+ * item), so a second concurrent request for the same item never needs to
+ * do its own work: it just awaits the first one's outcome. This is the
+ * logical protection against a double-tap/concurrent-request race —
+ * independent of whatever visual loading state a caller may or may not
+ * render, so it holds even if a UI guard is ever bypassed or missing.
+ * Covers BOTH the transactional and legacy paths uniformly (unlike
+ * `sendDiaryCommandResult`'s own payload-keyed `flights` dedup, which only
+ * applies once an account is enrolled in the transactional protocol).
+ */
+const diaryEntryRemovals = new Map<string, Promise<DiaryMutationResult>>();
+
+export async function removeDiaryEntry(uid: string, localDate: string, slot: NutritionMealSlot, itemId: string): Promise<DiaryMutationResult> {
+  const key = JSON.stringify([uid, localDate, slot, itemId]);
+  const active = diaryEntryRemovals.get(key);
+  if (active) return active;
+  const removal = (async (): Promise<DiaryMutationResult> => {
+    if (await usesTransactionalDiary(uid)) {
+      const result = await sendDiaryCommandResult(uid, { action: 'remove', localDate, timezone: deviceTimeZone(), slot, itemId });
+      void recordFoodUsageRemoved(uid, itemId).catch(() => undefined);
+      return result;
+    }
+    await replaceMealItemsOnMeal(uid, localDate, slot, (oldItems) => oldItems.filter((item) => item.id !== itemId));
+    void recordFoodUsageRemoved(uid, itemId).catch(() => undefined);
+    return { status: 'recorded', itemIds: [itemId], replayed: false };
+  })();
+  diaryEntryRemovals.set(key, removal);
+  try {
+    return await removal;
+  } finally {
+    if (diaryEntryRemovals.get(key) === removal) diaryEntryRemovals.delete(key);
+  }
 }
 
 /**
@@ -501,17 +703,26 @@ export async function removeDiaryEntry(uid: string, localDate: string, slot: Nut
  * guarded the same way: capture each meal's `itemsRevision`, re-check both
  * inside the transaction, retry from a fresh read on mismatch.
  */
+/**
+ * Return value is captured/propagated (`DiaryMutationResult | null`, `null`
+ * meaning "nothing to move") for a typed, uniform contract across all five
+ * mutation functions — but deliberately NOT fed to the food-usage index: a
+ * move changes neither the item's identity (`itemId` is preserved) nor its
+ * diary day (`localDate`), so it carries no new frecency signal. Looking up
+ * the item's `foodId`/`source` just to report a no-op would mean an extra
+ * Firestore read with no benefit — not done.
+ */
 export async function moveDiaryEntry(
   uid: string, localDate: string, fromSlot: NutritionMealSlot, toSlot: NutritionMealSlot, itemId: string,
-): Promise<void> {
-  if (fromSlot === toSlot) return;
-  if (await usesTransactionalDiary(uid)) return sendDiaryCommand(uid, { action: 'move', localDate, timezone: deviceTimeZone(), slot: fromSlot, toSlot, itemId });
+): Promise<DiaryMutationResult | null> {
+  if (fromSlot === toSlot) return null;
+  if (await usesTransactionalDiary(uid)) return sendDiaryCommandResult(uid, { action: 'move', localDate, timezone: deviceTimeZone(), slot: fromSlot, toSlot, itemId });
   const fromMeal = mealRef(uid, localDate, fromSlot);
   const toMeal = mealRef(uid, localDate, toSlot);
   for (let attempt = 0; attempt < MAX_DIARY_CONCURRENCY_RETRIES; attempt += 1) {
     const { revision: expectedFromRevision, items: fromItems } = await loadMealSnapshot(uid, localDate, fromSlot);
     const moved = fromItems.find((item) => item.id === itemId);
-    if (!moved) return;
+    if (!moved) return null;
     const { revision: expectedToRevision, items: toItems } = await loadMealSnapshot(uid, localDate, toSlot);
     const newFromItems = fromItems.filter((item) => item.id !== itemId);
     const newToItems = [...toItems, moved];
@@ -533,20 +744,26 @@ export async function moveDiaryEntry(
         transaction.set(fromMeal, { slot: fromSlot, totals: newFromTotals, followedRecommendedOptionId: null, itemsRevision: currentFromRevision + 1 });
         transaction.set(toMeal, { slot: toSlot, totals: newToTotals, followedRecommendedOptionId: null, itemsRevision: currentToRevision + 1 });
       });
-      return;
+      return { status: 'recorded', itemIds: [itemId], replayed: false };
     } catch (error) {
       if (error instanceof DiaryConcurrentModificationError && attempt < MAX_DIARY_CONCURRENCY_RETRIES - 1) continue;
       throw error;
     }
   }
+  return null;
 }
 
 export async function updateDiaryItemQuantity(
   uid: string, localDate: string, slot: NutritionMealSlot, item: NutritionLoggedFoodItem, quantity: number,
-): Promise<void> {
+): Promise<DiaryMutationResult> {
   if (item.source === 'plan_snapshot' || await usesTransactionalDiary(uid)) {
-    return sendDiaryCommand(uid, { action: 'edit', localDate, timezone: deviceTimeZone(), slot,
-      itemId: item.id, quantity, expectedRevision: item.revision ?? 0 });
+    const expectedRevision = item.revision ?? 0;
+    const result = await sendDiaryCommandResult(uid, { action: 'edit', localDate, timezone: deviceTimeZone(), slot,
+      itemId: item.id, quantity, expectedRevision });
+    if (item.source !== 'plan_snapshot') {
+      recordConfirmedFoodUsage(uid, result, { source: item.source, foodId: item.foodId, localDate, revision: expectedRevision + 1 });
+    }
+    return result;
   }
   return updateDiaryEntryGrams(uid, localDate, slot, item.id, item.source, item.foodId, quantity);
 }

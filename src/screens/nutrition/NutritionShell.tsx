@@ -619,8 +619,14 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
   const recentFoodIds = useMemo(() => recentFoodLogIds(weeklyLogsForConsumers, 20), [weeklyLogsForConsumers]);
   // Etapa 8 — "priorizar alimentos recentes e frequentemente consumidos
   // quando a busca estiver vazia": same already-subscribed week, zero
-  // extra reads (see `buildFoodLogSuggestions`'s doc comment).
-  const foodLogSuggestions = useMemo(() => buildFoodLogSuggestions(weeklyLogsForConsumers, 12), [weeklyLogsForConsumers]);
+  // extra reads (see `buildFoodLogSuggestions`'s doc comment). Etapa 5
+  // raised the cap from 12 to 60 — `FoodSearchScreen` now uses this list
+  // primarily as a name/nutrition METADATA lookup for the Etapa 3 frecency
+  // ranking (which can rank more than 12 distinct foods), not just as the
+  // final display list itself (that cap is `INITIAL_SUGGESTIONS_LIMIT`,
+  // applied downstream) — still the exact same already-subscribed data,
+  // zero additional reads, just a larger slice of it.
+  const foodLogSuggestions = useMemo(() => buildFoodLogSuggestions(weeklyLogsForConsumers, 60), [weeklyLogsForConsumers]);
 
   const weeklyWeight = useMemo(() => buildNutritionWeeklyWeightSummary({
     weekEndLocalDate: selectedWeekEnd,
@@ -1226,7 +1232,15 @@ export function NutritionShell({ navigationRequest, onOpenProgress }: {
           if (!uid) throw new Error('DIARY_ACCOUNT_CHANGED');
           await updateDiaryItemQuantity(uid, diaryDate, slot, item, quantity);
         }}
-        onRemove={(slot, itemId) => { if (uid) void removeDiaryEntry(uid, diaryDate, slot, itemId).catch(() => Alert.alert(t('diary.operationFailed'))); }}
+        onRemove={async (slot, itemId) => {
+          if (!uid) return;
+          // Etapa 10 — awaited (not fire-and-forget) so `NutritionDiaryScreen`
+          // can track a per-item loading state and clear it once this
+          // settles either way; the failure Alert stays here (same
+          // existing pattern as every other diary mutation), so the screen
+          // never needs its own duplicate error UI.
+          try { await removeDiaryEntry(uid, diaryDate, slot, itemId); } catch { Alert.alert(t('diary.operationFailed')); }
+        }}
         onMove={(slot, itemId, toSlot) => { if (uid) void moveDiaryEntry(uid, diaryDate, slot, toSlot, itemId).catch(() => Alert.alert(t('diary.operationFailed'))); }}
         onDismissOverlay={diaryFoodTarget != null ? () => {
           if (addingDiaryFood) return;

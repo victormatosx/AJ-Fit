@@ -479,6 +479,7 @@
     "error": "No pudimos buscar ahora.",
     "recipeBadge": "Receta",
     "clearSearch": "Borrar búsqueda",
+    "cancel": "Cancelar",
     "retry": "Intentar de nuevo",
     "selectionLimit": "Puedes seleccionar hasta {{count}} alimentos. Quita uno para añadir otro.",
     "selectedCount_one": "{{count}} seleccionado",

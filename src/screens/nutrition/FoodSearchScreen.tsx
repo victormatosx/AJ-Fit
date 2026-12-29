@@ -12,16 +12,25 @@ import { SkeletonBlock } from '../../components/nutrition/NutritionPrimitives';
 import { NU, NuButton, NuPanel, NuSheetHeader, NuToast, useNuToast } from '../../components/nutrition/NuKit';
 import { useTheme } from '../../theme';
 import { useAuth } from '../../state/AuthContext';
+import { logDebug } from '../../lib/logger';
 import { searchNutritionCatalog } from '../../services/nutritionFoods';
 import { createLocalFoodLogSearchProvider, ensureFoodLogEntryMaterialized, loadFoodLogEntry } from '../../services/foodLogCatalog';
 import { createFatSecretSearchProvider } from '../../nutrition/foodLog/fatsecretProvider';
 import { createFederatedFoodLogSearchProvider } from '../../nutrition/foodLog/federatedSearchProvider';
+import { createPersonalizedFoodLogSearchProvider } from '../../nutrition/foodLog/personalizedSearchProvider';
 import { resolveDefaultServingUnit, nutrientsForServing } from '../../nutrition/catalog/servings';
 import { calculateStoredRecipeBreakdown } from '../../services/nutritionRecipes';
 import { getAllCustomFoodsCached, getAllRecipesCached } from '../../services/nutritionOwnItemsCache';
 import { loadFavoriteFoodsCached, loadFavoriteRecipesCached, type FavoriteFoodView, type FavoriteRecipeView } from '../../services/nutritionFavorites';
 import { matchesAllQueryWords, sortFavoritesFirst } from '../../nutrition/ui/searchMatch';
+import { shouldShowBrowseSuggestions } from '../../nutrition/ui/foodSearchBrowseVisibility';
 import type { FoodLogSuggestion } from '../../nutrition/foodLog/recent';
+import {
+  getFoodUsageIndexSnapshot, rankFoodsByFrecency, recordFoodUsageMetadata, subscribeToFoodUsageIndexChanges,
+  type FoodFrecencyRanking, type FoodUsageMetadataRecord,
+} from '../../nutrition/foodLog/foodUsageIndex';
+import { getCommonFoodLogCatalog } from '../../nutrition/catalog/commonFoodLogCatalog';
+import { buildPersonalizedFoodLogSuggestions, INITIAL_SUGGESTIONS_LIMIT } from '../../nutrition/foodLog/personalizedSuggestions';
 import type {
   FoodLogEntry, FoodLogServingUnit, FoodLogSourceType, NutritionCustomFood, NutritionFood, NutritionFoodNutritionValues, NutritionFoodSourceType,
   NutritionRecipe,
@@ -51,6 +60,8 @@ interface CatalogSearchResult {
 }
 
 const DEBOUNCE_MS = 350;
+/** Etapa 5 — editorial priority per `foodId`, built ONCE from the static catalog (module scope, not per-render — the 40-item catalog never changes at runtime). */
+const commonFoodLogPriorityById = new Map(getCommonFoodLogCatalog().map((entry) => [entry.id, entry.priority]));
 
 /**
  * `FoodSearchProvider` (Fase C3 Part 10) — swapping/federating with an
@@ -59,9 +70,20 @@ const DEBOUNCE_MS = 350;
  * FatSecret fallback), same interface as the plain local provider it
  * replaces.
  */
-const localFoodLogSearchProvider = createFederatedFoodLogSearchProvider({
+const federatedFoodLogSearchProvider = createFederatedFoodLogSearchProvider({
   localProvider: createLocalFoodLogSearchProvider(), externalProvider: createFatSecretSearchProvider(),
 });
+/**
+ * Etapa 5 — wraps the federated provider above with local candidate
+ * augmentation (static common-food catalog) and the final personalized
+ * ranking pass (frecency + editorial priority). Deliberately wraps it
+ * rather than modifying it: the federated provider's own FatSecret
+ * fallback decision keeps seeing EXACTLY the same candidates/criteria as
+ * before — see `personalizedSearchProvider.ts`'s own doc comment and
+ * `docs/audits/food-search-personalization-integration-implementation.md`
+ * §8 for the regression tests proving this.
+ */
+const localFoodLogSearchProvider = createPersonalizedFoodLogSearchProvider({ baseProvider: federatedFoodLogSearchProvider });
 
 /**
  * Reusable full-screen picker (`08_frontend/screens.md` §7) — opened as a
@@ -224,6 +246,29 @@ export function FoodSearchScreen({
   const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
   const [searchExpanded, setSearchExpanded] = useState(false);
+  /**
+   * Etapa 12 — latches `true` the first time the search field receives
+   * focus and stays `true` for the rest of this search session, regardless
+   * of any later blur (keyboard closing, scrolling the results, tapping a
+   * row, or any other reason the field stops being focused). Drives
+   * exclusively whether the empty-query "Recentes e Frequentes" browse
+   * list is shown — see `hasBrowseContent` consumption below. Starts
+   * `false` on every mount/reopen and is reset back to `false` only when
+   * the session genuinely ends (alongside the rest of this screen's
+   * transient state when `visible` goes false), so reopening the screen
+   * without interacting with the field never shows recommendations ahead
+   * of time, and so a later open of the same screen never inherits a
+   * previous session's interaction.
+   */
+  const [hasInteractedWithSearch, setHasInteractedWithSearch] = useState(false);
+  /**
+   * Etapa 13 — drives the "Cancelar" button's width/opacity, mirroring the
+   * existing `sheetHeight` `Animated.timing` pattern in this same
+   * component (same easing/duration family). Snaps instantly (no
+   * animation) back to 0 on session end so a reopen never shows a
+   * leftover transition from the previous session.
+   */
+  const cancelButtonAnim = useRef(new Animated.Value(0)).current;
   const searchInputRef = useRef<TextInput>(null);
   const sheetHeight = useRef(new Animated.Value(45)).current;
   const [results, setResults] = useState<CatalogSearchResult[]>([]);
@@ -246,6 +291,14 @@ export function FoodSearchScreen({
   const [unavailableSuggestionIds, setUnavailableSuggestionIds] = useState<Set<string>>(new Set());
   const [favoriteFoodViews, setFavoriteFoodViews] = useState<FavoriteFoodView[]>([]);
   const [favoriteRecipeViews, setFavoriteRecipeViews] = useState<FavoriteRecipeView[]>([]);
+  /** Etapa 5 — local frecency ranking (Etapa 3 index), loaded once per open/account, never blocking the screen's first paint (starts empty — the static catalog below already covers that gap). */
+  const [usageFrecencyRanking, setUsageFrecencyRanking] = useState<readonly FoodFrecencyRanking[]>([]);
+  /** Etapa 7 (F-04) — this uid's `food_log_catalog` metadata dictionary, resolved from the SAME index snapshot as `usageFrecencyRanking` above (zero extra reads). */
+  const [historicalMetadataById, setHistoricalMetadataById] = useState<ReadonlyMap<string, FoodUsageMetadataRecord>>(new Map());
+  /** Etapa 7 (F-01) — ids whose currently-displayed row came from an injected (static-catalog or historical) candidate rather than a fresh/cached remote read — must be revalidated before a selection built from them is confirmed. Never reset mid-session, same accumulate-for-the-session choice `foodLogEntriesRef` already makes. */
+  const needsRevalidationRef = useRef<Set<string>>(new Set());
+  /** Etapa 7 (F-01) — guards a selection in flight against a repeated tap on the same row, a stale resolution after the screen closes, and a stale resolution after the account changes mid-flight (final-audit §2: "toques repetidos, respostas assíncronas obsoletas, fechamento da tela e troca de conta durante a seleção"). */
+  const selectionRequestRef = useRef(0);
   const { toast, show: showToast } = useNuToast();
 
   useEffect(() => {
@@ -275,6 +328,67 @@ export function FoodSearchScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-resolve whenever the id lists themselves change, not on every render
   }, [visible, user, catalog, includeRecipes, favoriteFoodIds?.join(','), favoriteRecipeIds?.join(',')]);
 
+  /**
+   * Etapa 8 (runtime-failure audit, Opção B) — loads the local
+   * usage-frecency ranking and historical-metadata dictionary (Etapa
+   * 3/7's `foodUsageIndex.ts`, AsyncStorage) on mount/account change, AND
+   * stays subscribed to that uid's index for as long as this component is
+   * mounted — deliberately NOT gated on `visible`. Zero Firestore reads,
+   * zero new remote calls, zero new persistence: `getFoodUsageIndexSnapshot`
+   * resolves from the module's own in-memory cache once loaded, and
+   * `subscribeToFoodUsageIndexChanges` is a purely local, in-process
+   * observer list — never a Firebase listener.
+   *
+   * This replaces the previous design (re-run only on a `visible`
+   * `false->true` transition), which silently never refreshed for a
+   * caller that keeps this component continuously visible across an
+   * entire usage session — `RegisterMealScreen`'s embedded, inline
+   * `FoodSearchScreen` does exactly that, which is the CONFIRMED root
+   * cause documented in
+   * `docs/audits/food-search-personalization-runtime-failure-audit.md`:
+   * a food registered while that screen stayed open never influenced its
+   * own suggestions/ranking for the rest of that session. Subscribing
+   * once per mount/account instead means every confirmed registration,
+   * removal, metadata capture, or reconciliation — the only things that
+   * ever call `mutate()` inside `foodUsageIndex.ts`, which is the single
+   * choke point the notification fires from — refreshes this state
+   * immediately, regardless of whether this screen happens to be visible
+   * at that exact moment. `cancelled` guards the async resolution (both
+   * the initial load and every subsequent notification-triggered reload)
+   * against applying after the uid changes mid-flight (account switch) —
+   * same owner-tag spirit as `AGENTS.md` §2; `unsubscribe()` on cleanup
+   * additionally guarantees a listener registered for a PREVIOUS uid can
+   * never fire into this component's state after that uid stops being
+   * the active account (structural isolation, not just a flag check —
+   * the old uid's listener set never contains this callback anymore).
+   */
+  useEffect(() => {
+    if (!user || catalog !== 'logging') { setUsageFrecencyRanking([]); setHistoricalMetadataById(new Map()); return; }
+    let cancelled = false;
+    const uid = user.uid;
+    const refreshFromIndex = () => {
+      getFoodUsageIndexSnapshot(uid)
+        .then((index) => {
+          if (cancelled) return;
+          const ranking = rankFoodsByFrecency(index, { now: new Date() });
+          setUsageFrecencyRanking(ranking);
+          setHistoricalMetadataById(new Map(Object.entries(index?.metadataByFoodId ?? {})));
+          // Temporary dev-only diagnostic for the runtime-failure audit
+          // (`docs/audits/food-search-personalization-runtime-failure-audit.md`)
+          // — confirms, from inside the actual screen, that a refresh
+          // happened and with what data, independent of `visible`.
+          logDebug('food-usage-index', 'FoodSearchScreen refreshed from index', {
+            uid, topScores: ranking.slice(0, 5).map((r) => ({ foodId: r.foodId, score: Number(r.score.toFixed(3)) })),
+            rankingSize: ranking.length, historicalMetadataSize: Object.keys(index?.metadataByFoodId ?? {}).length,
+          });
+        })
+        .catch(() => { if (!cancelled) { setUsageFrecencyRanking([]); setHistoricalMetadataById(new Map()); } });
+    };
+    refreshFromIndex();
+    const unsubscribe = subscribeToFoodUsageIndexChanges(uid, refreshFromIndex);
+    return () => { cancelled = true; unsubscribe(); };
+  }, [user, catalog]);
+
   useEffect(() => {
     if (presentation === 'sheet') {
       setSearchExpanded(false);
@@ -282,7 +396,14 @@ export function FoodSearchScreen({
     }
     if (!visible) {
       searchRequestRef.current++;
+      // Etapa 7 (F-01) — any selection already in flight becomes stale the
+      // moment the screen closes; its eventual resolution must never apply
+      // (trackedSelect/onSelect/setError/setUnavailable) once the screen is
+      // gone, same "respostas assíncronas obsoletas... fechamento da tela"
+      // guard already applied to selection below.
+      selectionRequestRef.current++;
       setText(''); setResults([]); setCursor(null); setError(false); setLoading(false); setLoadingMore(false); setCreatingFood(false);
+      setHasInteractedWithSearch(false);
     }
   }, [visible, presentation]);
 
@@ -316,12 +437,55 @@ export function FoodSearchScreen({
     return () => transition.stop();
   }, [presentation, visible, searchExpanded, sheetHeight]);
 
+  useEffect(() => {
+    if (!visible) { cancelButtonAnim.setValue(0); return; }
+    const transition = Animated.timing(cancelButtonAnim, {
+      toValue: hasInteractedWithSearch ? 1 : 0,
+      duration: 220,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false, // Drives width/margin, which `useNativeDriver` can't animate.
+    });
+    transition.start();
+    return () => transition.stop();
+  }, [visible, hasInteractedWithSearch, cancelButtonAnim]);
+  const cancelButtonWidth = cancelButtonAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 72] });
+  const cancelButtonMarginLeft = cancelButtonAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 10] });
+
+  /**
+   * Etapa 13 — "Cancelar" ends the search INTERACTION only, never the
+   * caller's screen: clears the query, blurs the field and dismisses the
+   * keyboard, and relatches `hasInteractedWithSearch` back to `false` —
+   * which alone makes `shouldShowBrowseSuggestions` hide the browse list
+   * and collapses this same button, exactly like every other
+   * "apagar o texto" path already does. Reuses the exact same
+   * supersession mechanism every other query-changing action in this
+   * component already relies on (`searchRequestRef.current++`, which
+   * every `runCatalogSearch` resolution checks before applying its
+   * result) — a response still in flight when the user cancels is
+   * discarded, never applied after the fact.
+   */
+  const cancelSearchInteraction = useCallback(() => {
+    searchRequestRef.current++;
+    setText(''); setResults([]); setCursor(null); setError(false); setLoading(false); setLoadingMore(false);
+    setHasInteractedWithSearch(false);
+    setSearchExpanded(false);
+    searchInputRef.current?.blur();
+    Keyboard.dismiss();
+  }, []);
+
   const favoriteIdSet = useMemo(() => (favoriteFoodIds ? new Set(favoriteFoodIds) : undefined), [favoriteFoodIds]);
   const recentIdSet = useMemo(() => (recentFoodIds ? new Set(recentFoodIds) : undefined), [recentFoodIds]);
+  /** Etapa 5 — real numeric frecency per `foodId`, recomputed only when the underlying ranking changes (screen open/account change), never per keystroke. */
+  const frecencyScoreById = useMemo(() => new Map(usageFrecencyRanking.map((ranked) => [ranked.foodId, ranked.score])), [usageFrecencyRanking]);
 
   const runCatalogSearch = useCallback((query: string, cursorId?: string) => (catalog === 'logging'
-    ? localFoodLogSearchProvider.search(query, { cursor: cursorId, favoriteIds: favoriteIdSet, recentIds: recentIdSet }).then(({ foods, nextCursor }) => {
+    ? localFoodLogSearchProvider.search(query, {
+      cursor: cursorId, favoriteIds: favoriteIdSet, recentIds: recentIdSet,
+      frecencyScores: frecencyScoreById, commonPriorities: commonFoodLogPriorityById,
+      historicalFoodMetadata: historicalMetadataById,
+    }).then(({ foods, nextCursor, needsRevalidationIds }) => {
       foods.forEach((food) => foodLogEntriesRef.current.set(food.id, food));
+      if (needsRevalidationIds) for (const id of needsRevalidationIds) needsRevalidationRef.current.add(id);
       return {
         results: foods.map((food): CatalogSearchResult => ({ id: food.id, name: food.name, brandName: food.brand?.name, nutritionPer100g: food.nutritionPer100g, sourceType: food.source.type })),
         nextCursor,
@@ -330,7 +494,7 @@ export function FoodSearchScreen({
     : (catalogSearch ?? searchNutritionCatalog)(query, { cursor: cursorId }).then(({ foods, nextCursor }) => ({
       results: foods.map((food): CatalogSearchResult => ({ id: food.id, name: food.name, brandName: food.brand?.name, nutritionPer100g: food.nutritionPer100g, sourceType: food.source.type })),
       nextCursor,
-    }))), [catalog, favoriteIdSet, recentIdSet, catalogSearch]);
+    }))), [catalog, favoriteIdSet, recentIdSet, frecencyScoreById, historicalMetadataById, catalogSearch]);
 
   const runSearch = useCallback((query: string) => {
     const requestId = ++searchRequestRef.current;
@@ -417,22 +581,65 @@ export function FoodSearchScreen({
     onSelect(pick);
   }, [catalog, onSelect, presentation]);
 
-  /** Materializes a possibly-fresh external (`fatsecret`) result into `foodLogCatalog` before resolving its final id — a no-op read for every local-sourced result. */
+  /** Etapa 7 (F-04) — records/enriches this uid's historical metadata dictionary from a `FoodLogEntry` already resolved for display, zero extra reads. Scoped to the broad `food_log_catalog` search context only (never the small generation catalog) — `resolved.source.type` is always present on a real `FoodLogEntry`. */
+  const captureFoodUsageMetadata = useCallback((resolved: FoodLogEntry<Timestamp>) => {
+    if (catalog !== 'logging' || !user) return;
+    void recordFoodUsageMetadata(user.uid, {
+      foodId: resolved.id, name: resolved.name, nutritionPer100g: resolved.nutritionPer100g,
+      aliases: resolved.aliases, sourceType: resolved.source.type, sourceId: resolved.source.sourceId,
+      sourceName: resolved.source.sourceName, ...(resolved.brand?.name ? { brandName: resolved.brand.name } : {}), category: resolved.category,
+    }).catch(() => undefined);
+  }, [catalog, user]);
+
+  /**
+   * Materializes a possibly-fresh external (`fatsecret`) result into
+   * `foodLogCatalog` before resolving its final id — a no-op read for every
+   * local-sourced result UNLESS `needsRevalidationRef` flags this exact id
+   * (Etapa 7, F-01): a candidate the personalized provider INJECTED
+   * (static-catalog or historical) rather than returned fresh from this
+   * exact search call, which must be revalidated against the live catalog
+   * the same way `selectSuggestion` already revalidates every suggestion —
+   * its displayed nutrition can be weeks/months old (catalog build time or
+   * a prior session's selection), unlike a normal result (at most the
+   * ~60s remote search cache). Guarded against a repeated tap on the same
+   * row, a stale resolution after the screen closes, and a stale
+   * resolution after the account changes mid-flight.
+   */
   const selectFoodLogResult = async (result: CatalogSearchResult) => {
+    if (materializingId === result.id) return;
     const origin: 'catalog' | 'food_log' = catalog === 'logging' ? 'food_log' : 'catalog';
     const raw = foodLogEntriesRef.current.get(result.id);
     if (!raw) { trackedSelect({ foodId: result.id, name: result.name, origin, nutritionPer100g: result.nutritionPer100g, sourceType: result.sourceType }); return; }
+    const requestId = ++selectionRequestRef.current;
+    const uidAtStart = user?.uid;
+    const stillCurrent = () => requestId === selectionRequestRef.current && user?.uid === uidAtStart;
     setMaterializingId(result.id);
     try {
-      const materialized = await ensureFoodLogEntryMaterialized(raw);
+      let resolved: FoodLogEntry<Timestamp>;
+      if (catalog === 'logging' && needsRevalidationRef.current.has(result.id)) {
+        const fresh = await loadFoodLogEntry(result.id);
+        if (!stillCurrent()) return;
+        if (!fresh || ('status' in fresh && fresh.status !== 'active')) {
+          // Etapa 9 (pendência #5)'s mechanism, reused: never offered again
+          // this session instead of risking a stale/unavailable log.
+          setUnavailableSuggestionIds((prev) => new Set(prev).add(result.id));
+          showToast(t('foodSearch.suggestionUnavailable'));
+          return;
+        }
+        resolved = fresh;
+      } else {
+        resolved = await ensureFoodLogEntryMaterialized(raw);
+        if (!stillCurrent()) return;
+      }
+      captureFoodUsageMetadata(resolved);
       trackedSelect({
-        foodId: materialized.id, name: materialized.name, origin, nutritionPer100g: materialized.nutritionPer100g,
-        sourceType: materialized.source.type, servings: materialized.servings, defaultServingId: materialized.defaultServingId,
+        foodId: resolved.id, name: resolved.name, origin, nutritionPer100g: resolved.nutritionPer100g,
+        sourceType: resolved.source.type, servings: resolved.servings, defaultServingId: resolved.defaultServingId,
       });
     } catch {
-      setError(true);
+      if (stillCurrent()) setError(true);
     } finally {
-      setMaterializingId(null);
+      if (requestId === selectionRequestRef.current) setMaterializingId(null);
     }
   };
 
@@ -476,22 +683,28 @@ export function FoodSearchScreen({
    * never touched; it keeps backing the diary's own past-day display.
    */
   const selectSuggestion = async (suggestion: FoodLogSuggestion) => {
+    if (materializingId === suggestion.foodId) return;
+    const requestId = ++selectionRequestRef.current;
+    const uidAtStart = user?.uid;
+    const stillCurrent = () => requestId === selectionRequestRef.current && user?.uid === uidAtStart;
     setMaterializingId(suggestion.foodId);
     try {
       const fresh = await loadFoodLogEntry(suggestion.foodId);
+      if (!stillCurrent()) return;
       if (!fresh || ('status' in fresh && fresh.status !== 'active')) {
         setUnavailableSuggestionIds((prev) => new Set(prev).add(suggestion.foodId));
         showToast(t('foodSearch.suggestionUnavailable'));
         return;
       }
+      captureFoodUsageMetadata(fresh);
       trackedSelect({
         foodId: fresh.id, name: fresh.name, origin: 'food_log', nutritionPer100g: fresh.nutritionPer100g,
         sourceType: fresh.source.type, servings: fresh.servings, defaultServingId: fresh.defaultServingId,
       });
     } catch {
-      showToast(t('foodSearch.suggestionUnavailable'));
+      if (stillCurrent()) showToast(t('foodSearch.suggestionUnavailable'));
     } finally {
-      setMaterializingId(null);
+      if (requestId === selectionRequestRef.current) setMaterializingId(null);
     }
   };
 
@@ -552,7 +765,43 @@ export function FoodSearchScreen({
    * CONSUMPTION has no bearing on the Nutrition Profile's generation-catalog pickers.
    */
   const QUICK_ACCESS_CAP = 8;
-  const visibleSuggestions = (foodLogSuggestions ?? []).filter((food) => !excluded.has(food.foodId) && !unavailableSuggestionIds.has(food.foodId));
+  /**
+   * Etapa 5 — zero-query personalization (pure logic lives in
+   * `personalizedSuggestions.ts`, unit-tested independently of this
+   * component — see its own doc comment for the exact combination rules).
+   * Never computed for `catalog === 'generation'` — recent CONSUMPTION has
+   * no bearing on the Nutrition Profile's pickers.
+   */
+  /**
+   * Etapa 7 (F-04 §3.5) — widens `knownMetadata` beyond the diary's own
+   * loaded week (`foodLogSuggestions`) with this uid's full `food_log_catalog`
+   * metadata dictionary (zero extra reads — same snapshot as
+   * `usageFrecencyRanking`), so a historical food ranked by frecency but
+   * outside the currently-loaded week can still resolve a name/nutrition
+   * for the zero-query list instead of being silently dropped. Only
+   * records with a real `nutritionPer100g` are included — never a
+   * fabricated/zero value (same rule `personalizedSuggestions.ts` already
+   * enforces for any other unresolved `foodId`). Listed FIRST so
+   * `foodLogSuggestions` (the diary's own fresher week-window data) wins
+   * any id collision — `buildPersonalizedFoodLogSuggestions`'s internal
+   * `Map` construction keeps the LAST value for a duplicate key.
+   */
+  const historicalSuggestionMetadata = useMemo((): FoodLogSuggestion[] => [...historicalMetadataById.values()]
+    .filter((record): record is FoodUsageMetadataRecord & { nutritionPer100g: NutritionFoodNutritionValues } => !!record.nutritionPer100g)
+    .map((record) => ({ foodId: record.foodId, name: record.name, nutritionPer100g: record.nutritionPer100g })),
+  [historicalMetadataById]);
+  const personalizedSuggestions = useMemo((): FoodLogSuggestion[] => {
+    if (catalog !== 'logging') return [];
+    const result = buildPersonalizedFoodLogSuggestions({
+      usageFrecencyRanking, knownMetadata: [...historicalSuggestionMetadata, ...(foodLogSuggestions ?? [])], limit: INITIAL_SUGGESTIONS_LIMIT,
+    });
+    // Temporary dev-only diagnostic for the runtime-failure audit — the
+    // final, post-personalization order actually handed to the suggestion
+    // list rendering below.
+    logDebug('food-usage-index', 'personalizedSuggestions recomputed', { order: result.slice(0, 8).map((s) => s.foodId) });
+    return result;
+  }, [catalog, usageFrecencyRanking, foodLogSuggestions, historicalSuggestionMetadata]);
+  const visibleSuggestions = personalizedSuggestions.filter((food) => !excluded.has(food.foodId) && !unavailableSuggestionIds.has(food.foodId));
   const quickAccessCustom = customFoods.filter((food) => !excluded.has(food.id)).slice(0, QUICK_ACCESS_CAP);
   const quickAccessRecipes = recipes.filter((recipe) => !excluded.has(recipe.id)).slice(0, QUICK_ACCESS_CAP);
   // Etapa 9 (pendência #1) — never repeats an item already shown above in
@@ -660,7 +909,7 @@ export function FoodSearchScreen({
     };
     return (
       <View style={{ gap: 10 }}>
-        <View style={{ flexDirection: 'row', gap: 10 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
           <View style={{ flex: 1 }}>
             {/* The ONLY thing the acquisition design changes down here is the
                 field itself. Results, the empty state and the error state are
@@ -695,6 +944,7 @@ export function FoodSearchScreen({
                   placeholder={t('foodSearch.placeholder')} placeholderTextColor={NU.faint}
                   style={{ flex: 1, fontFamily: 'Archivo_400Regular', fontSize: 15, color: NU.white }}
                   autoCorrect={false} returnKeyType="search" onSubmitEditing={() => runSearch(text)}
+                  onFocus={() => setHasInteractedWithSearch(true)}
                 />
                 {text.length > 0 ? (
                   <Pressable onPress={clearSearch} accessibilityRole="button" accessibilityLabel={t('foodSearch.clearSearch')} hitSlop={8}>
@@ -717,6 +967,7 @@ export function FoodSearchScreen({
                   placeholder={t('foodSearch.placeholder')} placeholderTextColor={theme.colors.inputPlaceholder}
                   style={{ flex: 1, minHeight: 50, fontFamily: theme.fonts.ui, fontSize: 15, color: theme.colors.inputText }}
                   autoCorrect={false} returnKeyType="search" onSubmitEditing={() => runSearch(text)}
+                  onFocus={() => setHasInteractedWithSearch(true)}
                 />
                 {text.length > 0 ? <Pressable onPress={clearSearch} accessibilityRole="button" accessibilityLabel={t('foodSearch.clearSearch')} hitSlop={8}>
                   <Icon name="x" size={16} color={theme.colors.textFaint} />
@@ -724,7 +975,22 @@ export function FoodSearchScreen({
               </View>
             )}
           </View>
-          {fieldAccessory}
+          {fieldAccessory ? <View style={{ marginLeft: 10 }}>{fieldAccessory}</View> : null}
+          {inlineNu ? (
+            <Animated.View style={{ width: cancelButtonWidth, marginLeft: cancelButtonMarginLeft, opacity: cancelButtonAnim, overflow: 'hidden' }}>
+              <Pressable
+                onPress={cancelSearchInteraction}
+                disabled={!hasInteractedWithSearch}
+                accessibilityRole="button"
+                accessibilityLabel={t('foodSearch.cancel')}
+                hitSlop={8}
+              >
+                <Text numberOfLines={1} style={{ fontFamily: 'Archivo_600SemiBold', fontSize: 14, color: NU.blueHi }}>
+                  {t('foodSearch.cancel')}
+                </Text>
+              </Pressable>
+            </Animated.View>
+          ) : null}
         </View>
         {/* Search feedback (typing hint, loading, error, empty state, results)
             renders ABOVE the selected-foods card below, not after it — typing
@@ -764,7 +1030,8 @@ export function FoodSearchScreen({
               </Pressable>
             ) : null}
           </View>
-        ) : text.trim().length >= 2 ? resultsList(inlineNu) : hasBrowseContent ? browseSuggestions(inlineNu) : null}
+        ) : text.trim().length >= 2 ? resultsList(inlineNu)
+          : shouldShowBrowseSuggestions({ trimmedTextLength: text.trim().length, hasInteractedWithSearch, hasBrowseContent }) ? browseSuggestions(inlineNu) : null}
         {inlineBelowField}
       </View>
     );
@@ -781,33 +1048,48 @@ export function FoodSearchScreen({
       }}>
         <NuSheetHeader title={t('foodSearch.title')} onBack={onClose} />
 
-        <View
-          style={{
-            marginHorizontal: 24, marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 10,
-            paddingHorizontal: 16, height: 50, borderRadius: 12, backgroundColor: NU.surfaceSubtleStrong,
-          }}
-        >
-          <Icon name="search" size={17} color={NU.faint} />
-          <TextInput
-            ref={searchInputRef}
-            value={text}
-            onChangeText={setText}
-            placeholder={t('foodSearch.placeholder')}
-            placeholderTextColor={NU.faint}
-            style={{ flex: 1, fontFamily: 'Archivo_400Regular', fontSize: 15.5, color: NU.white }}
-            autoFocus={presentation !== 'sheet'}
-            onFocus={() => setSearchExpanded(true)}
-            returnKeyType="search"
-          />
-          {text.length > 0 ? (
-            <Pressable onPress={() => setText('')} accessibilityRole="button" accessibilityLabel={t('profile.actions.cancel')} hitSlop={8}>
-              <Icon name="x" size={15} color={NU.faint} />
+        <View style={{ marginHorizontal: 24, marginTop: 6, flexDirection: 'row', alignItems: 'center' }}>
+          <View
+            style={{
+              flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10,
+              paddingHorizontal: 16, height: 50, borderRadius: 12, backgroundColor: NU.surfaceSubtleStrong,
+            }}
+          >
+            <Icon name="search" size={17} color={NU.faint} />
+            <TextInput
+              ref={searchInputRef}
+              value={text}
+              onChangeText={setText}
+              placeholder={t('foodSearch.placeholder')}
+              placeholderTextColor={NU.faint}
+              style={{ flex: 1, fontFamily: 'Archivo_400Regular', fontSize: 15.5, color: NU.white }}
+              autoFocus={presentation !== 'sheet'}
+              onFocus={() => { setSearchExpanded(true); setHasInteractedWithSearch(true); }}
+              returnKeyType="search"
+            />
+            {text.length > 0 ? (
+              <Pressable onPress={() => setText('')} accessibilityRole="button" accessibilityLabel={t('profile.actions.cancel')} hitSlop={8}>
+                <Icon name="x" size={15} color={NU.faint} />
+              </Pressable>
+            ) : null}
+          </View>
+          <Animated.View style={{ width: cancelButtonWidth, marginLeft: cancelButtonMarginLeft, opacity: cancelButtonAnim, overflow: 'hidden' }}>
+            <Pressable
+              onPress={cancelSearchInteraction}
+              disabled={!hasInteractedWithSearch}
+              accessibilityRole="button"
+              accessibilityLabel={t('foodSearch.cancel')}
+              hitSlop={8}
+            >
+              <Text numberOfLines={1} style={{ fontFamily: 'Archivo_600SemiBold', fontSize: 14, color: NU.blueHi }}>
+                {t('foodSearch.cancel')}
+              </Text>
             </Pressable>
-          ) : null}
+          </Animated.View>
         </View>
 
         <ScrollView style={{ flex: 1, marginTop: 12 }} contentContainerStyle={{ paddingHorizontal: 24, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
-          {text.trim().length === 0 && hasBrowseContent ? browseSuggestions(true) : text.trim().length < 2 ? (
+          {shouldShowBrowseSuggestions({ trimmedTextLength: text.trim().length, hasInteractedWithSearch, hasBrowseContent }) ? browseSuggestions(true) : text.trim().length < 2 ? (
             <Text style={{ fontFamily: 'Archivo_400Regular', fontSize: 13, color: NU.faint, textAlign: 'center', marginTop: 24 }}>
               {t('foodSearch.typeMore')}
             </Text>

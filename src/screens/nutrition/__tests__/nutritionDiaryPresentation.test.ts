@@ -89,7 +89,8 @@ function fixture(): Props {
     goals: { kcal: 3948, proteinG: 205, carbsG: 535, fatG: 110, fiberG: 55 },
     mealSlots: ['dinner', 'breakfast', 'morning_snack', 'lunch'],
     day: { totals, meals: [{ slot: 'breakfast', items: [item('tomato', 100, 15), item('cheese', 30, 95), item('bread', 50, 123)], totals, followedRecommendedOptionId: 'recommended' }] } as NutritionDailyLogDoc,
-    onClose: vi.fn(), onPrevDay: vi.fn(), onNextDay: vi.fn(), onAddFood: vi.fn(), onEditGrams: vi.fn(), onRemove: vi.fn(), onMove: vi.fn(),
+    // Etapa 11 — `onRemove` now returns `Promise<void>` (awaited by the screen itself to track a per-item loading state), matching the real prop contract.
+    onClose: vi.fn(), onPrevDay: vi.fn(), onNextDay: vi.fn(), onAddFood: vi.fn(), onEditGrams: vi.fn(), onRemove: vi.fn(async () => undefined), onMove: vi.fn(),
   };
 }
 function options(tree: Node, id = 'tomato') {

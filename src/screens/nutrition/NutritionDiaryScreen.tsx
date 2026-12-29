@@ -1,6 +1,6 @@
 import { diaryItemQuantity, diaryItemUnit } from '../../nutrition/diary/snapshot';
 import React, { useEffect, useState } from 'react';
-import { Alert, Modal, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Alert, Modal, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from '../../components/ui/Icon';
@@ -148,7 +148,8 @@ export function NutritionDiaryScreen({
   onNextDay: () => void;
   onAddFood: (slot: NutritionMealSlot) => void;
   onEditGrams: (slot: NutritionMealSlot, item: NutritionLoggedFoodItem, grams: number) => Promise<void>;
-  onRemove: (slot: NutritionMealSlot, itemId: string) => void;
+  /** Etapa 10 — now awaited by this screen (not fire-and-forget) so a per-item loading state can be tracked and reliably cleared regardless of outcome; the caller still owns the failure Alert (same existing pattern as `onEditGrams`/`onMove`). */
+  onRemove: (slot: NutritionMealSlot, itemId: string) => Promise<void>;
   onMove: (slot: NutritionMealSlot, itemId: string, toSlot: NutritionMealSlot) => void;
 }) {
   const { t } = useTranslation('nutrition');
@@ -161,6 +162,8 @@ export function NutritionDiaryScreen({
   const insets = useSafeAreaInsets();
   const [editing, setEditing] = useState<{ slot: NutritionMealSlot; item: NutritionLoggedFoodItem } | null>(null);
   const [moving, setMoving] = useState<{ slot: NutritionMealSlot; itemId: string; toSlot: NutritionMealSlot } | null>(null);
+  /** Etapa 10 — the single item currently being removed, if any. Drives both the per-row loading indicator and the guard against a second concurrent removal request for the same item (the service layer also protects against this independently — see `removeDiaryEntry`'s own dedup — this is purely the visual/interaction half). */
+  const [removingItemId, setRemovingItemId] = useState<string | null>(null);
 
   const [foodActions, setFoodActions] = useState<{ slot: NutritionMealSlot; item: NutritionLoggedFoodItem } | null>(null);
   // Only presentation state, keyed by date: live diary updates never reset a user's choices.
@@ -265,11 +268,14 @@ export function NutritionDiaryScreen({
                           </View>
                           <Pressable
                             onPress={() => setFoodActions({ slot, item })}
+                            disabled={removingItemId === item.id}
                             accessibilityRole="button"
                             accessibilityLabel={t('diary.foodActions', { name: formatFoodDisplayName(item.snapshot.name) })}
                             style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
                           >
-                            <Icon name="more-vertical" size={20} color={NU.secondary} />
+                            {removingItemId === item.id
+                              ? <ActivityIndicator size="small" color={NU.secondary} />
+                              : <Icon name="more-vertical" size={20} color={NU.secondary} />}
                           </Pressable>
                         </View>
                       ))}
@@ -302,7 +308,19 @@ export function NutritionDiaryScreen({
           setFoodActions(null);
           Alert.alert(t('diary.removeConfirm'), undefined, [
             { text: t('diary.cancel'), style: 'cancel' },
-            { text: t('diary.remove'), style: 'destructive', onPress: () => onRemove(slot, item.id) },
+            {
+              text: t('diary.remove'), style: 'destructive', onPress: () => {
+                // Etapa 10 — guards against this exact item already being
+                // mid-removal (e.g. a very fast repeated confirm somehow
+                // reaching this callback twice); the service layer's own
+                // dedup (`removeDiaryEntry`) is the authoritative guard,
+                // this just avoids a redundant call and a flickering
+                // loading state.
+                if (removingItemId === item.id) return;
+                setRemovingItemId(item.id);
+                void onRemove(slot, item.id).finally(() => setRemovingItemId((current) => (current === item.id ? null : current)));
+              },
+            },
           ]);
         }} />
       </NuPanel>

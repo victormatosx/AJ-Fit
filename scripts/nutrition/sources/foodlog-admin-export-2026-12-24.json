@@ -1,0 +1,651 @@
+{
+  "schemaVersion": 1,
+  "exportedAtLocalDate": "2026-12-24",
+  "projectId": "ajfit-2f321",
+  "method": "firebase-admin read-only get-by-id, via gcloud Application Default Credentials (one-off, authorized for Etapa 4-curation-fix) — see docs/audits/food-search-common-catalog-implementation.md",
+  "records": [
+    {
+      "id": "flc_off_1740721852112_68754df53526b60b",
+      "source": {
+        "type": "off",
+        "sourceId": "1740721852112",
+        "sourceName": "Open Food Facts",
+        "sourceVersion": "food-log-off-bulk-brazil-v1"
+      },
+      "name": "Batata Cozida",
+      "aliases": [],
+      "barcode": "1740721852112",
+      "locale": "pt-BR",
+      "category": "other",
+      "subCategory": "vegetables",
+      "nutritionPer100g": {
+        "kcal": 74,
+        "proteinG": 1.8,
+        "carbsG": 18,
+        "fatG": 0.1,
+        "fiberG": 1.8
+      },
+      "status": "active",
+      "catalogVersion": "food-log-off-bulk-brazil-v1",
+      "provenance": {
+        "license": "odbl_share_alike",
+        "attributionRequired": true,
+        "attributionText": "Dados de Open Food Facts (openfoodfacts.org), disponiveis sob licenca ODbL. Contribua e saiba mais em https://br.openfoodfacts.org."
+      },
+      "searchPrefixes": [
+        "ba",
+        "bat",
+        "bata",
+        "batat",
+        "batata",
+        "batata c",
+        "batata co",
+        "batata coz",
+        "batata cozi",
+        "batata cozid",
+        "batata cozida",
+        "co",
+        "coz",
+        "cozi",
+        "cozid",
+        "cozida"
+      ],
+      "searchSourcePriority": 1
+    },
+    {
+      "id": "flc_off_7896021315253_6af84fae621829a0",
+      "source": {
+        "type": "off",
+        "sourceId": "7896021315253",
+        "sourceName": "Open Food Facts",
+        "sourceVersion": "food-log-off-bulk-brazil-v1"
+      },
+      "name": "Macarrão cozido santa amália",
+      "aliases": [],
+      "barcode": "7896021315253",
+      "locale": "pt-BR",
+      "category": "other",
+      "subCategory": "grains",
+      "nutritionPer100g": {
+        "kcal": 133,
+        "proteinG": 4.7,
+        "carbsG": 27,
+        "fatG": 0.5,
+        "fiberG": 1
+      },
+      "status": "active",
+      "catalogVersion": "food-log-off-bulk-brazil-v1",
+      "provenance": {
+        "license": "odbl_share_alike",
+        "attributionRequired": true,
+        "attributionText": "Dados de Open Food Facts (openfoodfacts.org), disponiveis sob licenca ODbL. Contribua e saiba mais em https://br.openfoodfacts.org."
+      },
+      "searchPrefixes": [
+        "am",
+        "ama",
+        "amal",
+        "amali",
+        "amalia",
+        "co",
+        "coz",
+        "cozi",
+        "cozid",
+        "cozido",
+        "ma",
+        "mac",
+        "maca",
+        "macar",
+        "macarr",
+        "macarra",
+        "macarrao",
+        "macarrao c",
+        "macarrao co",
+        "macarrao coz",
+        "macarrao cozi",
+        "macarrao cozid",
+        "macarrao cozido",
+        "macarrao cozido s",
+        "macarrao cozido sa",
+        "macarrao cozido san",
+        "macarrao cozido sant",
+        "macarrao cozido santa",
+        "macarrao cozido santa a",
+        "macarrao cozido santa am",
+        "macarrao cozido santa ama",
+        "macarrao cozido santa amal",
+        "macarrao cozido santa amali",
+        "macarrao cozido santa amalia",
+        "sa",
+        "san",
+        "sant",
+        "santa"
+      ],
+      "searchSourcePriority": 1,
+      "defaultServingId": "porcao",
+      "servings": [
+        {
+          "id": "porcao",
+          "label": "100.0g",
+          "quantity": 1,
+          "gramEquivalent": 100,
+          "provenance": "provider_official"
+        }
+      ]
+    },
+    {
+      "id": "flc_off_7891527062991_c846f1563dcbc482",
+      "source": {
+        "type": "off",
+        "sourceId": "7891527062991",
+        "sourceName": "Open Food Facts",
+        "sourceVersion": "food-log-off-bulk-brazil-v1"
+      },
+      "name": "Filé de Tilápia",
+      "aliases": [
+        "Copacol"
+      ],
+      "brand": {
+        "name": "Copacol"
+      },
+      "barcode": "7891527062991",
+      "locale": "pt-BR",
+      "category": "other",
+      "subCategory": "fish",
+      "nutritionPer100g": {
+        "kcal": 110,
+        "proteinG": 19,
+        "carbsG": 0,
+        "fatG": 3.9,
+        "fiberG": null
+      },
+      "status": "active",
+      "catalogVersion": "food-log-off-bulk-brazil-v1",
+      "provenance": {
+        "license": "odbl_share_alike",
+        "attributionRequired": true,
+        "attributionText": "Dados de Open Food Facts (openfoodfacts.org), disponiveis sob licenca ODbL. Contribua e saiba mais em https://br.openfoodfacts.org."
+      },
+      "searchPrefixes": [
+        "co",
+        "cop",
+        "copa",
+        "copac",
+        "copaco",
+        "copacol",
+        "de",
+        "fi",
+        "fil",
+        "file",
+        "file d",
+        "file de",
+        "file de t",
+        "file de ti",
+        "file de til",
+        "file de tila",
+        "file de tilap",
+        "file de tilapi",
+        "file de tilapia",
+        "ti",
+        "til",
+        "tila",
+        "tilap",
+        "tilapi",
+        "tilapia"
+      ],
+      "searchSourcePriority": 1,
+      "defaultServingId": "porcao",
+      "servings": [
+        {
+          "id": "porcao",
+          "label": "100 g",
+          "quantity": 1,
+          "gramEquivalent": 100,
+          "provenance": "provider_official"
+        }
+      ]
+    },
+    {
+      "id": "flc_off_7896051111016_01c08b96d0229f42",
+      "source": {
+        "type": "off",
+        "sourceId": "7896051111016",
+        "sourceName": "Open Food Facts",
+        "sourceVersion": "food-log-off-bulk-brazil-v1"
+      },
+      "name": "Leite Integral Itambé Longa Vida",
+      "aliases": [
+        "Itambé"
+      ],
+      "brand": {
+        "name": "Itambé"
+      },
+      "barcode": "7896051111016",
+      "locale": "pt-BR",
+      "category": "dairy",
+      "subCategory": "dairy",
+      "nutritionPer100g": {
+        "kcal": 59,
+        "proteinG": 3.3,
+        "carbsG": 4.65,
+        "fatG": 3,
+        "fiberG": 0
+      },
+      "status": "active",
+      "catalogVersion": "food-log-off-bulk-brazil-v1",
+      "provenance": {
+        "license": "odbl_share_alike",
+        "attributionRequired": true,
+        "attributionText": "Dados de Open Food Facts (openfoodfacts.org), disponiveis sob licenca ODbL. Contribua e saiba mais em https://br.openfoodfacts.org."
+      },
+      "searchPrefixes": [
+        "in",
+        "int",
+        "inte",
+        "integ",
+        "integr",
+        "integra",
+        "integral",
+        "it",
+        "ita",
+        "itam",
+        "itamb",
+        "itambe",
+        "le",
+        "lei",
+        "leit",
+        "leite",
+        "leite i",
+        "leite in",
+        "leite int",
+        "leite inte",
+        "leite integ",
+        "leite integr",
+        "leite integra",
+        "leite integral",
+        "leite integral i",
+        "leite integral it",
+        "leite integral ita",
+        "leite integral itam",
+        "leite integral itamb",
+        "leite integral itambe",
+        "leite integral itambe l",
+        "leite integral itambe lo",
+        "leite integral itambe lon",
+        "leite integral itambe long",
+        "leite integral itambe longa",
+        "leite integral itambe longa v",
+        "leite integral itambe longa vi",
+        "leite integral itambe longa vid",
+        "leite integral itambe longa vida",
+        "lo",
+        "lon",
+        "long",
+        "longa",
+        "vi",
+        "vid",
+        "vida"
+      ],
+      "searchSourcePriority": 1,
+      "defaultServingId": "porcao",
+      "servings": [
+        {
+          "id": "porcao",
+          "label": "1 portion (200 ml)",
+          "quantity": 1,
+          "gramEquivalent": 200,
+          "provenance": "provider_official"
+        }
+      ]
+    },
+    {
+      "id": "flc_off_7896051169499_df347acacff0c0ce",
+      "source": {
+        "type": "off",
+        "sourceId": "7896051169499",
+        "sourceName": "Open Food Facts",
+        "sourceVersion": "food-log-off-bulk-brazil-v1"
+      },
+      "name": "Leite Desnatado",
+      "aliases": [
+        "Itambé"
+      ],
+      "brand": {
+        "name": "Itambé"
+      },
+      "barcode": "7896051169499",
+      "locale": "pt-BR",
+      "category": "other",
+      "subCategory": "dairy",
+      "nutritionPer100g": {
+        "kcal": 34,
+        "proteinG": 3.4,
+        "carbsG": 4.8,
+        "fatG": 0,
+        "fiberG": null
+      },
+      "status": "active",
+      "catalogVersion": "food-log-off-bulk-brazil-v1",
+      "provenance": {
+        "license": "odbl_share_alike",
+        "attributionRequired": true,
+        "attributionText": "Dados de Open Food Facts (openfoodfacts.org), disponiveis sob licenca ODbL. Contribua e saiba mais em https://br.openfoodfacts.org."
+      },
+      "searchPrefixes": [
+        "de",
+        "des",
+        "desn",
+        "desna",
+        "desnat",
+        "desnata",
+        "desnatad",
+        "desnatado",
+        "it",
+        "ita",
+        "itam",
+        "itamb",
+        "itambe",
+        "le",
+        "lei",
+        "leit",
+        "leite",
+        "leite d",
+        "leite de",
+        "leite des",
+        "leite desn",
+        "leite desna",
+        "leite desnat",
+        "leite desnata",
+        "leite desnatad",
+        "leite desnatado"
+      ],
+      "searchSourcePriority": 1,
+      "defaultServingId": "porcao",
+      "servings": [
+        {
+          "id": "porcao",
+          "label": "1 portion (100 ml)",
+          "quantity": 1,
+          "gramEquivalent": 100,
+          "provenance": "provider_official"
+        }
+      ]
+    },
+    {
+      "id": "flc_off_7896035990095_758ecc003d9ece6a",
+      "source": {
+        "type": "off",
+        "sourceId": "7896035990095",
+        "sourceName": "Open Food Facts",
+        "sourceVersion": "food-log-off-bulk-brazil-v1"
+      },
+      "name": "Massa para Tapioca",
+      "aliases": [
+        "Amafil"
+      ],
+      "brand": {
+        "name": "Amafil"
+      },
+      "barcode": "7896035990095",
+      "locale": "pt-BR",
+      "category": "cereal",
+      "subCategory": "breads",
+      "nutritionPer100g": {
+        "kcal": 240,
+        "proteinG": 0,
+        "carbsG": 58,
+        "fatG": 0,
+        "fiberG": 0
+      },
+      "status": "active",
+      "catalogVersion": "food-log-off-bulk-brazil-v1",
+      "provenance": {
+        "license": "odbl_share_alike",
+        "attributionRequired": true,
+        "attributionText": "Dados de Open Food Facts (openfoodfacts.org), disponiveis sob licenca ODbL. Contribua e saiba mais em https://br.openfoodfacts.org."
+      },
+      "searchPrefixes": [
+        "am",
+        "ama",
+        "amaf",
+        "amafi",
+        "amafil",
+        "ma",
+        "mas",
+        "mass",
+        "massa",
+        "massa p",
+        "massa pa",
+        "massa par",
+        "massa para",
+        "massa para t",
+        "massa para ta",
+        "massa para tap",
+        "massa para tapi",
+        "massa para tapio",
+        "massa para tapioc",
+        "massa para tapioca",
+        "pa",
+        "par",
+        "para",
+        "ta",
+        "tap",
+        "tapi",
+        "tapio",
+        "tapioc",
+        "tapioca"
+      ],
+      "searchSourcePriority": 1,
+      "defaultServingId": "porcao",
+      "servings": [
+        {
+          "id": "porcao",
+          "label": "20.0g",
+          "quantity": 1,
+          "gramEquivalent": 20,
+          "provenance": "provider_official"
+        }
+      ]
+    },
+    {
+      "id": "flc_off_0736532173645_6b549bb07a68dd84",
+      "source": {
+        "type": "off",
+        "sourceId": "0736532173645",
+        "sourceName": "Open Food Facts",
+        "sourceVersion": "food-log-off-bulk-brazil-v1"
+      },
+      "name": "Pasta de amendoim integral",
+      "aliases": [
+        "Amendo Lovers"
+      ],
+      "brand": {
+        "name": "Amendo Lovers"
+      },
+      "barcode": "0736532173645",
+      "locale": "pt-BR",
+      "category": "legume",
+      "subCategory": "branded_product",
+      "nutritionPer100g": {
+        "kcal": 526.666666666667,
+        "proteinG": 21.3333333333333,
+        "carbsG": 28.6666666666667,
+        "fatG": 38,
+        "fiberG": 6.66666666666667
+      },
+      "status": "active",
+      "catalogVersion": "food-log-off-bulk-brazil-v1",
+      "provenance": {
+        "license": "odbl_share_alike",
+        "attributionRequired": true,
+        "attributionText": "Dados de Open Food Facts (openfoodfacts.org), disponiveis sob licenca ODbL. Contribua e saiba mais em https://br.openfoodfacts.org."
+      },
+      "searchPrefixes": [
+        "am",
+        "ame",
+        "amen",
+        "amend",
+        "amendo",
+        "amendo l",
+        "amendo lo",
+        "amendo lov",
+        "amendo love",
+        "amendo lover",
+        "amendo lovers",
+        "amendoi",
+        "amendoim",
+        "de",
+        "in",
+        "int",
+        "inte",
+        "integ",
+        "integr",
+        "integra",
+        "integral",
+        "lo",
+        "lov",
+        "love",
+        "lover",
+        "lovers",
+        "pa",
+        "pas",
+        "past",
+        "pasta",
+        "pasta d",
+        "pasta de",
+        "pasta de a",
+        "pasta de am",
+        "pasta de ame",
+        "pasta de amen",
+        "pasta de amend",
+        "pasta de amendo",
+        "pasta de amendoi",
+        "pasta de amendoim",
+        "pasta de amendoim i",
+        "pasta de amendoim in",
+        "pasta de amendoim int",
+        "pasta de amendoim inte",
+        "pasta de amendoim integ",
+        "pasta de amendoim integr",
+        "pasta de amendoim integra",
+        "pasta de amendoim integral"
+      ],
+      "searchSourcePriority": 1,
+      "defaultServingId": "porcao",
+      "servings": [
+        {
+          "id": "porcao",
+          "label": "15g",
+          "quantity": 1,
+          "gramEquivalent": 15,
+          "provenance": "provider_official"
+        }
+      ]
+    },
+    {
+      "id": "flc_off_7804630540256_becfd448f12d7dae",
+      "source": {
+        "type": "off",
+        "sourceId": "7804630540256",
+        "sourceName": "Open Food Facts",
+        "sourceVersion": "food-log-off-bulk-brazil-v1"
+      },
+      "name": "Azeite de Oliva Extra Virgem Orgânico",
+      "aliases": [
+        "Nova Olinda"
+      ],
+      "brand": {
+        "name": "Nova Olinda"
+      },
+      "barcode": "7804630540256",
+      "locale": "pt-BR",
+      "category": "other",
+      "subCategory": "branded_product",
+      "nutritionPer100g": {
+        "kcal": 900,
+        "proteinG": 0,
+        "carbsG": 0,
+        "fatG": 100,
+        "fiberG": null
+      },
+      "status": "active",
+      "catalogVersion": "food-log-off-bulk-brazil-v1",
+      "provenance": {
+        "license": "odbl_share_alike",
+        "attributionRequired": true,
+        "attributionText": "Dados de Open Food Facts (openfoodfacts.org), disponiveis sob licenca ODbL. Contribua e saiba mais em https://br.openfoodfacts.org."
+      },
+      "searchPrefixes": [
+        "az",
+        "aze",
+        "azei",
+        "azeit",
+        "azeite",
+        "azeite d",
+        "azeite de",
+        "azeite de o",
+        "azeite de ol",
+        "azeite de oli",
+        "azeite de oliv",
+        "azeite de oliva",
+        "azeite de oliva e",
+        "azeite de oliva ex",
+        "azeite de oliva ext",
+        "azeite de oliva extr",
+        "azeite de oliva extra",
+        "azeite de oliva extra v",
+        "azeite de oliva extra vi",
+        "azeite de oliva extra vir",
+        "azeite de oliva extra virg",
+        "azeite de oliva extra virge",
+        "azeite de oliva extra virgem",
+        "azeite de oliva extra virgem o",
+        "azeite de oliva extra virgem or",
+        "azeite de oliva extra virgem org",
+        "de",
+        "ex",
+        "ext",
+        "extr",
+        "extra",
+        "no",
+        "nov",
+        "nova",
+        "nova o",
+        "nova ol",
+        "nova oli",
+        "nova olin",
+        "nova olind",
+        "nova olinda",
+        "ol",
+        "oli",
+        "olin",
+        "olind",
+        "olinda",
+        "oliv",
+        "oliva",
+        "or",
+        "org",
+        "orga",
+        "organ",
+        "organi",
+        "organic",
+        "organico",
+        "vi",
+        "vir",
+        "virg",
+        "virge",
+        "virgem"
+      ],
+      "searchSourcePriority": 1,
+      "defaultServingId": "porcao",
+      "servings": [
+        {
+          "id": "porcao",
+          "label": "500 ml",
+          "quantity": 1,
+          "gramEquivalent": 500,
+          "provenance": "provider_official"
+        }
+      ]
+    }
+  ]
+}

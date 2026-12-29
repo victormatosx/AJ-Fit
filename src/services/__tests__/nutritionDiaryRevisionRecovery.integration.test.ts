@@ -116,7 +116,7 @@ describe.skipIf(!enabled)('legacy diary revision recovery — real Rules and Fir
   // A real other-device commit advances the revision, followed by the exact
   // error code the SDK exposes for a rejected stale commit. The recovery
   // still has to prove the revision advance via an authenticated server read.
-  function revisionConflicts(count: number, change?: () => Promise<void>) {
+  function revisionConflicts(count: number, change?: () => Promise<unknown>) {
     let conflicts = 0;
     hooks.before = async database => {
       if (database !== a || conflicts >= count) return;

@@ -122,6 +122,8 @@ export function RegisterMealScreen({
   /** Fase C6 — which natural unit (if any) is driving `gramsText`; `null` means manual/plain grams. Selecting a unit recomputes `gramsText`, but it stays a normal editable number afterward. */
   const [selectedServingId, setSelectedServingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Etapa 10 — the single item currently being removed, if any; drives the per-row loading indicator and blocks a second concurrent removal request for the same item (the service layer, `removeDiaryEntry`, also protects against this independently — this is purely the visual/interaction half). */
+  const [removingItemId, setRemovingItemId] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [creatingFood, setCreatingFood] = useState(false);
   // Etapa 4 — recipe quantity (grams or portions), same `RecipeQuantityModal`
@@ -134,7 +136,7 @@ export function RegisterMealScreen({
       setSlot(slots[0]);
       setGramsStep(null); setBusy(false); setSelectedServingId(null);
       setScannerOpen(false); setCreatingFood(false);
-      setRecipeQuantityPick(null); setRecipeQuantityRecipe(null);
+      setRecipeQuantityPick(null); setRecipeQuantityRecipe(null); setRemovingItemId(null);
       return;
     }
     setSlot(initialSlot ?? slots[0]);
@@ -249,9 +251,17 @@ export function RegisterMealScreen({
   };
 
   const confirmRemove = (item: NutritionLoggedFoodItem) => {
+    if (removingItemId === item.id) return; // already pending — see `onPress` below, same guard rationale as `NutritionDiaryScreen`'s own confirm callback
     Alert.alert(t('diary.removeConfirm'), undefined, [
       { text: t('diary.cancel'), style: 'cancel' },
-      { text: t('diary.remove'), style: 'destructive', onPress: () => { void onRemove(slot, item.id).catch(() => Alert.alert(t('diary.operationFailed'))); } },
+      {
+        text: t('diary.remove'), style: 'destructive', onPress: () => {
+          setRemovingItemId(item.id);
+          void onRemove(slot, item.id)
+            .catch(() => Alert.alert(t('diary.operationFailed')))
+            .finally(() => setRemovingItemId((current) => (current === item.id ? null : current)));
+        },
+      },
     ]);
   };
 
@@ -379,11 +389,19 @@ export function RegisterMealScreen({
                         servingLabel={item.source === 'plan_snapshot' ? `${item.quantity} ${item.unit}` : undefined}
                         trailing={(
                           <View style={{ flexDirection: 'row', gap: 14 }}>
-                            <Pressable onPress={() => openEditGrams(item)} accessibilityRole="button" accessibilityLabel={t(item.source === 'plan_snapshot' ? 'diary.editQuantity' : 'diary.editGrams')}>
+                            <Pressable
+                              onPress={() => openEditGrams(item)} disabled={removingItemId === item.id}
+                              accessibilityRole="button" accessibilityLabel={t(item.source === 'plan_snapshot' ? 'diary.editQuantity' : 'diary.editGrams')}
+                            >
                               <Icon name="more-vertical" size={16} color={NU.faint} />
                             </Pressable>
-                            <Pressable onPress={() => confirmRemove(item)} accessibilityRole="button" accessibilityLabel={t('diary.remove')}>
-                              <Icon name="trash" size={15} color={NU.faint} />
+                            <Pressable
+                              onPress={() => confirmRemove(item)} disabled={removingItemId === item.id}
+                              accessibilityRole="button" accessibilityLabel={t('diary.remove')}
+                            >
+                              {removingItemId === item.id
+                                ? <ActivityIndicator size="small" color={NU.faint} />
+                                : <Icon name="trash" size={15} color={NU.faint} />}
                             </Pressable>
                           </View>
                         )}
