@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   clearNotificationAccountPreferenceState: vi.fn(),
   clearHealthIntegrationSessionState: vi.fn(),
   clearHealthIntegrationOnboardingStepSessionState: vi.fn(),
+  signOutNativeGoogleSession: vi.fn(),
 }));
 
 vi.mock('firebase/auth', () => ({
@@ -42,6 +43,10 @@ vi.mock('../healthIntegrationOnboardingStep', () => ({
   clearHealthIntegrationOnboardingStepSessionState: mocks.clearHealthIntegrationOnboardingStepSessionState,
 }));
 
+vi.mock('../providers/google.native', () => ({
+  signOutNativeGoogleSession: mocks.signOutNativeGoogleSession,
+}));
+
 import { signOutUser } from '../auth';
 
 describe('verification-screen logout compatibility', () => {
@@ -54,6 +59,7 @@ describe('verification-screen logout compatibility', () => {
     mocks.clearNotificationAccountPreferenceState.mockResolvedValue(undefined);
     mocks.clearHealthIntegrationSessionState.mockReturnValue(undefined);
     mocks.clearHealthIntegrationOnboardingStepSessionState.mockReturnValue(undefined);
+    mocks.signOutNativeGoogleSession.mockResolvedValue(undefined);
   });
 
   it('signs out from Firebase before clearing secure session persistence', async () => {
@@ -116,6 +122,23 @@ describe('verification-screen logout compatibility', () => {
     mocks.clearHealthIntegrationOnboardingStepSessionState.mockImplementation(() => {
       throw new Error('unexpected map error');
     });
+
+    await expect(signOutUser()).resolves.toBeUndefined();
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the native Google SDK session on logout (P2-1) so the next sign-in offers the account picker instead of silently reusing the previous account', async () => {
+    await signOutUser();
+
+    expect(mocks.signOutNativeGoogleSession).toHaveBeenCalledTimes(1);
+    // Must run AFTER Firebase's own signOut — never before, and never racing it.
+    expect(mocks.signOut.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.signOutNativeGoogleSession.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('still completes logout when clearing the native Google session fails (bounded, best-effort — never blocks the app-level logout)', async () => {
+    mocks.signOutNativeGoogleSession.mockRejectedValue(new Error('native module unavailable'));
 
     await expect(signOutUser()).resolves.toBeUndefined();
     expect(mocks.signOut).toHaveBeenCalledTimes(1);

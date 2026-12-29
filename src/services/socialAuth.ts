@@ -11,12 +11,13 @@ import {
 } from 'firebase/auth';
 
 import { auth } from '../lib/firebase';
-import { logAuthError, toAuthError } from './auth';
+import { logAuthError, signOutUser, toAuthError } from './auth';
 import { getGoogleCredential, isGoogleSigninAvailable } from './providers/google';
 import { getAppleCredential, isAppleAuthAvailable } from './providers/apple';
-import { SocialAuthCancelledError, type ProviderResult } from './providers/types';
+import { SocialAuthCancelledError, AuthAttemptSupersededError, type ProviderResult } from './providers/types';
 import { createSingleFlight } from '../lib/singleFlight';
-import { logInfo } from '../lib/logger';
+import { logInfo, logWarn } from '../lib/logger';
+import { currentAuthEpoch, isCurrentAuthEpoch } from '../lib/authAttemptEpoch';
 
 /**
  * Provider-agnostic social authentication. Screens call `signInWithProvider`
@@ -33,7 +34,7 @@ export type SocialSignInResult = {
   isNewUser: boolean;
 };
 
-export { SocialAuthCancelledError, isAppleAuthAvailable, isGoogleSigninAvailable };
+export { SocialAuthCancelledError, AuthAttemptSupersededError, isAppleAuthAvailable, isGoogleSigninAvailable };
 
 /** Firebase providerId ↔ friendly label used across the app. */
 export const PROVIDER_LABELS: Record<string, string> = {
@@ -95,58 +96,145 @@ function errorCode(err: unknown): string {
 }
 
 /**
- * Bounded window this module waits, after `signInWithCredential` itself
- * rejects with `auth/network-request-failed`, for Firebase's OWN auth-state
- * machine to settle before concluding no session exists. Real incidents
- * (docs: 2026-09-24 orphaned-Google-account audit) show the identity
+ * Bounded window this module keeps the CALLER waiting, after
+ * `signInWithCredential` rejects with `auth/network-request-failed`, before
+ * releasing the UI with a recoverable "could not confirm, try again" result.
+ * This is a UI-responsiveness bound only — it is NOT treated as proof that
+ * authentication failed on Firebase's servers. Real incidents (docs/audits/
+ * google-auth-registration-connectivity-audit.md) show the identity
  * exchange can succeed server-side — Firebase creates/authenticates the
  * account and mints tokens — while the HTTP response carrying that outcome
  * back to this exact call is what gets lost; `auth.currentUser`/
  * `onAuthStateChanged` are Firebase's own live, authoritative view of
  * whether a session actually exists, entirely independent of whether THIS
- * promise resolved. Short enough to never make a genuine, total connection
- * failure (test scenario B) feel unresponsive.
+ * promise resolved. Chosen as a perceived-responsiveness bound (long enough
+ * that a normal, connected exchange basically never hits it; short enough
+ * that the UI does not look stuck), not as a verdict on connectivity.
  */
-const NETWORK_FAILURE_RECONCILE_WINDOW_MS = 4000;
+const UI_RECONCILE_WINDOW_MS = 6000;
 
 /**
- * Camada A (2026-09-24 orphaned-Google-account audit) — after a real
- * `auth/network-request-failed` from `signInWithCredential`, never assume
- * outright that no authentication occurred: Firebase's client SDK may still
- * be finishing internal token persistence, or may already have completed it
- * before this exact call's response was lost. `auth.currentUser` is
- * Firebase's own authoritative state, checked fresh here — never a UID
- * captured before the failed await. Resolves to `null` (never invents an
- * identity) when nothing appears within the bounded window.
+ * Bounded EXTENSION past `UI_RECONCILE_WINDOW_MS`, measured from the same
+ * start, during which this module keeps listening in the background after
+ * releasing the UI. A confirmation that lands in this window still reaches
+ * `onLateConfirmation` instead of being silently dropped — root-cause fix
+ * for leaving Firebase authenticated with no corresponding app state (P1-2).
+ * Bounded, not infinite: cleanup always runs at this point regardless of
+ * outcome, so a dead connection can never keep a listener alive forever.
  */
-function reconcileAuthUserAfterNetworkFailure(): Promise<User | null> {
-  if (auth.currentUser) return Promise.resolve(auth.currentUser);
-  return new Promise<User | null>((resolve) => {
-    let settled = false;
-    const finish = (value: User | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
+const BACKGROUND_RECONCILE_WINDOW_MS = 20_000;
+
+type ReconciliationOutcome =
+  | { kind: 'confirmed'; user: User }
+  | { kind: 'indeterminate' }
+  | { kind: 'superseded' };
+
+/**
+ * Camada A (2026-09-24 orphaned-Google-account audit, hardened by the
+ * connectivity audit above) — after a real `auth/network-request-failed`
+ * from `signInWithCredential`, never assume outright that no authentication
+ * occurred: Firebase's client SDK may still be finishing internal token
+ * persistence, or may already have completed it before this exact call's
+ * response was lost. `auth.currentUser` is Firebase's own authoritative
+ * state, checked fresh here — never a UID captured before the failed await.
+ *
+ * Three distinct outcomes, never collapsed into a boolean:
+ * - `confirmed`: a NEW session (different uid than before this attempt)
+ *   appeared while this epoch is still current.
+ * - `superseded`: a session appeared, but the epoch changed first (a newer
+ *   attempt started, or the user logged out) — never applied.
+ * - `indeterminate`: nothing confirmed within the UI window. The caller
+ *   gets a recoverable error so the UI can free itself; this function keeps
+ *   listening, bounded, for `onLateConfirmation`.
+ */
+function reconcileAfterNetworkFailure(
+  uidBeforeAttempt: string | null,
+  epoch: number,
+  onLateConfirmation?: (user: User) => void,
+): Promise<ReconciliationOutcome> {
+  if (auth.currentUser && auth.currentUser.uid !== uidBeforeAttempt) {
+    return Promise.resolve(
+      isCurrentAuthEpoch(epoch)
+        ? { kind: 'confirmed', user: auth.currentUser }
+        : { kind: 'superseded' },
+    );
+  }
+
+  return new Promise<ReconciliationOutcome>((resolve) => {
+    let uiSettled = false;
+    let cleanedUp = false;
+
+    function cleanup() {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      clearTimeout(uiTimer);
+      clearTimeout(backgroundTimer);
       unsubscribe();
-      resolve(value);
-    };
-    const timer = setTimeout(() => finish(auth.currentUser), NETWORK_FAILURE_RECONCILE_WINDOW_MS);
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => finish(nextUser));
+    }
+
+    function settleUi(outcome: ReconciliationOutcome) {
+      if (uiSettled) return;
+      uiSettled = true;
+      resolve(outcome);
+    }
+
+    function handleUser(nextUser: User | null) {
+      if (!nextUser || nextUser.uid === uidBeforeAttempt) return;
+      if (!isCurrentAuthEpoch(epoch)) {
+        cleanup();
+        settleUi({ kind: 'superseded' });
+        return;
+      }
+      if (!uiSettled) {
+        cleanup();
+        settleUi({ kind: 'confirmed', user: nextUser });
+        return;
+      }
+      // Arrived after the UI was already released with `indeterminate` —
+      // the promise this function returns has already settled, so this can
+      // only reach the app through the caller-supplied callback.
+      cleanup();
+      onLateConfirmation?.(nextUser);
+    }
+
+    const unsubscribe = onAuthStateChanged(auth, handleUser);
+    const uiTimer = setTimeout(() => settleUi({ kind: 'indeterminate' }), UI_RECONCILE_WINDOW_MS);
+    const backgroundTimer = setTimeout(cleanup, BACKGROUND_RECONCILE_WINDOW_MS);
   });
 }
 
 /**
  * Signs in with a social provider. On success returns the Firebase user.
- * Throws `SocialAuthCancelledError` on cancel, or `AccountLinkingRequiredError`
- * when the email already exists under another provider.
+ * Throws `SocialAuthCancelledError` on cancel, `AuthAttemptSupersededError`
+ * when a newer attempt or a logout invalidated this one (handle silently,
+ * like cancellation), or `AccountLinkingRequiredError` when the email
+ * already exists under another provider.
+ *
+ * `epoch` (from `src/lib/authAttemptEpoch.ts`) must be captured by the
+ * caller BEFORE calling this — it is what lets a late, Firebase-confirmed
+ * session recognize it has been superseded by a subsequent attempt or an
+ * explicit logout, instead of applying itself regardless.
+ * `onLateConfirmation`, when provided, is invoked if the network-failure
+ * reconciliation below confirms a session only AFTER this function has
+ * already rejected with the recoverable "could not confirm" error — the
+ * caller (`AuthContext`) uses it to keep its own state consistent with a
+ * delayed success instead of leaving it stale.
  */
-export function signInWithProvider(provider: SocialProvider): Promise<SocialSignInResult> {
+export function signInWithProvider(
+  provider: SocialProvider,
+  epoch: number = currentAuthEpoch(),
+  onLateConfirmation?: (user: User) => void,
+): Promise<SocialSignInResult> {
   return socialIdentityFlight.run(
-    () => performSignInWithProvider(provider),
+    () => performSignInWithProvider(provider, epoch, onLateConfirmation),
   ) as Promise<SocialSignInResult>;
 }
 
-async function performSignInWithProvider(provider: SocialProvider): Promise<SocialSignInResult> {
+async function performSignInWithProvider(
+  provider: SocialProvider,
+  epoch: number,
+  onLateConfirmation?: (user: User) => void,
+): Promise<SocialSignInResult> {
   let result: ProviderResult;
   try {
     result = await acquireCredential[provider]();
@@ -164,6 +252,14 @@ async function performSignInWithProvider(provider: SocialProvider): Promise<Soci
   try {
     const userCredential = await signInWithCredential(auth, result.credential);
     const { user } = userCredential;
+    if (!isCurrentAuthEpoch(epoch)) {
+      // The exchange succeeded, but a newer attempt or an explicit logout
+      // already invalidated this one while it was in flight — never leave
+      // a session the app has already moved past dangling in Firebase.
+      logWarn('social-auth', 'sign_in_superseded_after_exchange', { provider });
+      await signOutUser().catch(() => undefined);
+      throw new AuthAttemptSupersededError();
+    }
     try {
       await applyDisplayName(user, result.displayName);
     } catch (displayNameError) {
@@ -176,6 +272,7 @@ async function performSignInWithProvider(provider: SocialProvider): Promise<Soci
       isNewUser: getAdditionalUserInfo(userCredential)?.isNewUser === true,
     };
   } catch (err) {
+    if (err instanceof AuthAttemptSupersededError) throw err;
     if (errorCode(err) === 'auth/account-exists-with-different-credential') {
       pendingCredential = result.credential;
       const email =
@@ -186,14 +283,22 @@ async function performSignInWithProvider(provider: SocialProvider): Promise<Soci
       throw new AccountLinkingRequiredError(email, methods, provider);
     }
     if (errorCode(err) === 'auth/network-request-failed') {
-      const reconciled = await reconcileAuthUserAfterNetworkFailure();
-      if (reconciled && reconciled.uid !== uidBeforeAttempt) {
+      logInfo('social-auth', 'network_reconciliation_started', { provider });
+      const reconciliation = await reconcileAfterNetworkFailure(
+        uidBeforeAttempt,
+        epoch,
+        (lateUser) => {
+          logInfo('social-auth', 'network_reconciliation_late_confirmation', { provider });
+          onLateConfirmation?.(lateUser);
+        },
+      );
+      if (reconciliation.kind === 'confirmed') {
         try {
-          await applyDisplayName(reconciled, result.displayName);
+          await applyDisplayName(reconciliation.user, result.displayName);
         } catch (displayNameError) {
           logAuthError(`${provider}:display-name`, displayNameError);
         }
-        logInfo('social-auth', 'network_failure_reconciled', { provider, uid: reconciled.uid });
+        logInfo('social-auth', 'network_reconciliation_outcome', { provider, outcome: 'confirmed' });
         // Firebase's own `isNewUser` classification is unavailable here (no
         // `UserCredential` — the promise that would have carried it never
         // resolved). `isNewUser: false` is the SAFE default: it forces the
@@ -202,8 +307,13 @@ async function performSignInWithProvider(provider: SocialProvider): Promise<Soci
         // still correctly recognized as needing provisioning, and
         // `rollbackIncompleteSocialIdentity` never deletes a real,
         // recoverable identity if eligibility fails downstream.
-        return { user: reconciled, isNewUser: false };
+        return { user: reconciliation.user, isNewUser: false };
       }
+      if (reconciliation.kind === 'superseded') {
+        logInfo('social-auth', 'network_reconciliation_outcome', { provider, outcome: 'superseded' });
+        throw new AuthAttemptSupersededError();
+      }
+      logWarn('social-auth', 'network_reconciliation_outcome', { provider, outcome: 'indeterminate' });
     }
     logAuthError(`${provider}:firebase-sign-in`, err);
     throw toAuthError(err);
@@ -217,25 +327,37 @@ async function performSignInWithProvider(provider: SocialProvider): Promise<Soci
 export function completeLinkingWithPassword(
   email: string,
   password: string,
+  epoch: number = currentAuthEpoch(),
 ): Promise<User> {
   return socialIdentityFlight.run(
-    () => performLinkingWithPassword(email, password),
+    () => performLinkingWithPassword(email, password, epoch),
   ) as Promise<User>;
+}
+
+async function assertNotSuperseded(epoch: number, scope: string): Promise<void> {
+  if (isCurrentAuthEpoch(epoch)) return;
+  logWarn('social-auth', 'link_superseded_after_exchange', { scope });
+  await signOutUser().catch(() => undefined);
+  throw new AuthAttemptSupersededError();
 }
 
 async function performLinkingWithPassword(
   email: string,
   password: string,
+  epoch: number,
 ): Promise<User> {
   try {
     const { user } = await signInWithEmailAndPassword(auth, email.trim(), password);
     if (pendingCredential) {
       const { user: linkedUser } = await linkWithCredential(user, pendingCredential);
       pendingCredential = null;
+      await assertNotSuperseded(epoch, 'link:password');
       return linkedUser;
     }
+    await assertNotSuperseded(epoch, 'link:password');
     return user;
   } catch (err) {
+    if (err instanceof AuthAttemptSupersededError) throw err;
     logAuthError('link:password', err);
     throw toAuthError(err);
   }
@@ -247,14 +369,16 @@ async function performLinkingWithPassword(
  */
 export function completeLinkingWithProvider(
   provider: SocialProvider,
+  epoch: number = currentAuthEpoch(),
 ): Promise<User> {
   return socialIdentityFlight.run(
-    () => performLinkingWithProvider(provider),
+    () => performLinkingWithProvider(provider, epoch),
   ) as Promise<User>;
 }
 
 async function performLinkingWithProvider(
   provider: SocialProvider,
+  epoch: number,
 ): Promise<User> {
   let result: ProviderResult;
   try {
@@ -270,10 +394,13 @@ async function performLinkingWithProvider(
     if (pendingCredential) {
       const { user: linkedUser } = await linkWithCredential(user, pendingCredential);
       pendingCredential = null;
+      await assertNotSuperseded(epoch, `link:${provider}`);
       return linkedUser;
     }
+    await assertNotSuperseded(epoch, `link:${provider}`);
     return user;
   } catch (err) {
+    if (err instanceof AuthAttemptSupersededError) throw err;
     logAuthError(`link:${provider}:firebase-sign-in`, err);
     throw toAuthError(err);
   }

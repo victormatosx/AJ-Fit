@@ -17,3 +17,8 @@ export async function getGoogleCredential(): Promise<ProviderResult> {
 export async function revokeGoogleAccess(): Promise<'revoked' | 'unavailable' | 'failed'> {
   return 'unavailable';
 }
+
+/** Web stub: no native SDK session to clear. */
+export async function signOutNativeGoogleSession(): Promise<void> {
+  return undefined;
+}

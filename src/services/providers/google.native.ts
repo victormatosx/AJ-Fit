@@ -59,8 +59,21 @@ async function loadGoogleSignin(): Promise<GoogleSigninModule | null> {
   }
 }
 
-function configure(g: GoogleSigninModule) {
-  if (configured) return;
+let configurePromise: Promise<void> | null = null;
+
+/**
+ * Awaits the native `configure()` call itself rather than firing it and
+ * moving on. `GoogleSignin.configure()` only guarantees `signIn()` (inside
+ * the library) waits for it internally — `hasPlayServices()` on Android
+ * does not, so a caller that invoked it directly after a bare `configure()`
+ * could race the SDK's own configuration on a device's very first Google
+ * sign-in attempt. Awaiting this promise before EITHER native call removes
+ * that race on both platforms. Idempotent: a successful configuration is
+ * cached for the process lifetime; a failed one is not, so the next attempt
+ * retries instead of being stuck on a one-time failure.
+ */
+function ensureConfigured(g: GoogleSigninModule): Promise<void> {
+  if (configurePromise) return configurePromise;
   assertGoogleConfig();
   type GoogleSigninConfig = Parameters<typeof g.GoogleSignin.configure>[0] & {
     iosClientId?: string;
@@ -71,8 +84,16 @@ function configure(g: GoogleSigninModule) {
   if (Platform.OS === 'ios') {
     config.iosClientId = GOOGLE_IOS_CLIENT_ID;
   }
-  g.GoogleSignin.configure(config);
-  configured = true;
+  configurePromise = Promise.resolve()
+    .then(() => g.GoogleSignin.configure(config))
+    .then(() => {
+      configured = true;
+    })
+    .catch((error) => {
+      configurePromise = null;
+      throw error;
+    });
+  return configurePromise;
 }
 
 /** Whether the native Google module is present in the current binary. */
@@ -90,7 +111,7 @@ export async function getGoogleCredential(): Promise<ProviderResult> {
   if (!g) {
     throw new ProviderCredentialError('providerUnavailable');
   }
-  configure(g);
+  await ensureConfigured(g);
   try {
     if (Platform.OS === 'android') {
       await g.GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
@@ -182,7 +203,7 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 export async function revokeGoogleAccess(): Promise<GoogleRevokeAccessOutcome> {
   const g = await loadGoogleSignin();
   if (!g) return 'unavailable';
-  configure(g);
+  await ensureConfigured(g);
 
   try {
     await withTimeout(g.GoogleSignin.revokeAccess(), REVOKE_ACCESS_TIMEOUT_MS);
@@ -204,5 +225,29 @@ export async function revokeGoogleAccess(): Promise<GoogleRevokeAccessOutcome> {
     return 'revoked';
   } catch {
     return 'failed';
+  }
+}
+
+const NATIVE_SIGN_OUT_TIMEOUT_MS = 5_000;
+
+/**
+ * Clears the native Google Sign-In SDK's own cached session on logout
+ * (P2-1, docs/audits/google-auth-registration-connectivity-audit.md §7).
+ * Distinct from `revokeGoogleAccess()`: this only forgets which account was
+ * last used on THIS device so the next sign-in shows the account picker
+ * instead of silently reusing the previous account — it never revokes the
+ * OAuth grant the user gave AJ Fit (signing out of an app is not the same
+ * as asking it to forget you). Best-effort and bounded: a failure or hang
+ * here must never block the app's own logout, so it is swallowed and
+ * timed out the same way `revokeGoogleAccess()` already protects against
+ * this library's documented iOS hang.
+ */
+export async function signOutNativeGoogleSession(): Promise<void> {
+  const g = await loadGoogleSignin();
+  if (!g) return;
+  try {
+    await withTimeout(Promise.resolve(g.GoogleSignin.signOut()), NATIVE_SIGN_OUT_TIMEOUT_MS);
+  } catch {
+    // Never blocks or fails the app's own logout — see the doc comment above.
   }
 }

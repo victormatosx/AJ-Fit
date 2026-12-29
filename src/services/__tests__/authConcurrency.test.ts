@@ -23,8 +23,12 @@ vi.mock('firebase/auth', () => ({
 vi.mock('../../lib/firebase', () => ({ auth: mocks.auth }));
 vi.mock('../../lib/secureAuthStorage', () => ({ clearSecureAuthSession: vi.fn() }));
 vi.mock('../../lib/photoVaultKeyStorage', () => ({ deleteVaultKey: vi.fn() }));
+vi.mock('../providers/google.native', () => ({
+  signOutNativeGoogleSession: vi.fn().mockResolvedValue(undefined),
+}));
 
 import { resetPassword, signInWithEmail, signOutUser, signUpWithEmail } from '../auth';
+import { bumpAuthEpoch } from '../../lib/authAttemptEpoch';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -238,5 +242,48 @@ describe('email authentication concurrency', () => {
     mocks.signOut.mockResolvedValueOnce(undefined);
     await signOutUser();
     expect(mocks.signOut).toHaveBeenCalledTimes(2);
+  });
+
+  it('a lost-response login that actually succeeded (auth.currentUser already settled) resolves instead of declaring definitive failure (P2-2)', async () => {
+    const settledUser = { uid: 'settled-by-the-time-catch-runs' };
+    mocks.signIn.mockImplementationOnce(async () => {
+      mocks.auth.currentUser = settledUser;
+      throw { code: 'auth/network-request-failed' };
+    });
+
+    await expect(signInWithEmail('person@example.com', 'password')).resolves.toBe(settledUser);
+  });
+
+  it('a lost-response signup that actually succeeded still updates the display name and resolves', async () => {
+    const settledUser = { uid: 'settled-signup-uid' };
+    mocks.createUser.mockImplementationOnce(async () => {
+      mocks.auth.currentUser = settledUser;
+      throw { code: 'auth/network-request-failed' };
+    });
+
+    await expect(
+      signUpWithEmail('person@example.com', 'Valid-Passphrase1', 'Person'),
+    ).resolves.toBe(settledUser);
+    expect(mocks.updateProfile).toHaveBeenCalledWith(settledUser, { displayName: 'Person' });
+  });
+
+  it('a genuinely failed login (auth.currentUser never changes) still surfaces the recoverable connection error, with the new honest message', async () => {
+    mocks.signIn.mockRejectedValueOnce({ code: 'auth/network-request-failed' });
+
+    await expect(signInWithEmail('person@example.com', 'password')).rejects.toMatchObject({
+      code: 'auth/network-request-failed',
+      message: 'Não foi possível concluir a conexão. Tente novamente.',
+    });
+  });
+
+  it('signs a session back out and rejects with AuthAttemptSupersededError when a logout/newer attempt invalidates a login that otherwise just succeeded (P1-2)', async () => {
+    mocks.signIn.mockResolvedValueOnce({ user: { uid: 'now-stale' } });
+    const staleEpoch = bumpAuthEpoch();
+    bumpAuthEpoch(); // simulates an explicit logout or a newer attempt starting first
+
+    await expect(
+      signInWithEmail('person@example.com', 'password', staleEpoch),
+    ).rejects.toMatchObject({ name: 'AuthAttemptSupersededError' });
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
   });
 });

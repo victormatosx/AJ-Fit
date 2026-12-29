@@ -30,6 +30,9 @@ import {
 // deps, which doesn't apply here.
 import { clearHealthIntegrationSessionState } from './healthIntegrationPreferences';
 import { clearHealthIntegrationOnboardingStepSessionState } from './healthIntegrationOnboardingStep';
+import { signOutNativeGoogleSession } from './providers/google';
+import { AuthAttemptSupersededError } from './providers/types';
+import { currentAuthEpoch, isCurrentAuthEpoch } from '../lib/authAttemptEpoch';
 
 /**
  * Reusable, typed authentication service.
@@ -67,7 +70,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   'auth/user-disabled': 'E-mail ou senha incorretos.',
   'auth/too-many-requests':
     'Muitas tentativas realizadas. Aguarde um momento antes de tentar novamente.',
-  'auth/network-request-failed': 'Falha de conexão. Verifique sua internet.',
+  // `auth/network-request-failed` does NOT prove the device is offline — it
+  // is Firebase's generic code for "the HTTP round-trip to its own servers
+  // failed", which also fires on a transient hiccup even while the identity
+  // exchange succeeds server-side (see socialAuth.ts's reconciliation and
+  // docs/audits/google-auth-registration-connectivity-audit.md). The
+  // message is deliberately short, honest and recoverable instead of
+  // asserting a specific cause it cannot actually confirm.
+  'auth/network-request-failed': 'Não foi possível concluir a conexão. Tente novamente.',
   'auth/requires-recent-login': 'Sua sessão expirou. Entre novamente para continuar.',
   'auth/user-token-expired': 'Sua sessão expirou. Entre novamente para continuar.',
   'auth/invalid-user-token': 'Sua sessão expirou. Entre novamente para continuar.',
@@ -139,44 +149,94 @@ export function toSignInError(err: unknown): Error {
   return friendly;
 }
 
+/**
+ * P2-2 (docs/audits/google-auth-registration-connectivity-audit.md §7, "e-mail
+ * e senha"): the same class of lost-response ambiguity `socialAuth.ts`
+ * reconciles for social sign-in can hit `createUserWithEmailAndPassword`/
+ * `signInWithEmailAndPassword` too — `auth/network-request-failed` can
+ * reject the call while Firebase's own `auth.currentUser` already reflects
+ * the real outcome by the time the `catch` runs. This covers exactly that
+ * already-settled case (synchronous, no timers/listeners): if a brand-new
+ * session appeared, use it instead of declaring a definitive failure.
+ * Deliberately narrower than the social path's full bounded-listener
+ * reconciliation — there is no equivalent native credential step here to
+ * justify waiting further, and a genuinely still-pending exchange simply
+ * surfaces the same recoverable, honest error as before.
+ */
+function currentUserIfJustSignedIn(uidBeforeAttempt: string | null): User | null {
+  const candidate = auth.currentUser;
+  return candidate && candidate.uid !== uidBeforeAttempt ? candidate : null;
+}
+
 export function signUpWithEmail(
   email: string,
   password: string,
   displayName?: string,
+  epoch: number = currentAuthEpoch(),
 ): Promise<User> {
   return signUpFlight.run(async () => {
+    const uidBeforeAttempt = auth.currentUser?.uid ?? null;
+    let user: User;
     try {
       await assertNewPasswordMeetsPolicy(password);
-      const { user } = await createUserWithEmailAndPassword(
+      ({ user } = await createUserWithEmailAndPassword(
         auth,
         email.trim(),
         password,
-      );
-      if (displayName?.trim()) {
-        await updateProfile(user, { displayName: displayName.trim() });
-      }
-      return user;
+      ));
     } catch (err) {
-      throw toAuthError(err);
+      if (getErrorCode(err) === 'auth/network-request-failed') {
+        const settled = currentUserIfJustSignedIn(uidBeforeAttempt);
+        if (settled) user = settled;
+        else throw toAuthError(err);
+      } else {
+        throw toAuthError(err);
+      }
     }
+    if (!isCurrentAuthEpoch(epoch)) {
+      // A logout or a newer attempt invalidated this one while Firebase was
+      // still creating the account — never leave it dangling, and never let
+      // this operation resurrect a session the app already moved past.
+      await signOutUser().catch(() => undefined);
+      throw new AuthAttemptSupersededError();
+    }
+    if (displayName?.trim()) {
+      await updateProfile(user, { displayName: displayName.trim() }).catch((err) =>
+        logError('auth:signup-display-name', err),
+      );
+    }
+    return user;
   });
 }
 
 export function signInWithEmail(
   email: string,
   password: string,
+  epoch: number = currentAuthEpoch(),
 ): Promise<User> {
   return signInFlight.run(async () => {
+    const uidBeforeAttempt = auth.currentUser?.uid ?? null;
+    let user: User;
     try {
-      const { user } = await signInWithEmailAndPassword(
+      ({ user } = await signInWithEmailAndPassword(
         auth,
         email.trim(),
         password,
-      );
-      return user;
+      ));
     } catch (err) {
-      throw toSignInError(err);
+      if (getErrorCode(err) === 'auth/network-request-failed') {
+        const settled = currentUserIfJustSignedIn(uidBeforeAttempt);
+        if (settled) user = settled;
+        else throw toSignInError(err);
+      } else {
+        throw toSignInError(err);
+      }
     }
+    if (!isCurrentAuthEpoch(epoch)) {
+      await signOutUser().catch(() => undefined);
+      throw new AuthAttemptSupersededError();
+    }
+    return user;
   });
 }
 
@@ -229,6 +289,13 @@ export function signOutUser(): Promise<void> {
     } catch (err) {
       throw toAuthError(err);
     }
+    // P2-1 (docs/audits/google-auth-registration-connectivity-audit.md §7):
+    // Firebase's own signOut never touched the native Google SDK's cached
+    // session, so a logout followed by "Continuar com Google" could silently
+    // reuse the previous account instead of offering the picker. Bounded and
+    // best-effort (see signOutNativeGoogleSession's own doc comment) — never
+    // allowed to delay or fail this logout.
+    await signOutNativeGoogleSession().catch(() => undefined);
     // Rotates out the encryption key so no encrypted session blob survives
     // logout, on top of Firebase's own persistence cleanup.
     await clearSecureAuthSession();

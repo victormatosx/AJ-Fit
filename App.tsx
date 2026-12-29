@@ -231,7 +231,7 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
   // onward — means "still pending". See the `UserProfile.metadata` doc
   // comment in src/services/userProfile.ts.
   const commercialGateResolved = profile?.metadata.commercialGateResolvedAt !== null;
-  const { quiz, setQuiz } = useAppState();
+  const { quiz, setQuiz, tab } = useAppState();
   // The root splash is not a router state — it's a single overlay in
   // AppContent, independent of `resolvedScreen`. An unauthenticated cold
   // start's real first destination is the onboarding funnel, so that's
@@ -506,7 +506,11 @@ function RootNavigator({ onDestinationReady }: { onDestinationReady: () => void 
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
       <OnboardingNutritionRuntime accessReady={resolvedScreen === 'app' && isPremium} />
-      <NutritionReadyBanner enabled={resolvedScreen === 'app' && isPremium} onOpen={openNutritionPlan} />
+      {/* The user is already looking at the Dieta tab (and every subscreen
+          inside it, since those are internal `NutritionShell` state and
+          never change `tab`) — a "diet ready" notice would be redundant
+          there. */}
+      <NutritionReadyBanner enabled={resolvedScreen === 'app' && isPremium && tab !== 'nutrition'} onOpen={openNutritionPlan} />
       {resolvedScreen === 'onboardingFunnel' && (
         <OnboardingFunnelScreen
           mode={user ? 'forcedQuestionnaire' : 'anonymous'}

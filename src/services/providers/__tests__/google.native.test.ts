@@ -10,17 +10,19 @@ const mocks = vi.hoisted(() => {
   const hasPlayServices = vi.fn();
   const revokeAccess = vi.fn();
   const signIn = vi.fn();
+  const signOut = vi.fn();
   return {
     configure,
     firebaseCredential: vi.fn(),
     hasPlayServices,
     revokeAccess,
     signIn,
+    signOut,
     logWarn: vi.fn(),
     requireModule: vi.fn(),
     // The installed library's surface, as the provider consumes it.
     googleLib: {
-      GoogleSignin: { configure, hasPlayServices, revokeAccess, signIn },
+      GoogleSignin: { configure, hasPlayServices, revokeAccess, signIn, signOut },
       isErrorWithCode: (error: unknown) =>
         typeof error === 'object' && error !== null && 'code' in error,
       isSuccessResponse: (response: { type?: string }) => response.type === 'success',
@@ -52,7 +54,7 @@ vi.mock('../googleSigninModule', () => ({
   requireGoogleSigninModule: mocks.requireModule,
 }));
 
-import { getGoogleCredential, revokeGoogleAccess } from '../google.native';
+import { getGoogleCredential, revokeGoogleAccess, signOutNativeGoogleSession } from '../google.native';
 
 describe('Google credential acquisition', () => {
   beforeEach(() => {
@@ -68,6 +70,8 @@ describe('Google credential acquisition', () => {
       },
     });
     mocks.revokeAccess.mockResolvedValue(undefined);
+    mocks.configure.mockReturnValue(undefined);
+    mocks.signOut.mockResolvedValue(undefined);
   });
 
   it('reuses configured native sign-in and builds a fresh Firebase credential', async () => {
@@ -82,6 +86,41 @@ describe('Google credential acquisition', () => {
     expect(mocks.firebaseCredential).toHaveBeenCalledWith(
       'fresh-google-id-token',
     );
+  });
+
+  it('(P3-1) awaits native configure() before Android\'s hasPlayServices() check, instead of firing both concurrently', async () => {
+    // `configurePromise` is a module-level singleton (same as the old
+    // `configured` boolean it replaces) — isolate with a fresh module
+    // instance so this test observes the FIRST configure() call, not a
+    // result cached by an earlier test in this file.
+    vi.resetModules();
+    const fresh = await import('../google.native');
+    let resolveConfigure!: () => void;
+    mocks.configure.mockReturnValueOnce(
+      new Promise<void>((resolve) => { resolveConfigure = resolve; }),
+    );
+
+    const pending = fresh.getGoogleCredential();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(mocks.hasPlayServices).not.toHaveBeenCalled();
+
+    resolveConfigure();
+    await pending;
+    expect(mocks.hasPlayServices).toHaveBeenCalledWith({ showPlayServicesUpdateDialog: true });
+  });
+
+  it('(P3-1) retries configure() on the next attempt after a failure instead of caching it permanently', async () => {
+    vi.resetModules();
+    const fresh = await import('../google.native');
+    mocks.configure.mockImplementationOnce(() => { throw new Error('configure failed'); });
+    await expect(fresh.getGoogleCredential()).rejects.toThrow('configure failed');
+
+    mocks.configure.mockReturnValueOnce(undefined);
+    await expect(fresh.getGoogleCredential()).resolves.toMatchObject({
+      credential: { idToken: 'fresh-google-id-token' },
+    });
+    expect(mocks.configure).toHaveBeenCalledTimes(2);
   });
 
   it('handles response and native-code cancellation without a Firebase call', async () => {
@@ -173,6 +212,47 @@ describe('revokeGoogleAccess (Fase 3 — account deletion provider revocation)',
   it('never throws — always resolves to a taxonomy value, so a UI never needs a try/catch for this', async () => {
     mocks.revokeAccess.mockRejectedValue({ weird: 'shape', not: 'an Error instance' });
     await expect(revokeGoogleAccess()).resolves.toBe('failed');
+  });
+});
+
+describe('signOutNativeGoogleSession (P2-1 — logout must clear the native SDK\'s own cached session)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireModule.mockReturnValue(mocks.googleLib);
+    mocks.signOut.mockResolvedValue(undefined);
+  });
+
+  it('calls the native GoogleSignin.signOut(), never revokeAccess()', async () => {
+    await signOutNativeGoogleSession();
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
+    expect(mocks.revokeAccess).not.toHaveBeenCalled();
+  });
+
+  it('never throws when the native call fails — logout must never depend on this succeeding', async () => {
+    mocks.signOut.mockRejectedValue(new Error('native signOut unavailable'));
+    await expect(signOutNativeGoogleSession()).resolves.toBeUndefined();
+  });
+
+  it('is bounded — a hang in the native call does not block forever', async () => {
+    vi.useFakeTimers();
+    mocks.signOut.mockReturnValue(new Promise(() => {})); // never settles
+
+    const pending = signOutNativeGoogleSession();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toBeUndefined();
+    vi.useRealTimers();
+  });
+
+  it('is a no-op when the native module is not present in the binary', async () => {
+    vi.doMock('react-native', () => ({
+      NativeModules: {},
+      Platform: { OS: 'ios' },
+      TurboModuleRegistry: { get: vi.fn(() => null) },
+    }));
+    vi.resetModules();
+    const fresh = await import('../google.native');
+    await expect(fresh.signOutNativeGoogleSession()).resolves.toBeUndefined();
+    expect(mocks.signOut).not.toHaveBeenCalled();
   });
 });
 

@@ -33,6 +33,7 @@ import { useAppState } from '../state/AppState';
 import { logInfo } from '../lib/logger';
 import {
   AccountLinkingRequiredError,
+  AuthAttemptSupersededError,
   SocialAuthCancelledError,
   isAppleAuthAvailable,
   isGoogleSigninAvailable,
@@ -324,8 +325,9 @@ export function AuthScreen({
       // Navigation is decided centrally by RootNavigator from the resulting
       // auth/questionnaire state — this screen doesn't pick a destination.
     } catch (err) {
-      if (err instanceof SocialAuthCancelledError) {
-        // user dismissed the native sheet — no error message
+      if (err instanceof SocialAuthCancelledError || err instanceof AuthAttemptSupersededError) {
+        // User dismissed the native sheet, or this attempt was invalidated
+        // by a newer one / an explicit logout — either way, nothing to show.
       } else if (err instanceof AccountLinkingRequiredError) {
         setPendingNewSocialProvider(null);
         setLinking({ email: err.email, methods: err.methods, attempted: err.attempted });
@@ -364,7 +366,11 @@ export function AuthScreen({
         mode === 'signup' ? legalAccepted : undefined,
       );
     } catch (err) {
-      setError(localizedAuthError(err, t, 'errors.linkFailed'));
+      if (err instanceof AuthAttemptSupersededError) {
+        // Nothing to show — this attempt was invalidated by a newer one.
+      } else {
+        setError(localizedAuthError(err, t, 'errors.linkFailed'));
+      }
     } finally {
       operationLock.current = false;
       setSocialBusy(null);
@@ -384,8 +390,8 @@ export function AuthScreen({
         mode === 'signup' ? legalAccepted : undefined,
       );
     } catch (err) {
-      if (err instanceof SocialAuthCancelledError) {
-        // user dismissed the native sheet
+      if (err instanceof SocialAuthCancelledError || err instanceof AuthAttemptSupersededError) {
+        // user dismissed the native sheet, or this attempt was superseded
       } else {
         setError(localizedAuthError(err, t, 'errors.linkFailed'));
       }
@@ -461,11 +467,16 @@ export function AuthScreen({
         setTimeout(() => switchMode('login'), 1000);
       }
     } catch (err) {
-      setError(
-        mode === 'login'
-          ? localizedSignInError(err, t)
-          : localizedAuthError(err, t, 'errors.generic'),
-      );
+      if (err instanceof AuthAttemptSupersededError) {
+        // This attempt was invalidated by a newer one / an explicit logout
+        // — nothing to show, the user already moved on.
+      } else {
+        setError(
+          mode === 'login'
+            ? localizedSignInError(err, t)
+            : localizedAuthError(err, t, 'errors.generic'),
+        );
+      }
     } finally {
       operationLock.current = false;
       setLoading(false);

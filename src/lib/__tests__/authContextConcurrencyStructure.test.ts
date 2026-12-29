@@ -11,46 +11,64 @@ const authScreen = readFileSync(
 );
 
 describe('AuthContext concurrency wiring', () => {
-  it('guards every complete identity-changing workflow with one shared flight', () => {
-    expect(authContext.match(/identityOperationFlight\.run/g)).toHaveLength(6);
+  it('guards every identity-ESTABLISHING workflow through the coordinator, by kind — never through logout\'s own flight (P1-1 fix)', () => {
+    expect(authContext.match(/identityCoordinator\.run\(/g)).toHaveLength(5);
     expect(authContext).toMatch(
-      /signUp: \(email, password, name, answers, legalAccepted, prepared\) =>\s+identityOperationFlight\.run/,
+      /signUp: \(email, password, name, answers, legalAccepted, prepared\) =>\s+identityCoordinator\.run\('signUp',/,
     );
     expect(authContext).toContain(
-      'signIn: (email, password) => identityOperationFlight.run',
+      "signIn: (email, password) => identityCoordinator.run('signIn',",
     );
     expect(authContext).toMatch(
-      /signInWithProvider: \(provider, answers, name, legalAccepted, prepared\) =>\s+identityOperationFlight\.run/,
+      /signInWithProvider: \(provider, answers, name, legalAccepted, prepared\) =>\s+identityCoordinator\.run\('signInWithProvider',/,
     );
     expect(authContext).toMatch(
-      /completeLinkingWithPassword: \(email, password, answers, name, legalAccepted\) =>\s+identityOperationFlight\.run/,
+      /completeLinkingWithPassword: \(email, password, answers, name, legalAccepted\) =>\s+identityCoordinator\.run\('linkWithPassword',/,
     );
     expect(authContext).toMatch(
-      /completeLinkingWithProvider: \(provider, answers, name, legalAccepted\) =>\s+identityOperationFlight\.run/,
+      /completeLinkingWithProvider: \(provider, answers, name, legalAccepted\) =>\s+identityCoordinator\.run\('linkWithProvider',/,
     );
-    const logoutStart = authContext.lastIndexOf('logout: () =>');
+    // logout must NEVER go through the same coordinator as the operations
+    // above — that sharing is exactly the P1-1 bug (a pending logout's
+    // resolved promise silently answering a concurrent sign-in attempt).
+    const logoutStart = authContext.lastIndexOf("logout: () =>");
     const logout = authContext.slice(
       logoutStart,
       authContext.indexOf('refreshProfile:', logoutStart),
     );
-    expect(logout).toContain('identityOperationFlight.run(async () =>');
+    expect(logout).toContain('logoutFlight.run(async () =>');
+    expect(logout).not.toContain('identityCoordinator');
     expect(logout.indexOf('await cleanupRestSessionArtifacts()')).toBeLessThan(
       logout.indexOf('await signOutUser()'),
     );
   });
 
-  it('keeps reset independent while guarding the complete reset operation', () => {
+  it('bumps the shared auth epoch synchronously at the start of every identity-mutating operation (P1-2 guard)', () => {
+    for (const kind of ['signUp', 'signIn', 'signInWithProvider', 'linkWithPassword', 'linkWithProvider']) {
+      const start = authContext.indexOf(`identityCoordinator.run('${kind}',`);
+      expect(start).toBeGreaterThan(-1);
+      const body = authContext.slice(start, start + 400);
+      if (kind === 'linkWithPassword' || kind === 'linkWithProvider') continue; // linking threads the epoch into the service call directly, asserted below
+      expect(body).toContain('bumpAuthEpoch()');
+    }
+    // Linking still captures and threads an epoch, even though the bump
+    // line itself is identical in shape to the others.
+    expect(authContext).toMatch(/completeLinkingWithPassword:[\s\S]{0,200}bumpAuthEpoch\(\)/);
+    expect(authContext).toMatch(/completeLinkingWithProvider:[\s\S]{0,200}bumpAuthEpoch\(\)/);
+  });
+
+  it('keeps reset independent of both the coordinator and the logout flight', () => {
     expect(authContext).toContain(
       'reset: (email) => resetOperationFlight.run(() => resetPassword(email))',
     );
   });
 
-  it('skips the auth-state listener\'s own load while an identity operation owns this uid (Phase 1, Part A — signup flicker fix)', () => {
+  it("skips the auth-state listener's own load while an identity-establishing operation owns this uid (Phase 1, Part A — signup flicker fix)", () => {
     const listenerBody = authContext.slice(
       authContext.indexOf('subscribeToAuthState(async (nextUser)'),
       authContext.indexOf('return unsubscribe;'),
     );
-    const guardIndex = listenerBody.indexOf('identityOperationFlight.isRunning()');
+    const guardIndex = listenerBody.indexOf('identityCoordinator.isRunning()');
     const loadCallIndex = listenerBody.indexOf('loadUserState(nextUser.uid)');
     expect(guardIndex).toBeGreaterThan(-1);
     expect(loadCallIndex).toBeGreaterThan(-1);
@@ -94,16 +112,19 @@ describe('AuthContext concurrency wiring', () => {
     expect(supersededCheckIndex).toBeLessThan(writeCacheIndex);
   });
 
-  it('bumps the generation counter synchronously on logout, before any await can let a stale response through', () => {
-    const logoutStart = authContext.lastIndexOf('logout: () =>');
+  it('bumps the generation counter AND the shared auth epoch synchronously on logout, before any await can let a stale response through', () => {
+    const logoutStart = authContext.lastIndexOf("logout: () =>");
     const logout = authContext.slice(
       logoutStart,
       authContext.indexOf('refreshProfile:', logoutStart),
     );
+    const bumpEpochIndex = logout.indexOf('bumpAuthEpoch()');
     const clearUserStateIndex = logout.indexOf('clearUserState()');
     const firstAwaitIndex = logout.indexOf('await ');
+    expect(bumpEpochIndex).toBeGreaterThan(-1);
     expect(clearUserStateIndex).toBeGreaterThan(-1);
     expect(firstAwaitIndex).toBeGreaterThan(-1);
+    expect(bumpEpochIndex).toBeLessThan(firstAwaitIndex);
     expect(clearUserStateIndex).toBeLessThan(firstAwaitIndex);
 
     const clearUserStateBody = authContext.slice(
@@ -111,5 +132,17 @@ describe('AuthContext concurrency wiring', () => {
       authContext.indexOf('}, []);', authContext.indexOf('const clearUserState = useCallback')),
     );
     expect(clearUserStateBody).toContain('generationRef.current += 1');
+  });
+
+  it('never resurrects a session once superseded, and never rolls back a confirmed provisioning (P1-2 fix)', () => {
+    expect(authContext).toContain('provisioningConfirmed = true');
+    expect(authContext).toMatch(/if \(!isCurrentAuthEpoch\(myEpoch\)\)[\s\S]{0,200}AuthAttemptSupersededError/);
+    expect(authContext).toContain(
+      "if (err instanceof RegistrationEligibilityError || !provisioningConfirmed) {",
+    );
+    expect(authContext).toContain('await rollbackUnprovisionedIdentity(');
+    // The old deleteUser-based rollback stays removed — see the function's
+    // own doc comment for why it was deliberately not reintroduced here.
+    expect(authContext).not.toContain('discardNewSocialIdentity');
   });
 });

@@ -37,3 +37,17 @@ export class SocialAuthCancelledError extends Error {
     this.name = 'SocialAuthCancelledError';
   }
 }
+
+/**
+ * Thrown when an attempt's outcome arrives (or would be applied) after it
+ * has already been invalidated — an explicit logout, or a newer attempt,
+ * happened before this one could finish. Handled silently, like
+ * `SocialAuthCancelledError`: the user already moved on, so this is not a
+ * failure worth showing.
+ */
+export class AuthAttemptSupersededError extends Error {
+  constructor() {
+    super('Auth attempt superseded by a newer attempt or logout');
+    this.name = 'AuthAttemptSupersededError';
+  }
+}

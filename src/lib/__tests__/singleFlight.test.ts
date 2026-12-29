@@ -71,6 +71,19 @@ describe('single-flight async barrier', () => {
     },
   );
 
+  it('current() exposes the in-flight promise without joining it as a caller', async () => {
+    const gate = createSingleFlight<string>();
+    expect(gate.current()).toBeNull();
+
+    const op = deferred<string>();
+    const pending = gate.run(() => op.promise);
+    expect(gate.current()).toBe(pending);
+
+    op.resolve('done');
+    await pending;
+    expect(gate.current()).toBeNull();
+  });
+
   it('shares a pending rejection with every waiter and never leaves a stuck lock', async () => {
     const gate = createSingleFlight<void>();
     const pending = deferred<void>();

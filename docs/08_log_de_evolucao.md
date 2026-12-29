@@ -3871,3 +3871,96 @@ Assinatura:
 Claude — 2026-08-20 — Biblioteca oficial de exercícios: schema, taxonomias, seed de 79 exercícios (escrito em produção) e documentação.
 
 ---
+
+```txt id="auth-resilience-2026-12-28"
+Data: 2026-12-28
+Responsável: Claude
+Categoria: [AUDITORIA] + [IMPLEMENTAÇÃO]
+
+Descrição:
+Auditoria e correção estrutural da falha intermitente "Falha de conexão.
+Verifique sua internet." durante criação de conta/login via Google
+(relatada pelo usuário como risco comercial — abandono de cadastro de
+usuários adquiridos por marketing). Causa raiz confirmada: a mensagem era
+uma tradução incondicional do código `auth/network-request-failed` do
+Firebase, que não comprova ausência real de internet — o app nunca teve
+nenhuma verificação de conectividade própria. Um mecanismo de reconciliação
+já existente (`reconcileAuthUserAfterNetworkFailure`, introduzido em
+24/09/2026 pelo commit `af135d40` — cuja mensagem, "fix: improve v1.27
+musculoskeletal limitation handling", não tem relação alguma com seu
+conteúdo real, dificultando encontrá-lo depois) usava uma janela fixa de
+4000ms insuficiente para redes reais porém lentas, e nunca foi documentado
+(os comentários do código citam uma "auditoria de 24/09" que não existe em
+`docs/`) — violação do próprio §10 deste log, e explicação de por que o
+problema "sumiu e voltou".
+
+Relatórios completos:
+`docs/audits/google-auth-registration-connectivity-audit.md` (investigação,
+21 seções) e `docs/audits/google-auth-registration-resilience-implementation.md`
+(implementação das correções aprovadas).
+
+Correções implementadas:
+Reconciliação de rede reescrita como máquina de estados explícita
+(`confirmed`/`indeterminate`/`superseded`) com janela de UI de 6000ms
+(limite de responsividade, nunca prova de falha) e extensão de observação
+em segundo plano de até 20s que aplica confirmações tardias ao estado do
+app via um novo token de geração (`src/lib/authAttemptEpoch.ts`) —
+impede que uma confirmação tardia resuscite uma sessão já invalidada por
+logout ou por uma tentativa mais nova. Coalescência indevida entre
+operações diferentes de identidade (uma tentativa de login podia herdar
+silenciosamente o resultado de um logout concorrente) corrigida com um
+coordenador dedicado (`src/lib/identityOperationCoordinator.ts`) que nunca
+compartilha resultado entre tipos diferentes, com `logout` em uma flight
+própria e independente. Dessincronia Firebase-autenticado/AuthContext-sem-
+estado após falha de provisionamento corrigida com rastreamento explícito
+de "provisionamento confirmado" antes de decidir entre rollback local
+(nunca exclusão — decisão arquitetural preexistente, preservada) e
+preservar uma conta já real. Sessão nativa do Google nunca limpa no logout
+corrigida (`GoogleSignin.signOut()`, nunca `revokeAccess()`). Mesma classe
+de ambiguidade "resposta perdida" protegida, de forma proporcional (não
+copiada 1:1), no fluxo de e-mail/senha. Mensagem de erro honesta
+("Não foi possível concluir a conexão. Tente novamente.") substitui a
+categórica anterior em `auth.ts`/`authErrorPresentation.ts`/i18n
+pt-BR/en/es.
+
+Segurança:
+Nenhuma verificação de elegibilidade ou admissão foi enfraquecida.
+Nenhuma sessão é restabelecida após logout explícito. Nenhuma exclusão de
+identidade do Firebase Auth foi reintroduzida (o commit `91b0235f` já
+havia removido deliberadamente um rollback baseado em `deleteUser`; essa
+decisão foi respeitada e estendida ao caminho de e-mail/senha). Mecanismo
+de exclusão de conta não foi tocado.
+
+Validação automática:
+`npx tsc --noEmit` aprovado. `npx vitest run` (suíte completa): 9957
+testes aprovados, 413 pulados (pré-existentes), 0 falhas — inclui 3
+arquivos de teste novos (`authAttemptEpoch.test.ts`,
+`identityOperationCoordinator.test.ts`, `authIdentityCoordinationRace.test.ts`)
+e ampliações em 5 arquivos existentes, cobrindo os cenários de corrida e
+de timing que a auditoria identificou como não testados (confirmação
+dentro/depois da janela de UI, dentro/depois da janela de fundo, logout
+concorrente com sign-in, troca bem-sucedida porém já superada).
+
+Impacto:
+Nenhuma alteração em `app.json`, Firestore Rules/índices, configuração do
+Firebase/Google Cloud, credenciais, ou na implementação de personalização
+da busca de alimentos em desenvolvimento em paralelo (alterações locais
+preexistentes preservadas integralmente). Nenhuma validação em dispositivo
+real foi feita nesta etapa — ver plano de validação prática no relatório
+de implementação, §20.
+
+Próxima ação:
+Validação manual em dispositivo real (rede lenta simulada, logout seguido
+de novo login com conta igual/diferente, Google/Apple/e-mail) antes de
+considerar esta correção pronta para publicação. Commit, push e integração
+à main aguardando aprovação explícita do responsável pelo projeto.
+
+Pendência:
+Validação prática em dispositivo real; telemetria de produção agregada
+para confirmar se a janela de 6000ms é adequada com dados reais; aprovação
+explícita para commit/push/merge.
+
+Assinatura:
+Claude — 2026-12-28 — Auditoria e correção estrutural de resiliência da autenticação (Google/Apple/e-mail): reconciliação de rede, coordenação de identidade, recuperação de provisionamento, logout nativo do Google.
+
+---

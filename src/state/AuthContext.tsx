@@ -36,6 +36,7 @@ import {
   completeLinkingWithPassword as socialLinkPassword,
   completeLinkingWithProvider as socialLinkProvider,
   getLinkedProviders,
+  AuthAttemptSupersededError,
   type SocialProvider,
 } from '../services/socialAuth';
 import { cleanupRestSessionArtifacts } from '../services/restSessionCleanup';
@@ -47,6 +48,8 @@ import {
   type QuestionnaireResolution,
 } from '../lib/profileLoadState';
 import { createSingleFlight } from '../lib/singleFlight';
+import { createIdentityOperationCoordinator } from '../lib/identityOperationCoordinator';
+import { bumpAuthEpoch, isCurrentAuthEpoch } from '../lib/authAttemptEpoch';
 import {
   readProfilePresentationCache,
   writeProfilePresentationCache,
@@ -58,6 +61,7 @@ import { removeHomePresentationSnapshot } from '../lib/homePresentationSnapshot'
 import { clearWidgetSnapshot } from '../widgets/widgetSnapshotSync';
 import { clearNutritionOwnItemsCache } from '../services/nutritionOwnItemsCache';
 import { clearNutritionFavoritesCache } from '../services/nutritionFavorites';
+import { clearFoodUsageIndexMemory } from '../nutrition/foodLog/foodUsageIndex';
 import { recordPerfMark } from '../lib/perf';
 import { normalizeWeekdays, trainingDaysValid } from '../lib/questionnaireSchema';
 import {
@@ -181,24 +185,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Separately scopes listener failures: an old rejected profile request must
   // not affect error handling for a newer Firebase identity callback.
   const authStateSeq = useRef(0);
-  // All operations that can replace Firebase's current identity share one
-  // synchronous flight. This closes the sign-in A/sign-in B race across the
-  // complete workflow (Firebase Auth + provisioning + state load), while reset
-  // remains independent because it does not mutate the current identity.
-  const identityOperationFlightRef = useRef<ReturnType<
-    typeof createSingleFlight<void>
-  > | null>(null);
+  // Identity-ESTABLISHING operations (signUp/signIn/signInWithProvider/both
+  // linking operations) are coordinated so that two DIFFERENT kinds never
+  // silently share a result — only two calls of the exact same kind do
+  // (see `identityOperationCoordinator.ts`'s doc comment for the P1-1 root
+  // cause this replaces: a single shared flight used to let a pending
+  // `signInWithProvider` call inherit a concurrent `logout`'s own resolved
+  // promise instead of actually running). `logout` deliberately has its OWN
+  // flight below, never this coordinator — it must keep working even while
+  // an identity-establishing operation is in flight. `reset` remains
+  // independent of both because it never mutates the current identity.
+  const logoutFlightRef = useRef<ReturnType<typeof createSingleFlight<void>> | null>(null);
   const resetOperationFlightRef = useRef<ReturnType<
     typeof createSingleFlight<void>
   > | null>(null);
-  if (!identityOperationFlightRef.current) {
-    identityOperationFlightRef.current = createSingleFlight<void>();
+  const identityCoordinatorRef = useRef<ReturnType<
+    typeof createIdentityOperationCoordinator
+  > | null>(null);
+  if (!logoutFlightRef.current) {
+    logoutFlightRef.current = createSingleFlight<void>();
   }
   if (!resetOperationFlightRef.current) {
     resetOperationFlightRef.current = createSingleFlight<void>();
   }
-  const identityOperationFlight = identityOperationFlightRef.current;
+  if (!identityCoordinatorRef.current) {
+    identityCoordinatorRef.current = createIdentityOperationCoordinator(() =>
+      logoutFlightRef.current!.current(),
+    );
+  }
+  const logoutFlight = logoutFlightRef.current;
   const resetOperationFlight = resetOperationFlightRef.current;
+  const identityCoordinator = identityCoordinatorRef.current;
 
   /**
    * Loads the user document (+ one-time schema migration) and questionnaire,
@@ -297,7 +314,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Never auto-repaired here: fabricating a profile without the
       // legal-acceptance/questionnaire evidence that only the user can
       // supply again would violate `assertNewAccountEligibility`'s guarantee
-      // (see `rollbackIncompleteSocialIdentity` — it deliberately never
+      // (see `rollbackUnprovisionedIdentity` — it deliberately never
       // deletes a recoverable identity either). Recovery instead reuses the
       // EXISTING architecture unchanged: `questionnaireResolution:
       // 'not_found'` already routes `resolvePremiumGate` to
@@ -378,15 +395,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.remove();
   }, [user, loadState.questionnaireResolution, loadUserState]);
 
-  const rollbackIncompleteSocialIdentity = useCallback(async () => {
+  /**
+   * Local-only rollback for an identity Firebase authenticated but AJ Fit
+   * never finished provisioning — a failed eligibility check, OR (P1-2,
+   * docs/audits/google-auth-registration-connectivity-audit.md) a critical
+   * provisioning step (profile existence check, Firestore write) that threw
+   * BEFORE the account was actually created. Never hard-deletes the
+   * Firebase Auth identity: an incomplete registration has no AJ Fit
+   * profile yet and can safely resume provisioning on a later sign-in
+   * attempt for the SAME identity (Camada B — `ensureUserProvisioned`/
+   * `provisionNewUser` are idempotent against an absent profile). Actual
+   * account deletion is owned exclusively by `requestAccountDeletion` +
+   * reconciliation — never reintroduced here (a prior version of this
+   * rollback did call `deleteUser`; it was deliberately removed — see
+   * commit history on this function).
+   */
+  const rollbackUnprovisionedIdentity = useCallback(async (scope: string) => {
     try {
-      // Never hard-delete a Firebase Auth identity here. An incomplete
-      // social registration has no AJ Fit profile yet and can safely resume
-      // provisioning on a later sign-in. Actual account deletion is owned
-      // exclusively by requestAccountDeletion + reconciliation.
       await signOutUser();
     } catch (rollbackError) {
-      logAuthError('registration-eligibility:rollback', rollbackError);
+      logAuthError(`${scope}:rollback`, rollbackError);
     } finally {
       setUser(null);
       clearUserState();
@@ -413,7 +441,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Every identity-mutating operation (`signUp`/`signIn`/social sign-in/
-      // linking) runs inside `identityOperationFlight` AND already calls its
+      // linking) runs inside `identityCoordinator` AND already calls its
       // OWN authoritative `loadUserState` once it has finished whatever this
       // identity needed first (`signUp` specifically: `provisionNewUser`
       // writing the user doc + questionnaire). Firebase fires this listener
@@ -438,7 +466,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // start with an already-persisted session (the common case this
       // listener exists for) has no identity operation in flight at all —
       // `isRunning()` is `false` — and behaves exactly as before.
-      if (identityOperationFlight.isRunning()) {
+      if (identityCoordinator.isRunning()) {
         setInitializing(false);
         return;
       }
@@ -468,7 +496,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     });
     return unsubscribe;
-  }, [loadUserState, clearUserState, identityOperationFlight]);
+  }, [loadUserState, clearUserState, identityCoordinator]);
 
   const value = useMemo<AuthCtx>(
     () => ({
@@ -482,22 +510,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       initializing,
       profileLoading: (user !== null && loadState.uid !== user.uid) || loadState.loading,
       signUp: (email, password, name, answers, legalAccepted, prepared) =>
-        identityOperationFlight.run(async () => {
+        identityCoordinator.run('signUp', async () => {
+          const myEpoch = bumpAuthEpoch();
           // Timing instrumentation (audit: onboarding→Home lifecycle report,
           // item 9) — never logs questionnaire content, only durations/ids/
           // status, matching the pattern `onboarding_workout_generation_*`
           // already established in AnalyzingScreen.
           const signUpStartedAt = Date.now();
+          logInfo('auth', 'auth_attempt_started', { kind: 'signUp' });
           assertNewAccountEligibility({ answers, legalAccepted });
           // Single, authoritative creation flow — runs exactly once per account.
           const nutritionSnapshot = await captureOnboardingNutrition(legalAccepted);
           const healthSnapshot = nutritionSnapshot ?? await readOnboardingDraft(true);
-          const newUser = await signUpWithEmail(email, password, name);
+          const newUser = await signUpWithEmail(email, password, name, myEpoch);
+          // Tracks whether `provisionNewUser`'s atomic batch actually
+          // committed — see `rollbackUnprovisionedIdentity`'s doc comment
+          // (P1-2): a failure AFTER this point must never undo a real
+          // account; a failure BEFORE it is safe to roll back locally.
+          let provisioningConfirmed = false;
           try {
             await bindNutritionSnapshot(newUser.uid, nutritionSnapshot);
             await bindOnboardingHealthSnapshot(newUser.uid, healthSnapshot).catch((error) => logAuthError('onboarding:health-bind', error));
             const provisionStartedAt = Date.now();
             const questionnaireId = await provisionNewUser(newUser, { name, answers, legalAccepted, nutritionSessionId: nutritionSnapshot?.sessionId ?? undefined });
+            provisioningConfirmed = true;
             logInfo('auth', 'signup_provision_completed', {
               durationMs: Date.now() - provisionStartedAt,
               found: Boolean(questionnaireId),
@@ -570,17 +606,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             }
+            if (!isCurrentAuthEpoch(myEpoch)) {
+              // A logout or a newer attempt invalidated this one while the
+              // account was being provisioned — the account itself is real
+              // and stays (provisioningConfirmed), but this operation must
+              // not resurrect a session the app already moved past.
+              logWarn('auth', 'signup_superseded_after_provisioning', {});
+              await signOutUser().catch(() => undefined);
+              throw new AuthAttemptSupersededError();
+            }
             setUser(newUser);
             await loadUserState(newUser.uid); // authoritative post-write load
           } catch (err) {
+            if (err instanceof AuthAttemptSupersededError) throw err;
+            if (!provisioningConfirmed) {
+              // The account was never actually completed (e.g. a transient
+              // Firestore write failure) — safe to roll back locally so a
+              // retry with the same email can resume cleanly. Once
+              // provisioning is confirmed, a LATER hiccup (e.g. the
+              // post-write `loadUserState` above) must never undo a real
+              // account — `user` stays set exactly as before this fix.
+              await rollbackUnprovisionedIdentity('signup');
+            }
             logAuthError('signup:firestore-profile', err);
             throw toAuthError(err);
           }
           logInfo('auth', 'signup_completed', { durationMs: Date.now() - signUpStartedAt });
         }),
-      signIn: (email, password) => identityOperationFlight.run(async () => {
+      signIn: (email, password) => identityCoordinator.run('signIn', async () => {
+        const myEpoch = bumpAuthEpoch();
+        logInfo('auth', 'auth_attempt_started', { kind: 'signIn' });
         const healthSnapshot = await readOnboardingDraft();
-        const authedUser = await signInWithEmail(email, password);
+        const authedUser = await signInWithEmail(email, password, myEpoch);
         await bindOnboardingHealthSnapshot(authedUser.uid, healthSnapshot).catch((error) => logAuthError('onboarding:health-bind', error));
         try {
           setUser(authedUser);
@@ -591,7 +648,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }),
       signInWithProvider: (provider, answers, name, legalAccepted, prepared) =>
-        identityOperationFlight.run(async () => {
+        identityCoordinator.run('signInWithProvider', async () => {
+          const myEpoch = bumpAuthEpoch();
+          logInfo('auth', 'auth_attempt_started', { kind: 'signInWithProvider', provider });
           // The credential sign-in triggers the auth-state listener; provisioning
           // stays here (explicit flow). Firebase's UserCredential tells us
           // whether this provider sign-in created the Auth identity — except
@@ -601,9 +660,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // `getUserProfile` check below always runs instead of being skipped.
           const healthSnapshot = await readOnboardingDraft();
           const nutritionSnapshot = answers ? await captureOnboardingNutrition(legalAccepted) : null;
-          const socialResult = await socialSignIn(provider);
+          const socialResult = await socialSignIn(provider, myEpoch, (lateUser) => {
+            // The network-failure reconciliation confirmed a session AFTER
+            // this call already rejected with a recoverable error (the user
+            // may already be looking at an error message, or have retried).
+            // Root-cause fix for P1-2: keep AuthContext consistent with the
+            // real Firebase session instead of leaving it dangling. Mirrors
+            // the auth-state listener's OWN contract (never provisions —
+            // Camada B's existing "not_found → onboardingFunnel, completed
+            // by the next explicit sign-in" recovery takes it from here).
+            if (!isCurrentAuthEpoch(myEpoch)) return;
+            logInfo('auth', 'auth_attempt_late_confirmation_applied', { kind: 'signInWithProvider', provider });
+            setUser(lateUser);
+            loadUserState(lateUser.uid).catch((err) =>
+              logAuthError(`${provider}:late-confirmation-load`, err),
+            );
+          });
           const authedUser = socialResult.user;
           await bindOnboardingHealthSnapshot(authedUser.uid, nutritionSnapshot ?? healthSnapshot).catch((error) => logAuthError('onboarding:health-bind', error));
+          // Tracks whether provisioning actually committed — see
+          // `rollbackUnprovisionedIdentity`'s doc comment (P1-2).
+          let provisioningConfirmed = false;
           try {
             if (!answers) await recoverOnboardingNutritionProvisioning(authedUser);
             const existingProfile = socialResult.isNewUser
@@ -615,6 +692,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               answers,
               legalAccepted,
             });
+            // An 'existing' admission has nothing left to provision — already
+            // as complete as this account will ever be, so a LATER hiccup
+            // (e.g. `loadUserState` below) must never roll it back.
+            if (admission === 'existing') provisioningConfirmed = true;
             if (admission === 'requires-provisioning') {
               await bindNutritionSnapshot(authedUser.uid, nutritionSnapshot);
               const questionnaireId = await provisionNewUser(authedUser, {
@@ -623,6 +704,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 legalAccepted,
                 nutritionSessionId: nutritionSnapshot?.sessionId ?? undefined,
               });
+              provisioningConfirmed = true;
               // Mirrors `signUp`'s exact Phase 3 bridge above — reuses the
               // Analysis screen's pre-auth `prepared` result instead of
               // always regenerating post-signup. Never fatal to sign-in: a
@@ -670,19 +752,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             }
+            if (!isCurrentAuthEpoch(myEpoch)) {
+              logWarn('auth', 'sign_in_superseded_after_provisioning', { provider });
+              await signOutUser().catch(() => undefined);
+              throw new AuthAttemptSupersededError();
+            }
             setUser(authedUser);
             await loadUserState(authedUser.uid);
           } catch (err) {
-            if (err instanceof RegistrationEligibilityError) {
-              await rollbackIncompleteSocialIdentity();
+            if (err instanceof AuthAttemptSupersededError) throw err;
+            if (err instanceof RegistrationEligibilityError || !provisioningConfirmed) {
+              // Either a failed eligibility check, or a critical
+              // provisioning step that never committed — both leave no real
+              // account behind, so the local-only rollback is always safe
+              // here. Once provisioning is confirmed, a later hiccup must
+              // never undo a real account.
+              await rollbackUnprovisionedIdentity(`${provider}:registration`);
             }
             logAuthError(`${provider}:firestore-profile`, err);
             throw err instanceof RegistrationEligibilityError ? err : toAuthError(err);
           }
         }),
       completeLinkingWithPassword: (email, password, answers, name, legalAccepted) =>
-        identityOperationFlight.run(async () => {
-          const linkedUser = await socialLinkPassword(email, password);
+        identityCoordinator.run('linkWithPassword', async () => {
+          const myEpoch = bumpAuthEpoch();
+          logInfo('auth', 'auth_attempt_started', { kind: 'linkWithPassword' });
+          const linkedUser = await socialLinkPassword(email, password, myEpoch);
           try {
             await ensureUserProvisioned(
               linkedUser,
@@ -697,8 +792,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }),
       completeLinkingWithProvider: (provider, answers, name, legalAccepted) =>
-        identityOperationFlight.run(async () => {
-          const linkedUser = await socialLinkProvider(provider);
+        identityCoordinator.run('linkWithProvider', async () => {
+          const myEpoch = bumpAuthEpoch();
+          logInfo('auth', 'auth_attempt_started', { kind: 'linkWithProvider', provider });
+          const linkedUser = await socialLinkProvider(provider, myEpoch);
           try {
             await ensureUserProvisioned(
               linkedUser,
@@ -713,7 +810,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }),
       reset: (email) => resetOperationFlight.run(() => resetPassword(email)),
-      logout: () => identityOperationFlight.run(async () => {
+      // Deliberately NOT `identityCoordinator` — logout must keep working
+      // even while an identity-establishing operation is in flight (P1-1).
+      // Bumping the epoch here, before `clearUserState()` and any `await`,
+      // invalidates any reconciliation or late confirmation that earlier
+      // operation might still be waiting on, so it can never resurrect a
+      // session after this logout (P1-2).
+      logout: () => logoutFlight.run(async () => {
+        bumpAuthEpoch();
         const outgoingUid = user?.uid;
         clearUserState();
         await cleanupRestSessionArtifacts();
@@ -726,6 +830,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // expires. Wipe both entirely on every logout, regardless of uid.
         clearNutritionOwnItemsCache();
         clearNutritionFavoritesCache();
+        // Food-usage index (`foodUsageIndex.ts`, personalization foundation,
+        // Etapa 3): a plain logout clears the IN-MEMORY mirror only — unlike
+        // the presentation caches above, the persisted, uid-namespaced index
+        // itself is deliberately KEPT on disk so the learned frecency survives
+        // a logout/login of the SAME account (complementary audit §9 explicitly
+        // recommended wiping it on logout; this diverges from that by design —
+        // see the implementation report). Never leaks to a different uid: the
+        // storage key and the in-memory cache are both keyed by uid, so the
+        // next account's reads/writes simply never touch this one's slot.
+        if (outgoingUid) clearFoodUsageIndexMemory(outgoingUid);
         // `clearWidgetSnapshot` has no `uid` parameter — unlike the
         // uid-keyed presentation caches above, the Home Screen Widgets
         // snapshot is a single shared native slot, not one cache per uid
@@ -752,9 +866,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loadState,
       initializing,
       loadUserState,
-      identityOperationFlight,
+      identityCoordinator,
+      logoutFlight,
       resetOperationFlight,
-      rollbackIncompleteSocialIdentity,
+      rollbackUnprovisionedIdentity,
       cachedPresentation,
       clearUserState,
     ],

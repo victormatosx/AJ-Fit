@@ -15,7 +15,7 @@ describe('social registration gate wiring', () => {
       'assertNewAccountEligibility({ answers, legalAccepted })',
     );
     const firebaseCreation = signUpFlow.indexOf(
-      'await signUpWithEmail(email, password, name)',
+      'await signUpWithEmail(email, password, name, myEpoch)',
     );
     expect(eligibilityCheck).toBeGreaterThan(-1);
     expect(firebaseCreation).toBeGreaterThan(eligibilityCheck);
@@ -30,7 +30,7 @@ describe('social registration gate wiring', () => {
   });
 
   it('does not publish a non-null auth listener result during an identity operation', () => {
-    const operationGuard = context.indexOf('if (identityOperationFlight.isRunning())');
+    const operationGuard = context.indexOf('if (identityCoordinator.isRunning())');
     const publishUser = context.indexOf('setUser(nextUser);', operationGuard);
 
     expect(operationGuard).toBeGreaterThan(-1);

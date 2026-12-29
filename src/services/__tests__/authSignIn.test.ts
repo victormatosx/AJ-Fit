@@ -15,6 +15,9 @@ vi.mock('firebase/auth', () => ({
 vi.mock('../../lib/firebase', () => ({ auth: { currentUser: null } }));
 vi.mock('../../lib/secureAuthStorage', () => ({ clearSecureAuthSession: vi.fn() }));
 vi.mock('../../lib/photoVaultKeyStorage', () => ({ deleteVaultKey: vi.fn() }));
+vi.mock('../providers/google.native', () => ({
+  signOutNativeGoogleSession: vi.fn().mockResolvedValue(undefined),
+}));
 
 import { signInWithEmail } from '../auth';
 

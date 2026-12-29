@@ -9,6 +9,10 @@
 export type SingleFlight<T> = {
   run(operation: () => Promise<T>): Promise<T>;
   isRunning(): boolean;
+  /** The in-flight promise, or `null` when idle — lets another coordinator
+   * wait for this flight to settle without joining it as its own caller
+   * (it never shares this flight's result). */
+  current(): Promise<T> | null;
 };
 
 export function createSingleFlight<T>(): SingleFlight<T> {
@@ -30,6 +34,10 @@ export function createSingleFlight<T>(): SingleFlight<T> {
 
     isRunning() {
       return inFlight !== null;
+    },
+
+    current() {
+      return inFlight;
     },
   };
 }
